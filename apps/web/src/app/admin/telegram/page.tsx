@@ -279,8 +279,9 @@ export default function AdminTelegramPage() {
           >
             <p className="page-desc" style={{ marginTop: -4 }}>
               Every attached file gets a second copy in the private vault, so deleting the original group post cannot
-              break a download. Files under {guard?.maxMb ?? 19} MB are opened and checked for other channels&apos;
-              Telegram links and <code>.url</code> shortcuts. Nothing is rewritten until you choose clean.
+              break a download. Files under {guard?.maxMb ?? 19} MB are opened here; larger archives are opened by the
+              MTProto worker. Both look for other channels&apos; Telegram links and <code>.url</code> shortcuts, and
+              nothing is rewritten until you choose clean.
             </p>
             {!guard ? (
               <p className="admin-field__hint">Could not read the guard summary. Try Refresh.</p>
@@ -321,6 +322,17 @@ export default function AdminTelegramPage() {
                   <div className="admin-minitile">
                     <strong>{((guard.courses["too-large"] ?? 0) + (guard.resources["too-large"] ?? 0)).toLocaleString("en-US")}</strong>
                     <span>Too large</span>
+                  </div>
+                  <div className="admin-minitile">
+                    <strong>
+                      {(
+                        (guard.courses["media-only"] ?? 0) +
+                        (guard.courses.unsupported ?? 0) +
+                        (guard.resources["media-only"] ?? 0) +
+                        (guard.resources.unsupported ?? 0)
+                      ).toLocaleString("en-US")}
+                    </strong>
+                    <span>Not inspectable</span>
                   </div>
                 </div>
                 <div className="admin-inline">
@@ -379,7 +391,8 @@ export default function AdminTelegramPage() {
                     }}
                   />
                   <span className="admin-field__hint">
-                    {guardNote || "A scheduled run scans a couple of files every 30 minutes."}
+                    {guardNote ||
+                      "A scheduled run scans a few files every 10 minutes; a separate MTProto job opens the archives over 20 MB."}
                   </span>
                 </div>
                 {guard.flagged.length > 0 && (

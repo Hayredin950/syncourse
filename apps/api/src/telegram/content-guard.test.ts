@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import AdmZip from 'adm-zip';
-import { analyzeContent, stripContent } from './content-guard';
+import { analyzeContent, classifyUninspectable, stripContent } from './content-guard';
 
 /** The exact ad sheet found inside a re-shared LinkedIn Learning pack. */
 const PROMO_README = `To Download More Courses Like This One:
@@ -101,4 +101,18 @@ test('a corrupt archive is reported, never silently clean', () => {
     allowed: ['syncourse'],
   });
   assert.equal(report.status, 'flagged');
+});
+
+test('media and unopenable containers are classified, not called clean', () => {
+  assert.equal(classifyUninspectable('lesson.mp4')?.status, 'media-only');
+  assert.equal(classifyUninspectable('audio.MP3')?.status, 'media-only');
+  assert.equal(classifyUninspectable('pack.rar')?.status, 'unsupported');
+  assert.equal(classifyUninspectable('split.001')?.status, 'unsupported');
+  // A DOCX is a ZIP, but not one this guard opens; be honest about it.
+  assert.equal(classifyUninspectable('notes.docx')?.status, 'unsupported');
+  // These are worth opening.
+  assert.equal(classifyUninspectable('course.zip'), null);
+  assert.equal(classifyUninspectable('readme.txt'), null);
+  assert.equal(classifyUninspectable('guide.pdf'), null);
+  assert.equal(classifyUninspectable(null), null);
 });

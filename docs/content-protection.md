@@ -60,6 +60,8 @@ service. The vault makes Syncourse independent of the public group's history.
 3. Copy its numeric id (forward any message to `@userinfobot`, or use
    `getChat`) — it starts with `-100`.
 4. Set `TELEGRAM_VAULT_CHAT_ID` on the API (Vercel production) and redeploy.
+   Add the same value as a **GitHub Actions secret** so the large-file worker
+   can put cleaned copies in the same channel.
 5. Open Admin → Telegram → Content guard and run “Scan next 3”; the vault
    coverage tile should start moving. The scheduled workflow continues after
    that.
@@ -106,18 +108,47 @@ points at it, and the original vault message is kept.
 
 Run it:
 
-- **Automatically** — `.github/workflows/content-guard.yml` calls
-  `POST /api/telegram/guard/scan/cron` twice every half hour with
-  `{"limit":2,"clean":true}`.
+- **Automatically, small files** — `.github/workflows/content-guard.yml` calls
+  `POST /api/telegram/guard/scan/cron` twice every ten minutes with
+  `{"limit":2,"clean":true}`. Each pass also clears up to 300 obvious rows in
+  bulk: audio/video/images become `media-only`, and RAR/7z/split archives
+  become `unsupported`. Neither is ever called `clean`.
+- **Automatically, large files** — `.github/workflows/content-guard-large.yml`
+  runs hourly with `--limit 3 --clean`. It logs into MTProto as the same bot,
+  downloads archives the Bot API refuses (up to 1.9 GB), applies the same
+  rules, and uploads a cleaned copy to the vault. Cleaned copies under 50 MB
+  go through the Bot API; larger ones go through MTProto and are forwarded once
+  through the Bot API to obtain the reusable `file_id` deliveries need.
 - **From the console** — Admin → Telegram → Content guard → “Scan next 3” or
   “Scan & clean 3”.
 - **By hand** — `POST /api/telegram/guard/scan` with a staff token, body
   `{"limit":3,"clean":false}`.
+- **The large queue** — `npx tsx apps/api/prisma/large-guard-worker.ts --stats`
+  prints the remaining bands; `--dry-run --limit 10` lists the next files.
 
-Limits: the free Bot API only downloads files up to 20 MB, so bigger archives
-are marked `too-large` and listed rather than pretending they were checked. The
-existing MTProto worker (`TELEGRAM_API_ID/HASH`, GitHub Actions only) is the
-place to extend scanning to 2 GB files later.
+Statuses are honest:
+
+| Status | Meaning |
+| --- | --- |
+| `clean` | Opened and nothing foreign was found |
+| `flagged` | Something was found and left in place for a human |
+| `cleaned` | Ad entries were removed and the cleaned copy is the vault file |
+| `too-large` | Beyond the 1.9 GB MTProto limit, or waiting for the large worker |
+| `media-only` | Video/audio/image — no text to inspect, not “clean” |
+| `unsupported` | RAR/7z/split archive the guard cannot open |
+| `no-file` / `failed` | No downloadable copy, or the download failed |
+
+The large worker needs the same four MTProto secrets as the indexer
+(`DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`).
+`TELEGRAM_VAULT_CHAT_ID` or `TELEGRAM_ADMIN_IDS` is optional but required for
+cleaning: without a vault target it still scans and flags, it just cannot
+upload a cleaned copy. If neither is set, it falls back to the first staff
+account paired with the bot.
+
+Bandwidth: the queue is ~1,146 ZIPs / ~410 GB. The worker handles the smallest
+first, so the quick wins land early; the handful of 1–2.6 GB archives come
+last. A 2.6 GB file is beyond the bot MTProto limit and stays `too-large`
+rather than being silently skipped.
 
 ## 6. When a leak is found
 

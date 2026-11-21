@@ -12,7 +12,8 @@
  *
  * The Bot API can only download files up to 20 MB. Larger ones are marked
  * `too-large` and stay visible in the admin console instead of silently passing
- * as "clean" — the hosted MTProto worker is the follow-up for those.
+ * as "clean"; `prisma/large-guard-worker.ts` (GitHub Actions, MTProto) opens
+ * those and uploads the cleaned copies.
  */
 import { Injectable, Logger } from '@nestjs/common';
 import type { ResourceMedia, TelegramCourseLink } from '@prisma/client';
@@ -21,8 +22,10 @@ import {
   GuardFinding,
   GuardReport,
   analyzeContent,
+  classifyUninspectable,
   stripContent,
 } from './content-guard';
+import { classifyObvious as classifyObviousRows } from './content-guard-bulk';
 
 export type GuardStatus =
   | 'pending'
@@ -30,6 +33,8 @@ export type GuardStatus =
   | 'flagged'
   | 'cleaned'
   | 'too-large'
+  | 'media-only'
+  | 'unsupported'
   | 'no-file'
   | 'failed';
 
@@ -44,6 +49,8 @@ export interface GuardRunResult {
   scanned: number;
   flagged: number;
   cleaned: number;
+  /** Rows cleared in bulk as media-only/unsupported before the batch scan. */
+  classified: number;
   skipped: number;
   vaultConfigured: boolean;
   results: {
@@ -388,6 +395,40 @@ export class ContentGuardService {
     return done;
   }
 
+  /**
+   * A file that cannot contain a text ad does not need to be downloaded.
+   * Videos, audio and images are `media-only`; RAR/7z/split archives are
+   * `unsupported`. Neither is ever reported as `clean`, because we did not
+   * inspect them.
+   */
+  private classifyFile(
+    fileName: string | null,
+  ): { status: GuardStatus; findings: GuardFinding[] } | null {
+    const quick = classifyUninspectable(fileName);
+    if (!quick) return null;
+    if (quick.status === 'media-only') {
+      return { status: 'media-only', findings: [] };
+    }
+    return {
+      status: 'unsupported',
+      findings: [
+        {
+          kind: 'promo',
+          entry: fileName || '(file)',
+          detail: quick.detail ?? 'file type the guard cannot open',
+        },
+      ],
+    };
+  }
+
+  /**
+   * Clear the obvious rows in bulk so the scheduled scanner spends its small
+   * batch on real archives instead of re-discovering that an MP3 has no text.
+   */
+  private async classifyObvious(): Promise<number> {
+    return classifyObviousRows(this.prisma);
+  }
+
   async scanCourseLink(
     link: Pick<
       TelegramCourseLink,
@@ -404,6 +445,12 @@ export class ContentGuardService {
     >,
     opts: { clean?: boolean } = {},
   ): Promise<{ status: GuardStatus; findings: GuardFinding[] }> {
+    const quick = this.classifyFile(link.fileName);
+    if (quick) {
+      await this.recordCourse(link.id, { status: quick.status, findings: quick.findings });
+      return quick;
+    }
+
     let ref: StoredRef | null = link.vaultFileId
       ? {
           chatId: Number(link.vaultChatId ?? 0),
@@ -513,6 +560,12 @@ export class ContentGuardService {
     >,
     opts: { clean?: boolean } = {},
   ): Promise<{ status: GuardStatus; findings: GuardFinding[] }> {
+    const quick = this.classifyFile(media.fileName);
+    if (quick) {
+      await this.recordResource(media.id, { status: quick.status, findings: quick.findings });
+      return quick;
+    }
+
     let ref: StoredRef | null = media.vaultFileId
       ? {
           chatId: Number(media.vaultChatId ?? 0),
@@ -602,6 +655,7 @@ export class ContentGuardService {
     const clean = opts.clean === true;
     const vaultConfigured = Boolean(this.vaultChatId);
 
+    const classified = await this.classifyObvious();
     const vaulted = opts.vault === false ? 0 : await this.vaultPending(limit * 3);
 
     const links = await this.prisma.telegramCourseLink.findMany({
@@ -696,6 +750,7 @@ export class ContentGuardService {
       scanned,
       flagged,
       cleaned,
+      classified,
       skipped: Math.max(0, limit - links.length - media.length),
       vaultConfigured,
       results,

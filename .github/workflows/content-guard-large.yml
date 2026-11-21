@@ -1,0 +1,134 @@
+name: content-guard-large
+
+# The content guard's second half: archives the Bot API will not serve (> 20 MB).
+#
+# Logs into MTProto as @syncourse_bot, downloads one archive at a time, runs the
+# same ad-link rules as the API guard, and re-uploads a cleaned copy to the
+# vault when asked. Media is marked `media-only` without a download, so the
+# runner's bandwidth goes to the ZIPs that can actually carry an ad.
+#
+# Public repo → Actions minutes are free. Bandwidth comes from Telegram, not
+# from us. Every finished file is marked in the database, so the next run
+# continues where this one stopped.
+#
+# Required repository secrets:
+#   DATABASE_URL          same Neon URL the API uses
+#   TELEGRAM_BOT_TOKEN    @syncourse_bot's token
+#   TELEGRAM_API_ID       from https://my.telegram.org → API development tools
+#   TELEGRAM_API_HASH     same page
+# Optional:
+#   TELEGRAM_VAULT_CHAT_ID  numeric private channel id (preferred vault)
+#   TELEGRAM_ADMIN_IDS      comma-separated operator ids (fallback vault)
+#
+# Never add TELEGRAM_API_ID/HASH to Vercel: only this job needs them.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Files to process in this run (keep the job under 6 h)'
+        required: true
+        default: '3'
+      max_mb:
+        description: 'Upper size bound (default 1900; MTProto caps bots near 2 GB)'
+        required: false
+        default: '1900'
+      course:
+        description: 'Optional course slug to restrict the run'
+        required: false
+        default: ''
+      clean:
+        description: 'Re-upload flagged archives without their ad entries'
+        type: boolean
+        default: true
+      dry_run:
+        description: 'List what would be processed; download nothing'
+        type: boolean
+        default: false
+      stats:
+        description: 'Print the scan queue and exit'
+        type: boolean
+        default: false
+      probe:
+        description: 'Only log in and print the bot identity; proves the keys'
+        type: boolean
+        default: false
+
+concurrency:
+  group: content-guard-large
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the secrets are present
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          missing=0
+          for name in DATABASE_URL TELEGRAM_BOT_TOKEN TELEGRAM_API_ID TELEGRAM_API_HASH; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Free disk
+        run: |
+          df -h /
+          zip -v | head -1
+
+      - name: Scan a batch
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_VAULT_CHAT_ID: ${{ secrets.TELEGRAM_VAULT_CHAT_ID }}
+          TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
+          TELEGRAM_GUARD_ALLOWED: ${{ secrets.TELEGRAM_GUARD_ALLOWED }}
+          TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
+          LIMIT: ${{ inputs.limit || '3' }}
+          MAX_MB: ${{ inputs.max_mb || '1900' }}
+          COURSE: ${{ inputs.course }}
+          CLEAN: ${{ github.event_name == 'schedule' && 'true' || inputs.clean }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          STATS: ${{ inputs.stats }}
+          PROBE: ${{ inputs.probe }}
+        run: |
+          args=(--limit "$LIMIT" --max-mb "$MAX_MB")
+          if [ -n "$COURSE" ]; then args+=(--course "$COURSE"); fi
+          if [ "$CLEAN" = "true" ]; then args+=(--clean); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          if [ "$STATS" = "true" ]; then args+=(--stats); fi
+          if [ "$PROBE" = "true" ]; then args+=(--probe); fi
+          npx tsx apps/api/prisma/large-guard-worker.ts "${args[@]}"
+
+      - name: Free disk after the run
+        if: always()
+        run: |
+          df -h /
+          rm -f /tmp/syncourse-* 2>/dev/null || true

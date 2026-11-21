@@ -1,0 +1,714 @@
+/**
+ * large-guard-worker.ts
+ *
+ * The content guard's second half: archives the free Bot API refuses to serve
+ * (everything above 20 MB). 1,146 of the attached ZIPs are in that band, and
+ * the API can only mark them `too-large`.
+ *
+ * This job logs into MTProto **as the same bot**, downloads one file at a time,
+ * runs the same rules as `src/telegram/content-guard.ts`, and — when asked —
+ * removes only the packager's ad entries (`.url` shortcuts and promo readmes)
+ * before re-uploading the cleaned ZIP to the vault. Course material is never
+ * touched. Media files (video, audio, images) are marked `media-only` without a
+ * download, because a 2 GB video cannot carry a text ad.
+ *
+ * It is built for GitHub Actions (free minutes on a public repo, ~14 GB of
+ * scratch disk) and is resumable: each finished file is marked in the database,
+ * so the next run continues where this one stopped.
+ *
+ * Requires (Actions secrets, never Vercel):
+ *   DATABASE_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH
+ * Optional:
+ *   TELEGRAM_VAULT_CHAT_ID   numeric private channel id (preferred)
+ *   TELEGRAM_ADMIN_IDS       comma-separated operator ids (fallback vault)
+ *   TELEGRAM_GUARD_ALLOWED   extra usernames that count as ours
+ *
+ * Usage (from the repo root):
+ *   npx tsx --env-file=apps/api/.env apps/api/prisma/large-guard-worker.ts --dry-run
+ *   npx tsx --env-file=apps/api/.env apps/api/prisma/large-guard-worker.ts --limit 2 --clean
+ *
+ * Flags:
+ *   --dry-run        list what would be processed; no network, no writes
+ *   --stats          print the scan queue and exit
+ *   --probe          log in and print the bot identity; proves the two keys
+ *   --limit <n>      files this run (default 3; keep the job under 6 h)
+ *   --course <slug>  restrict to one course
+ *   --min-mb <n>     lower size bound (default 19 — the Bot API ceiling)
+ *   --max-mb <n>     upper size bound (default 1900; MTProto caps bots near 2 GB)
+ *   --in-memory-mb   ZIPs up to this size are opened with AdmZip (default 512)
+ *   --clean          remove flagged ad entries and re-upload the cleaned ZIP
+ *   --force          re-process files already scanned
+ */
+import { Prisma, PrismaClient } from '@prisma/client';
+import { TelegramClient } from 'telegram';
+import { StringSession } from 'telegram/sessions';
+import { Api } from 'telegram';
+import bigInt from 'big-integer';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  GuardFinding,
+  GuardReport,
+  analyzeContent,
+  classifyUninspectable,
+  inspectKind,
+  stripContent,
+} from '../src/telegram/content-guard';
+import { scanZipPath, stripZipPath } from './lib/zip-guard';
+import { classifyObvious } from '../src/telegram/content-guard-bulk';
+
+const prisma = new PrismaClient();
+
+const DEFAULT_LIMIT = 3;
+const DEFAULT_MIN_MB = 19;
+/** MTProto lets bots download up to 2 GB; 1900 MB leaves room for the header. */
+const HARD_MAX_MB = 1900;
+const DEFAULT_IN_MEMORY_MB = 512;
+/** Bot API `sendDocument` accepts 50 MB; leave a little headroom. */
+const BOT_UPLOAD_MAX = 49 * 1024 * 1024;
+
+type GuardStatus =
+  | 'clean'
+  | 'flagged'
+  | 'cleaned'
+  | 'too-large'
+  | 'media-only'
+  | 'unsupported'
+  | 'failed';
+
+interface Args {
+  dryRun: boolean;
+  stats: boolean;
+  probe: boolean;
+  clean: boolean;
+  force: boolean;
+  limit: number;
+  minMb: number;
+  maxMb: number;
+  inMemoryMb: number;
+  course?: string;
+}
+
+function parseArgs(argv: string[]): Args {
+  const args: Args = {
+    dryRun: false,
+    stats: false,
+    probe: false,
+    clean: false,
+    force: false,
+    limit: DEFAULT_LIMIT,
+    minMb: DEFAULT_MIN_MB,
+    maxMb: HARD_MAX_MB,
+    inMemoryMb: DEFAULT_IN_MEMORY_MB,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    switch (argv[i]) {
+      case '--dry-run': args.dryRun = true; break;
+      case '--stats': args.stats = true; break;
+      case '--probe': args.probe = true; break;
+      case '--clean': args.clean = true; break;
+      case '--force': args.force = true; break;
+      case '--limit': args.limit = Number(argv[++i]); break;
+      case '--course': args.course = argv[++i]; break;
+      case '--min-mb': args.minMb = Number(argv[++i]); break;
+      case '--max-mb': args.maxMb = Number(argv[++i]); break;
+      case '--in-memory-mb': args.inMemoryMb = Number(argv[++i]); break;
+      default:
+        if (argv[i].startsWith('--')) throw new Error(`Unknown flag: ${argv[i]}`);
+    }
+  }
+  if (!Number.isFinite(args.limit) || args.limit < 1) args.limit = DEFAULT_LIMIT;
+  if (!Number.isFinite(args.maxMb) || args.maxMb > HARD_MAX_MB) args.maxMb = HARD_MAX_MB;
+  if (!Number.isFinite(args.inMemoryMb) || args.inMemoryMb < 1) {
+    args.inMemoryMb = DEFAULT_IN_MEMORY_MB;
+  }
+  return args;
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ---------------------------------------------------------------
+// Selection
+// ---------------------------------------------------------------
+
+function whereFor(args: Args, take: number) {
+  return {
+    where: {
+      ...(args.course ? { course: { slug: args.course } } : {}),
+      fileSizeMb: { gte: args.minMb, lte: args.maxMb },
+      ...(args.force
+        ? {}
+        : { scanStatus: { in: ['pending', 'too-large', 'failed'] } }),
+    },
+    // Smallest first: more files finished per run, and a failure early costs
+    // less bandwidth. The giant 2 GB archives are handled last on purpose.
+    orderBy: [{ fileSizeMb: 'asc' as const }, { createdAt: 'asc' as const }],
+    include: { course: { select: { id: true, slug: true } } },
+    take,
+  };
+}
+
+async function printStats() {
+  const [course, media, bands] = await Promise.all([
+    prisma.telegramCourseLink.groupBy({ by: ['scanStatus'], _count: { _all: true } }),
+    prisma.resourceMedia.groupBy({ by: ['scanStatus'], _count: { _all: true } }),
+    prisma.$queryRaw<Array<{ band: string; n: bigint; mb: number | null }>>`
+      SELECT CASE
+               WHEN coalesce("fileSizeMb", 0) <= 25 THEN '20-25'
+               WHEN coalesce("fileSizeMb", 0) <= 100 THEN '25-100'
+               WHEN coalesce("fileSizeMb", 0) <= 500 THEN '100-500'
+               WHEN coalesce("fileSizeMb", 0) <= 1900 THEN '500-1900'
+               ELSE '>1900'
+             END AS band,
+             count(*) AS n,
+             round(sum(coalesce("fileSizeMb", 0))::numeric, 0)::float8 AS mb
+      FROM "TelegramCourseLink"
+      WHERE "scanStatus" IN ('pending', 'too-large', 'failed')
+        AND lower(coalesce("fileName", '')) LIKE '%.zip'
+      GROUP BY 1
+      ORDER BY 1
+    `,
+  ]);
+
+  console.log('courses:');
+  for (const row of course) console.log(`  ${row.scanStatus.padEnd(12)} ${Number(row._count._all)}`);
+  console.log('resources:');
+  for (const row of media) console.log(`  ${row.scanStatus.padEnd(12)} ${Number(row._count._all)}`);
+  console.log('pending ZIPs by size:');
+  for (const row of bands) {
+    console.log(`  ${row.band.padEnd(10)} ${Number(row.n).toString().padStart(5)}  ${Math.round(row.mb ?? 0)} MB`);
+  }
+}
+
+// ---------------------------------------------------------------
+// Telegram (MTProto)
+// ---------------------------------------------------------------
+
+async function connect(): Promise<TelegramClient> {
+  const apiId = Number(process.env.TELEGRAM_API_ID);
+  const apiHash = process.env.TELEGRAM_API_HASH;
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+
+  if (!Number.isFinite(apiId) || apiId <= 0) {
+    throw new Error('TELEGRAM_API_ID is missing — add it to apps/api/.env and the Actions secrets');
+  }
+  if (!apiHash) throw new Error('TELEGRAM_API_HASH is missing');
+  if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN is missing');
+
+  const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
+    connectionRetries: 5,
+    useWSS: true,
+    autoReconnect: true,
+    requestRetries: 5,
+    floodSleepThreshold: 120,
+  });
+
+  await client.start({
+    botAuthToken: botToken,
+    onError: (err) => {
+      throw err;
+    },
+  });
+  return client;
+}
+
+/** Retry only the network step: a corrupt archive should fail, not loop. */
+async function withRetry<T>(label: string, fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let last: unknown;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      last = err;
+      if (i === attempts) break;
+      const wait = 3_000 * i;
+      console.warn(`${label}: attempt ${i} failed (${(err as Error).message}); retrying in ${wait / 1000}s`);
+      await sleep(wait);
+    }
+  }
+  throw last;
+}
+
+async function downloadToFile(
+  client: TelegramClient,
+  chatId: bigint,
+  messageId: bigint,
+  dest: string,
+) {
+  const messages = await client.getMessages(bigInt(chatId.toString()), {
+    ids: [Number(messageId)],
+  });
+  const message = messages?.[0];
+  if (!message || !message.media) {
+    throw new Error('the message is gone or has no downloadable media');
+  }
+
+  let lastPct = -1;
+  await client.downloadMedia(message, {
+    outputFile: dest,
+    progressCallback: (received, total) => {
+      const pct = Number(total) > 0 ? Math.floor((Number(received) / Number(total)) * 100) : 0;
+      if (pct >= lastPct + 25) {
+        lastPct = pct;
+        console.log(`    ${pct}% (${Math.round(Number(received) / 1024 / 1024)} MB)`);
+      }
+    },
+  });
+
+  const info = await stat(dest);
+  if (info.size === 0) throw new Error('the download produced an empty file');
+  return info.size;
+}
+
+// ---------------------------------------------------------------
+// Vault + Bot API upload
+// ---------------------------------------------------------------
+
+interface StoredRef {
+  chatId: number;
+  messageId: number;
+  fileId: string;
+}
+
+function token(): string {
+  return process.env.TELEGRAM_BOT_TOKEN || '';
+}
+
+function adminIds(): number[] {
+  return (process.env.TELEGRAM_ADMIN_IDS || '')
+    .split(',')
+    .map((value) => Number(value.trim()))
+    .filter((id) => Number.isFinite(id) && id !== 0);
+}
+
+async function botChatId(raw: string): Promise<number | null> {
+  if (/^-?\d+$/.test(raw)) return Number(raw);
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${token()}/getChat?chat_id=${encodeURIComponent(raw)}`,
+    );
+    const json = (await res.json()) as { ok: boolean; result?: { id?: number } };
+    return typeof json.result?.id === 'number' ? json.result.id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The private channel when one is configured, then an operator DM from the
+ * environment, then the first staff account paired with the bot. The last
+ * fallback means the worker can clean files without a dedicated channel.
+ */
+async function resolveVault(): Promise<number | null> {
+  const configured = (process.env.TELEGRAM_VAULT_CHAT_ID || '').trim();
+  if (configured) return botChatId(configured);
+
+  const admin = adminIds()[0];
+  if (admin) return admin;
+
+  const staff = await prisma.user.findFirst({
+    where: { isStaff: true, telegramId: { not: null } },
+    orderBy: { createdAt: 'asc' },
+    select: { telegramId: true },
+  });
+  return staff?.telegramId ? Number(staff.telegramId) : null;
+}
+
+/** GramJS needs an access hash; recent dialogs populate its entity cache. */
+async function entityFor(client: TelegramClient, chatId: number) {
+  try {
+    await client.getDialogs({ limit: 100 });
+  } catch {
+    // A bot with no dialogs can still try the raw id below.
+  }
+  try {
+    return await client.getInputEntity(bigInt(chatId));
+  } catch {
+    return bigInt(chatId);
+  }
+}
+
+async function botUpload(chatId: number, path: string, name: string): Promise<StoredRef | null> {
+  try {
+    const buf = await readFile(path);
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('disable_notification', 'true');
+    form.append('caption', `Syncourse cleaned copy · ${name}`);
+    form.append(
+      'document',
+      new Blob([new Uint8Array(buf)], { type: 'application/zip' }),
+      name,
+    );
+    const res = await fetch(`https://api.telegram.org/bot${token()}/sendDocument`, {
+      method: 'POST',
+      body: form,
+    });
+    const json = (await res.json()) as {
+      ok: boolean;
+      result?: { message_id?: number; document?: { file_id?: string } };
+      description?: string;
+    };
+    if (!json.ok || !json.result?.document?.file_id) {
+      console.warn(`  bot upload failed: ${json.description ?? 'no file id'}`);
+      return null;
+    }
+    return {
+      chatId,
+      messageId: json.result.message_id ?? 0,
+      fileId: json.result.document.file_id,
+    };
+  } catch (err) {
+    console.warn(`  bot upload error: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+async function botForward(
+  fromChatId: number,
+  messageId: number,
+  toChatId = fromChatId,
+): Promise<StoredRef | null> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token()}/forwardMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: toChatId,
+        from_chat_id: fromChatId,
+        message_id: messageId,
+        disable_notification: true,
+      }),
+    });
+    const json = (await res.json()) as {
+      ok: boolean;
+      result?: { message_id?: number; document?: { file_id?: string } };
+      description?: string;
+    };
+    if (!json.ok || !json.result?.document?.file_id) {
+      console.warn(`  forward failed: ${json.description ?? 'no document'}`);
+      return null;
+    }
+    return {
+      chatId: toChatId,
+      messageId: json.result.message_id ?? 0,
+      fileId: json.result.document.file_id,
+    };
+  } catch (err) {
+    console.warn(`  forward error: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+/**
+ * Upload the cleaned ZIP to the vault. Small files go through the Bot API and
+ * come back with a reusable file_id immediately. Larger ones go through
+ * MTProto (Bot API uploads stop at 50 MB); forwarding that message back through
+ * the Bot API is what turns it into the file_id deliveries use.
+ */
+async function uploadCleaned(
+  client: TelegramClient,
+  vault: number,
+  path: string,
+  name: string,
+): Promise<StoredRef | null> {
+  const size = (await stat(path)).size;
+  if (size <= BOT_UPLOAD_MAX) {
+    const direct = await botUpload(vault, path, name);
+    if (direct) return direct;
+  }
+
+  const entity = await entityFor(client, vault);
+  const sent = await withRetry(
+    'upload',
+    () =>
+      client.sendFile(entity, {
+        file: path,
+        forceDocument: true,
+        caption: `Syncourse cleaned copy · ${name}`,
+        attributes: [new Api.DocumentAttributeFilename({ fileName: name })],
+        supportsStreaming: true,
+        workers: 4,
+      }),
+    2,
+  );
+
+  const direct = await botForward(vault, sent.id);
+  if (direct) return direct;
+
+  // Some chats refuse a forward to themselves; an operator DM is the next best
+  // home. The file_id is valid from any chat, so delivery does not care.
+  for (const admin of adminIds()) {
+    if (admin === vault) continue;
+    const ref = await botForward(vault, sent.id, admin);
+    if (ref) return ref;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------
+// Scanning
+// ---------------------------------------------------------------
+
+type LinkRow = Prisma.TelegramCourseLinkGetPayload<{
+  include: { course: { select: { id: true; slug: true } } };
+}>;
+
+function allowed(): string[] {
+  const configured = (process.env.TELEGRAM_GUARD_ALLOWED || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return [
+    'syncourse',
+    (process.env.TELEGRAM_BOT_USERNAME || 'syncourse_bot').trim(),
+    ...configured,
+  ];
+}
+
+function findingsJson(findings: GuardFinding[]): string | null {
+  return findings.length ? JSON.stringify(findings.slice(0, 60)) : null;
+}
+
+async function record(
+  id: string,
+  status: GuardStatus,
+  findings: GuardFinding[],
+  ref?: StoredRef | null,
+): Promise<void> {
+  await prisma.telegramCourseLink.update({
+    where: { id },
+    data: {
+      scanStatus: status,
+      scanFindings: findingsJson(findings),
+      scannedAt: new Date(),
+      ...(ref
+        ? {
+            vaultChatId: BigInt(ref.chatId),
+            vaultMessageId: BigInt(ref.messageId),
+            vaultFileId: ref.fileId,
+            vaultedAt: new Date(),
+          }
+        : {}),
+    },
+  });
+}
+
+async function scanDownloaded(
+  path: string,
+  name: string,
+  sizeMb: number,
+  args: Args,
+): Promise<{ report: GuardReport; cleanedPath: string | null }> {
+  if (inspectKind(name) !== 'zip') {
+    const buf = await readFile(path);
+    return { report: analyzeContent(name, buf, { allowed: allowed() }), cleanedPath: null };
+  }
+
+  if (sizeMb <= args.inMemoryMb) {
+    const buf = await readFile(path);
+    const report = analyzeContent(name, buf, { allowed: allowed() });
+    if (!args.clean || !report.removable.length) return { report, cleanedPath: null };
+
+    const cleaned = stripContent(buf, report.removable);
+    if (!cleaned) return { report, cleanedPath: null };
+    const cleanedPath = `${path}.clean`;
+    await writeFile(cleanedPath, cleaned);
+    return { report, cleanedPath };
+  }
+
+  const report = await scanZipPath(path, { allowed: allowed() });
+  if (!args.clean || !report.removable.length) return { report, cleanedPath: null };
+  return { report, cleanedPath: (await stripZipPath(path, report.removable)) ? path : null };
+}
+
+async function processLink(
+  client: TelegramClient,
+  link: LinkRow,
+  args: Args,
+  vault: number | null,
+): Promise<GuardStatus> {
+  const name = link.fileName ?? link.id;
+  const label = `${link.course.slug} · ${name} (${link.fileSizeMb?.toFixed(0) ?? '?'} MB)`;
+
+  const quick = classifyUninspectable(name);
+  if (quick?.status === 'media-only') {
+    await record(link.id, 'media-only', []);
+    console.log(`– ${label}: media only`);
+    return 'media-only';
+  }
+  if (quick?.status === 'unsupported') {
+    const findings: GuardFinding[] = [
+      {
+        kind: 'promo',
+        entry: name,
+        detail: quick.detail ?? 'file type the guard cannot open',
+      },
+    ];
+    await record(link.id, 'unsupported', findings);
+    console.log(`– ${label}: unsupported format`);
+    return 'unsupported';
+  }
+  if ((link.fileSizeMb ?? 0) > HARD_MAX_MB) {
+    const findings: GuardFinding[] = [
+      {
+        kind: 'promo',
+        entry: name,
+        detail: `larger than the ${HARD_MAX_MB} MB MTProto limit`,
+      },
+    ];
+    await record(link.id, 'too-large', findings);
+    console.log(`– ${label}: beyond the MTProto limit`);
+    return 'too-large';
+  }
+
+  // Prefer the vault copy: it outlives a deleted source post.
+  const chatId = link.vaultMessageId != null && link.vaultChatId != null
+    ? link.vaultChatId
+    : link.chatId;
+  const messageId = link.vaultMessageId != null && link.vaultChatId != null
+    ? link.vaultMessageId
+    : link.fileMessageId;
+
+  const ext = name.includes('.') ? name.split('.').pop()!.slice(0, 7) : 'bin';
+  const dest = join(tmpdir(), `syncourse-guard-${link.id}.${ext}`);
+
+  try {
+    console.log(`↓ ${label}`);
+    const bytes = await withRetry('download', () =>
+      downloadToFile(client, chatId, messageId, dest),
+    );
+    const sizeMb = bytes / 1024 / 1024;
+    console.log(`  downloaded ${sizeMb.toFixed(0)} MB`);
+
+    if (sizeMb > HARD_MAX_MB) {
+      const findings: GuardFinding[] = [
+        {
+          kind: 'promo',
+          entry: name,
+          detail: `larger than the ${HARD_MAX_MB} MB MTProto limit`,
+        },
+      ];
+      await record(link.id, 'too-large', findings);
+      return 'too-large';
+    }
+
+    const { report, cleanedPath } = await scanDownloaded(dest, name, sizeMb, args);
+    console.log(
+      `  ${report.status}: ${report.findings.length} finding(s), ` +
+        `${report.removable.length} removable`,
+    );
+
+    if (report.status === 'clean') {
+      await record(link.id, 'clean', []);
+      return 'clean';
+    }
+
+    if (cleanedPath && vault) {
+      const ref = await uploadCleaned(client, vault, cleanedPath, name);
+      if (ref) {
+        await record(link.id, 'cleaned', report.findings, ref);
+        console.log(`✓ ${label}: cleaned copy uploaded`);
+        return 'cleaned';
+      }
+      console.warn(`  cleaned copy could not be uploaded; leaving it flagged`);
+    }
+
+    await record(link.id, 'flagged', report.findings);
+    console.log(`! ${label}: flagged`);
+    return 'flagged';
+  } catch (err) {
+    const message = (err as Error).message.slice(0, 400);
+    const findings: GuardFinding[] = [{ kind: 'promo', entry: name, detail: message }];
+    await record(link.id, 'failed', findings);
+    console.error(`✗ ${label}: ${message}`);
+    return 'failed';
+  } finally {
+    await rm(dest, { force: true }).catch(() => undefined);
+    await rm(`${dest}.clean`, { force: true }).catch(() => undefined);
+  }
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+
+  if (args.stats) {
+    await printStats();
+    return;
+  }
+
+  if (args.probe) {
+    const client = await connect();
+    try {
+      const me = await client.getMe();
+      const username = 'username' in me && me.username ? `@${me.username}` : `id ${me.id}`;
+      console.log(`MTProto login works: ${username}`);
+    } finally {
+      await client.destroy().catch(() => undefined);
+    }
+    return;
+  }
+
+  if (!args.dryRun) {
+    const classified = await classifyObvious(prisma);
+    if (classified) console.log(`classified ${classified} media/unsupported row(s) without downloading`);
+  }
+
+  const candidates = await prisma.telegramCourseLink.findMany(whereFor(args, args.limit * 5));
+  const batch = candidates.slice(0, args.limit);
+
+  console.log(
+    `${candidates.length} pending file(s) between ${args.minMb} and ${args.maxMb} MB; ` +
+      `processing ${batch.length}` +
+      (args.dryRun ? ' — dry run' : ''),
+  );
+
+  if (args.dryRun) {
+    for (const link of batch) {
+      const quick = classifyUninspectable(link.fileName);
+      console.log(
+        `  ${link.course.slug} · ${link.fileName} (${link.fileSizeMb?.toFixed(1)} MB) ` +
+          `[${quick?.status ?? inspectKind(link.fileName ?? '')}]`,
+      );
+    }
+    return;
+  }
+
+  const vault = args.clean ? await resolveVault() : null;
+  if (args.clean && !vault) {
+    console.warn(
+      'No vault target: set TELEGRAM_VAULT_CHAT_ID, TELEGRAM_ADMIN_IDS, or pair a staff account. ' +
+        'Scanning will continue, but cleaned copies cannot be uploaded.',
+    );
+  }
+
+  const client = await connect();
+  const tally: Record<string, number> = {};
+  try {
+    for (const [i, link] of batch.entries()) {
+      console.log(`\n[${i + 1}/${batch.length}]`);
+      const status = await processLink(client, link, args, vault);
+      tally[status] = (tally[status] ?? 0) + 1;
+    }
+  } finally {
+    await client.destroy().catch(() => undefined);
+  }
+
+  console.log(
+    `\ndone: ${Object.entries(tally)
+      .map(([status, n]) => `${n} ${status}`)
+      .join(', ') || 'nothing to do'}. ` +
+      'Re-run the workflow to continue with the next batch.',
+  );
+  if (tally.failed) process.exitCode = 1;
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

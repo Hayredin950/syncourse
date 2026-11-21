@@ -67,10 +67,75 @@ const PROMO_NAME = /(?:^|\/)(?:readme|download|more|join|free|links?|info)(?:[^\
 /** The one file name a real packer uses for its ad sheet. */
 const PROMO_NAME_HINT = /(?:download|more|join|free|visit|readme)/i;
 
-function extOf(name: string): string {
+export function extOf(name: string): string {
   const clean = name.split('?')[0].split('#')[0];
   const m = clean.match(/\.([A-Za-z0-9]{1,7})$/);
   return m ? m[1].toLowerCase() : '';
+}
+
+/** How a file can be inspected: opened as a ZIP, read as text, read as a PDF, or not at all. */
+export type InspectKind = 'zip' | 'text' | 'pdf' | 'media';
+
+export function inspectKind(name: string): InspectKind {
+  const ext = extOf(name);
+  if (ZIP_EXTS.has(ext)) return 'zip';
+  if (TEXT_EXTS.has(ext)) return 'text';
+  if (PDF_EXTS.has(ext)) return 'pdf';
+  return 'media';
+}
+
+/** Extensions that are media by definition: no text a guard could read. */
+const MEDIA_EXTS = new Set([
+  'mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'flv', 'wmv', 'mpg', 'mpeg',
+  'ts', 'm2ts', 'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'wma',
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'heic',
+]);
+
+export function isMediaFile(name: string): boolean {
+  return MEDIA_EXTS.has(extOf(name));
+}
+
+/** Archive/container formats the guard cannot open. Marked, never called clean. */
+const UNSUPPORTED_EXTS = new Set([
+  'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'lz', 'lzma',
+  'cab', 'iso', 'dmg', 'img', 'apk', 'exe', 'msi', 'deb', 'rpm',
+]);
+
+/** For the bulk SQL pass; keep the sets above as the single source of truth. */
+export const MEDIA_EXTENSIONS = [...MEDIA_EXTS];
+export const UNSUPPORTED_EXTENSIONS = [...UNSUPPORTED_EXTS];
+
+export function isUnsupportedArchive(name: string): boolean {
+  const ext = extOf(name);
+  if (UNSUPPORTED_EXTS.has(ext)) return true;
+  // Multi-part archives: .001, .002, .r00, .z01 …
+  return /^(?:[0-9]{3}|r[0-9]{2}|z[0-9]{2})$/.test(ext);
+}
+
+/**
+ * Rows that need no download: real media has no text to inspect, and an
+ * archive/container the guard cannot open must be marked, not called clean.
+ * Returns null when the file is worth opening.
+ */
+export function classifyUninspectable(
+  fileName: string | null | undefined,
+): { status: 'media-only' | 'unsupported'; detail?: string } | null {
+  const name = fileName ?? '';
+  if (!name) return null;
+  if (isUnsupportedArchive(name)) {
+    return { status: 'unsupported', detail: 'archive format the guard cannot open' };
+  }
+  if (inspectKind(name) === 'media') {
+    return isMediaFile(name)
+      ? { status: 'media-only' }
+      : { status: 'unsupported', detail: 'file type the guard cannot open' };
+  }
+  return null;
+}
+
+/** Normalise the allowlist once, for callers that inspect many entries. */
+export function allowedSet(opts: GuardOptions = {}): Set<string> {
+  return new Set([...opts.allowed ?? []].map(normalizeUser));
 }
 
 function baseName(name: string): string {
@@ -111,7 +176,41 @@ function linksInPdf(buf: Buffer): string[] {
   return [...found];
 }
 
-function scanTextEntry(
+/** Findings for a file name that itself carries a foreign Telegram link. */
+export function inspectEntryName(
+  entry: string,
+  allowed: Set<string>,
+): GuardFinding[] {
+  const findings: GuardFinding[] = [];
+  for (const user of linksIn(entry)) {
+    if (!isForeign(user, allowed)) continue;
+    findings.push({
+      kind: 'ad-name',
+      entry,
+      url: `https://t.me/${user}`,
+      detail: 'file name carries a Telegram link',
+    });
+  }
+  return findings;
+}
+
+/** Findings for a PDF's link annotations. */
+export function inspectPdfEntry(
+  entry: string,
+  data: Buffer,
+  allowed: Set<string>,
+): GuardFinding[] {
+  return linksInPdf(data)
+    .filter((user) => isForeign(user, allowed))
+    .map((user) => ({
+      kind: 'telegram-link' as const,
+      entry,
+      url: `https://t.me/${user}`,
+      detail: `link inside a PDF (@${user})`,
+    }));
+}
+
+export function inspectTextEntry(
   entry: string,
   text: string,
   allowed: Set<string>,
@@ -164,7 +263,7 @@ function dedupe(findings: GuardFinding[], limit = 60): GuardFinding[] {
   return out;
 }
 
-function report(findings: GuardFinding[], removable: string[], entries: number): GuardReport {
+export function makeReport(findings: GuardFinding[], removable: string[], entries: number): GuardReport {
   const unique = dedupe(findings);
   return {
     status: unique.length ? 'flagged' : 'clean',
@@ -175,7 +274,7 @@ function report(findings: GuardFinding[], removable: string[], entries: number):
 }
 
 function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
-  const allowed = new Set([...opts.allowed ?? []].map(normalizeUser));
+  const allowed = allowedSet(opts);
   const maxEntries = opts.maxEntries ?? 4000;
   const maxEntryBytes = opts.maxEntryBytes ?? 2 * 1024 * 1024;
   const maxTotalBytes = opts.maxTotalBytes ?? 48 * 1024 * 1024;
@@ -184,7 +283,7 @@ function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
   try {
     zip = new AdmZip(buf);
   } catch {
-    return report(
+    return makeReport(
       [
         {
           kind: 'promo',
@@ -208,22 +307,12 @@ function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
     inspected++;
 
     const name = entry.entryName;
-    const inName = linksIn(name);
-    for (const user of inName) {
-      if (isForeign(user, allowed)) {
-        findings.push({
-          kind: 'ad-name',
-          entry: name,
-          url: `https://t.me/${user}`,
-          detail: 'file name carries a Telegram link',
-        });
-      }
-    }
+    findings.push(...inspectEntryName(name, allowed));
 
-    const ext = extOf(name);
+    const kind = inspectKind(name);
+    if (kind !== 'text' && kind !== 'pdf') continue;
     const size = entry.header.size;
     if (size > maxEntryBytes) continue;
-    if (!TEXT_EXTS.has(ext) && !PDF_EXTS.has(ext)) continue;
 
     let data: Buffer;
     try {
@@ -233,24 +322,15 @@ function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
     }
     inflated += data.length;
 
-    if (PDF_EXTS.has(ext)) {
-      findings.push(
-        ...linksInPdf(data)
-          .filter((user) => isForeign(user, allowed))
-          .map((user) => ({
-            kind: 'telegram-link' as const,
-            entry: name,
-            url: `https://t.me/${user}`,
-            detail: `link inside a PDF (@${user})`,
-          })),
-      );
+    if (kind === 'pdf') {
+      findings.push(...inspectPdfEntry(name, data, allowed));
       continue;
     }
 
-    findings.push(...scanTextEntry(name, data.toString('utf8'), allowed, removable));
+    findings.push(...inspectTextEntry(name, data.toString('utf8'), allowed, removable));
   }
 
-  return report(findings, removable, inspected);
+  return makeReport(findings, removable, inspected);
 }
 
 /**
@@ -262,31 +342,22 @@ export function analyzeContent(
   buf: Buffer,
   opts: GuardOptions = {},
 ): GuardReport {
-  const allowed = new Set([...opts.allowed ?? []].map(normalizeUser));
-  const ext = extOf(fileName);
-  if (ZIP_EXTS.has(ext)) return scanArchive(buf, opts);
+  const allowed = allowedSet(opts);
+  const kind = inspectKind(fileName);
+  if (kind === 'zip') return scanArchive(buf, opts);
 
   const findings: GuardFinding[] = [];
   const removable: string[] = [];
 
-  if (TEXT_EXTS.has(ext)) {
+  if (kind === 'text') {
     findings.push(
-      ...scanTextEntry(fileName, buf.toString('utf8'), allowed, removable),
+      ...inspectTextEntry(fileName, buf.toString('utf8'), allowed, removable),
     );
-  } else if (PDF_EXTS.has(ext)) {
-    findings.push(
-      ...linksInPdf(buf)
-        .filter((user) => isForeign(user, allowed))
-        .map((user) => ({
-          kind: 'telegram-link' as const,
-          entry: fileName,
-          url: `https://t.me/${user}`,
-          detail: `link inside a PDF (@${user})`,
-        })),
-    );
+  } else if (kind === 'pdf') {
+    findings.push(...inspectPdfEntry(fileName, buf, allowed));
   }
 
-  return report(findings, removable, 1);
+  return makeReport(findings, removable, 1);
 }
 
 /** Remove the flagged ad entries and return a fresh ZIP. */

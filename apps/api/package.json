@@ -37,7 +37,10 @@
     "test:extract": "tsx prisma/extract-check.ts",
     "test:draft-fields": "tsx src/telegram-ingest/draft-fields.test.ts",
     "test:actions": "tsx src/assistant/action-parser.test.ts",
-    "test:content-guard": "tsx --test src/telegram/content-guard.test.ts"
+    "test:content-guard": "tsx --test src/telegram/content-guard.test.ts",
+    "test:zip-guard": "tsx --test prisma/lib/zip-guard.test.ts",
+    "guard:large": "tsx --env-file=.env prisma/large-guard-worker.ts",
+    "guard:large:stats": "tsx --env-file=.env prisma/large-guard-worker.ts --stats"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
