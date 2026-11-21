@@ -1,6 +1,6 @@
 name: content-guard
 
-# Two minutes of upkeep every half hour: copy the next attachments into the
+# Two minutes of upkeep every ten minutes: copy the next attachments into the
 # private vault, then open the oldest ones and look for other channels' ad
 # links and `.url` shortcuts. Flagged ZIPs are re-uploaded without those
 # entries; the original vault copy is never deleted.
@@ -14,7 +14,7 @@ name: content-guard
 # and TELEGRAM_VAULT_CHAT_ID on the API (private channel, bot as admin).
 on:
   schedule:
-    - cron: '15,45 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
