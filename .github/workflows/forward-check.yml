@@ -1,0 +1,43 @@
+name: forward-check
+
+# Diagnostic only. Sends a few throwaway messages to the operator DM, tries to
+# forward each one back, and deletes them. Run it by hand when you need to know
+# what the bot's content protection actually does — Telegram's behaviour
+# differs between text, documents and messages that were themselves forwarded.
+#
+# Required repository secrets: DATABASE_URL, TELEGRAM_BOT_TOKEN,
+# TELEGRAM_ADMIN_IDS.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forward-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Check what is forwardable
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
+        run: npx tsx apps/api/prisma/forward-check.ts
