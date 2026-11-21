@@ -148,7 +148,14 @@ export class ContentGuardService {
       description?: string;
     };
     if (!json.ok || !json.result?.file_path) {
-      return { ok: false, reason: 'unreachable', detail: json.description };
+      // Telegram answers "file is too big" here rather than returning a size,
+      // so treat it as a limit, not a transient failure to retry forever.
+      const tooBig = /too (?:big|large)/i.test(json.description ?? '');
+      return {
+        ok: false,
+        reason: tooBig ? 'too-large' : 'unreachable',
+        detail: json.description,
+      };
     }
     if ((json.result.file_size ?? 0) > this.maxBytes) {
       return { ok: false, reason: 'too-large' };
@@ -384,7 +391,16 @@ export class ContentGuardService {
   async scanCourseLink(
     link: Pick<
       TelegramCourseLink,
-      'id' | 'courseId' | 'fileName' | 'fileId' | 'vaultFileId' | 'vaultChatId' | 'vaultMessageId' | 'chatId' | 'fileMessageId'
+      | 'id'
+      | 'courseId'
+      | 'fileName'
+      | 'fileSizeMb'
+      | 'fileId'
+      | 'vaultFileId'
+      | 'vaultChatId'
+      | 'vaultMessageId'
+      | 'chatId'
+      | 'fileMessageId'
     >,
     opts: { clean?: boolean } = {},
   ): Promise<{ status: GuardStatus; findings: GuardFinding[] }> {
@@ -417,6 +433,17 @@ export class ContentGuardService {
     if (!fileId) {
       await this.recordCourse(link.id, { status: 'no-file', findings: [] });
       return { status: 'no-file', findings: [] };
+    }
+    if (link.fileSizeMb && link.fileSizeMb * 1024 * 1024 > this.maxBytes) {
+      const findings: GuardFinding[] = [
+        {
+          kind: 'promo',
+          entry: link.fileName ?? '(file)',
+          detail: `larger than the ${Math.round(this.maxBytes / 1024 / 1024)} MB Bot API limit`,
+        },
+      ];
+      await this.recordCourse(link.id, { status: 'too-large', findings });
+      return { status: 'too-large', findings };
     }
 
     const downloaded = await this.download(fileId);
@@ -475,7 +502,14 @@ export class ContentGuardService {
   async scanResource(
     media: Pick<
       ResourceMedia,
-      'id' | 'resourceId' | 'fileName' | 'telegramFileId' | 'vaultFileId' | 'vaultChatId' | 'vaultMessageId'
+      | 'id'
+      | 'resourceId'
+      | 'fileName'
+      | 'fileSizeMb'
+      | 'telegramFileId'
+      | 'vaultFileId'
+      | 'vaultChatId'
+      | 'vaultMessageId'
     >,
     opts: { clean?: boolean } = {},
   ): Promise<{ status: GuardStatus; findings: GuardFinding[] }> {
@@ -505,6 +539,17 @@ export class ContentGuardService {
     if (!fileId) {
       await this.recordResource(media.id, { status: 'no-file', findings: [] });
       return { status: 'no-file', findings: [] };
+    }
+    if (media.fileSizeMb && media.fileSizeMb * 1024 * 1024 > this.maxBytes) {
+      const findings: GuardFinding[] = [
+        {
+          kind: 'promo',
+          entry: media.fileName ?? '(file)',
+          detail: `larger than the ${Math.round(this.maxBytes / 1024 / 1024)} MB Bot API limit`,
+        },
+      ];
+      await this.recordResource(media.id, { status: 'too-large', findings });
+      return { status: 'too-large', findings };
     }
 
     const downloaded = await this.download(fileId);
@@ -567,6 +612,7 @@ export class ContentGuardService {
         id: true,
         courseId: true,
         fileName: true,
+        fileSizeMb: true,
         fileId: true,
         vaultFileId: true,
         vaultChatId: true,
@@ -586,6 +632,7 @@ export class ContentGuardService {
         id: true,
         resourceId: true,
         fileName: true,
+        fileSizeMb: true,
         telegramFileId: true,
         vaultFileId: true,
         vaultChatId: true,
