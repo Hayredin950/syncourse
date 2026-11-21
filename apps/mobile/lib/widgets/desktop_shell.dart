@@ -409,6 +409,12 @@ class DesktopFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The web footer only disappears below 760px, so every desktop width keeps
+    // the links. Narrow windows drop the tagline first rather than clipping the
+    // legal links.
+    final width = MediaQuery.sizeOf(context).width;
+    final showTagline = width >= 1100;
+    final narrow = width < 1000;
     return Container(
       height: 42,
       padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -418,21 +424,31 @@ class DesktopFooter extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Text(
-            'Practical skills for people who build.',
-            style: TextStyle(fontSize: 10.5, color: AppColors.dim),
-          ),
+          if (showTagline)
+            const Text(
+              'Practical skills for people who build.',
+              style: TextStyle(fontSize: 10.5, color: AppColors.dim),
+            ),
           const Spacer(),
-          _FooterLink(label: 'Download', onTap: onDownload),
-          _FooterLink(label: 'Web app', onTap: onOpenWeb),
-          _FooterLink(label: 'Terms', onTap: () => onLegal('terms')),
-          _FooterLink(label: 'Privacy', onTap: () => onLegal('privacy')),
-          _FooterLink(label: 'Refunds', onTap: () => onLegal('refund')),
-          const SizedBox(width: 4),
-          const Text(
-            '· Syncourse.',
-            style: TextStyle(fontSize: 10.5, color: AppColors.ink5),
-          ),
+          _FooterLink(label: 'Download', onTap: onDownload, compact: narrow),
+          _FooterLink(label: 'Web app', onTap: onOpenWeb, compact: narrow),
+          _FooterLink(
+              label: 'Terms', onTap: () => onLegal('terms'), compact: narrow),
+          _FooterLink(
+              label: 'Privacy',
+              onTap: () => onLegal('privacy'),
+              compact: narrow),
+          _FooterLink(
+              label: 'Refunds',
+              onTap: () => onLegal('refund'),
+              compact: narrow),
+          if (!narrow) ...[
+            const SizedBox(width: 4),
+            const Text(
+              '· Syncourse.',
+              style: TextStyle(fontSize: 10.5, color: AppColors.ink5),
+            ),
+          ],
         ],
       ),
     );
@@ -440,9 +456,14 @@ class DesktopFooter extends StatelessWidget {
 }
 
 class _FooterLink extends StatelessWidget {
-  const _FooterLink({required this.label, required this.onTap});
+  const _FooterLink({
+    required this.label,
+    required this.onTap,
+    this.compact = false,
+  });
   final String label;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -450,7 +471,7 @@ class _FooterLink extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(4),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8, vertical: 4),
         child: Text(
           label,
           style: const TextStyle(fontSize: 10.5, color: AppColors.ink4),
