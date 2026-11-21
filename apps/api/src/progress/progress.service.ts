@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
 import { pdfText } from '../common/pdf-text';
 
-const APP_URL = () => (process.env.PUBLIC_APP_URL || 'https://syncourse-web.vercel.app').replace(/\/+$/, '');
+const APP_URL = () => (process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev').replace(/\/+$/, '');
 
 /** Two short groups, easy to read over the phone and impossible to guess. */
 function newSerial(): string {

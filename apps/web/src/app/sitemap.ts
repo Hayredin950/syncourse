@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-const BASE = (process.env.NEXT_PUBLIC_APP_URL ?? "https://syncourse-web.vercel.app").replace(/\/$/, "");
+const BASE = (process.env.NEXT_PUBLIC_APP_URL ?? "https://syncourse.pages.dev").replace(/\/$/, "");
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 /** `output: export` refuses to emit a metadata route that could be dynamic. */

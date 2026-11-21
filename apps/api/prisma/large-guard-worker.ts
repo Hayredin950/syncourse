@@ -67,6 +67,8 @@ const HARD_MAX_MB = 1900;
 const DEFAULT_IN_MEMORY_MB = 512;
 /** Bot API `sendDocument` accepts 50 MB; leave a little headroom. */
 const BOT_UPLOAD_MAX = 49 * 1024 * 1024;
+/** New uploads jump the backlog for this long, so fresh content is checked first. */
+const FRESH_MS = 24 * 60 * 60 * 1000;
 
 type GuardStatus =
   | 'clean'
@@ -134,18 +136,24 @@ function sleep(ms: number) {
 // Selection
 // ---------------------------------------------------------------
 
-function whereFor(args: Args, take: number) {
+function whereFor(args: Args, take: number, freshOnly = false) {
+  const freshSince = new Date(Date.now() - FRESH_MS);
   return {
     where: {
       ...(args.course ? { course: { slug: args.course } } : {}),
       fileSizeMb: { gte: args.minMb, lte: args.maxMb },
+      ...(freshOnly
+        ? { createdAt: { gte: freshSince } }
+        : { createdAt: { lt: freshSince } }),
       ...(args.force
         ? {}
         : { scanStatus: { in: ['pending', 'too-large', 'failed'] } }),
     },
     // Smallest first: more files finished per run, and a failure early costs
     // less bandwidth. The giant 2 GB archives are handled last on purpose.
-    orderBy: [{ fileSizeMb: 'asc' as const }, { createdAt: 'asc' as const }],
+    orderBy: freshOnly
+      ? [{ createdAt: 'desc' as const }]
+      : [{ fileSizeMb: 'asc' as const }, { createdAt: 'asc' as const }],
     include: { course: { select: { id: true, slug: true } } },
     take,
   };
@@ -361,6 +369,7 @@ async function botUpload(chatId: number, path: string, name: string): Promise<St
     form.append('chat_id', String(chatId));
     form.append('disable_notification', 'true');
     form.append('caption', `Syncourse cleaned copy · ${name}`);
+    form.append('protect_content', 'true');
     form.append(
       'document',
       new Blob([new Uint8Array(buf)], { type: 'application/zip' }),
@@ -404,6 +413,10 @@ async function botForward(
         from_chat_id: fromChatId,
         message_id: messageId,
         disable_notification: true,
+        // The forwarded copy is the one deliveries reuse, so it must be the
+        // protected one. Telegram applies the flag to the new message even when
+        // the source was sent without it.
+        protect_content: true,
       }),
     });
     const json = (await res.json()) as {
@@ -460,16 +473,40 @@ async function uploadCleaned(
   );
 
   const direct = await botForward(vault, sent.id);
-  if (direct) return direct;
+  if (direct) {
+    await dropUnprotected(client, entity, sent.id);
+    return direct;
+  }
 
   // Some chats refuse a forward to themselves; an operator DM is the next best
   // home. The file_id is valid from any chat, so delivery does not care.
   for (const admin of adminIds()) {
     if (admin === vault) continue;
     const ref = await botForward(vault, sent.id, admin);
-    if (ref) return ref;
+    if (ref) {
+      await dropUnprotected(client, entity, sent.id);
+      return ref;
+    }
   }
+
+  // No protected copy exists, so the raw MTProto message is the only copy —
+  // and it is forwardable. Delete it rather than leave a leak in the vault; the
+  // row stays flagged and the next run re-downloads the source.
+  await dropUnprotected(client, entity, sent.id);
   return null;
+}
+
+/** Remove the unprotected MTProto upload once a protected copy exists. */
+async function dropUnprotected(
+  client: TelegramClient,
+  entity: Awaited<ReturnType<typeof entityFor>>,
+  messageId: number,
+): Promise<void> {
+  try {
+    await client.deleteMessages(entity, [messageId], { revoke: true });
+  } catch (err) {
+    console.warn(`  could not delete the unprotected upload: ${(err as Error).message}`);
+  }
 }
 
 // ---------------------------------------------------------------
@@ -721,12 +758,26 @@ async function main() {
     if (beyond.length) console.log(`marked ${beyond.length} file(s) beyond the MTProto limit`);
   }
 
-  const candidates = await prisma.telegramCourseLink.findMany(whereFor(args, args.limit * 5));
+  // Fresh uploads first so nothing new waits behind the 400 GB backlog, then
+  // the oldest/smallest backlog files fill whatever room is left in the batch.
+  const fresh = await prisma.telegramCourseLink.findMany(
+    whereFor(args, args.limit, true),
+  );
+  const freshIds = new Set(fresh.map((row) => row.id));
+  const remaining = args.limit - fresh.length;
+  const backlog =
+    remaining > 0
+      ? (await prisma.telegramCourseLink.findMany(whereFor(args, remaining * 5))).filter(
+          (row) => !freshIds.has(row.id),
+        )
+      : [];
+  const candidates = [...fresh, ...backlog];
   const batch = candidates.slice(0, args.limit);
 
   console.log(
     `${candidates.length} pending file(s) between ${args.minMb} and ${args.maxMb} MB; ` +
       `processing ${batch.length}` +
+      (fresh.length ? ` (${Math.min(fresh.length, batch.length)} fresh)` : '') +
       (args.dryRun ? ' — dry run' : ''),
   );
 

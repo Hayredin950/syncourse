@@ -78,6 +78,7 @@ export class NotificationsService {
           chat_id: String(user.telegramId),
           text,
           disable_web_page_preview: true,
+          protect_content: true,
         }),
       });
       return res.ok;

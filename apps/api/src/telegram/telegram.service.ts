@@ -179,7 +179,7 @@ interface NavState {
 }
 
 const BOT_USERNAME = process.env.TELEGRAM_BOT_USERNAME || 'syncourse_bot';
-const APP_URL = process.env.PUBLIC_APP_URL || 'https://syncourse-web.vercel.app';
+const APP_URL = process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev';
 
 /**
  * What a Course may be. Cheat-sheets, roadmaps and notes are Resources now — one
@@ -3908,7 +3908,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       (media.fileName ? `📦 ${esc(media.fileName)}\n` : '') +
       (media.fileSizeMb ? `⚖️ ${media.fileSizeMb} MB\n` : '') +
       `${DIV}\n` +
-      `More at <a href="${APP_URL}/resources/${media.resource.slug}">syncourse-web.vercel.app</a>`;
+      `More at <a href="${APP_URL}/resources/${media.resource.slug}">syncourse.pages.dev</a>`;
 
     const sent = await this.sendOneFile(
       chatId,
@@ -4024,7 +4024,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         (f.fileSizeMb ? `📦 ${esc(f.fileName ?? 'file')} · ${f.fileSizeMb} MB\n` : '') +
         license +
         `${DIV}\n` +
-        `More at <a href="${APP_URL}/courses/${course.slug}">syncourse-web.vercel.app</a>`;
+        `More at <a href="${APP_URL}/courses/${course.slug}">syncourse.pages.dev</a>`;
       const ok = await this.sendOneFile(chatId, f, caption, threadId);
       if (ok) sent++;
       else this.logger.error(`delivery failed for ${f.fileName} (course ${course.slug})`);
@@ -4997,6 +4997,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           text: html,
           parse_mode: 'HTML',
           disable_web_page_preview: true,
+          protect_content: true,
         });
         if (((await res.json()) as { ok: boolean }).ok) sent++;
       } catch {
@@ -5080,6 +5081,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         text: html,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
+        // Catalog pages, download links and course cards are the product. They
+        // must not be copy-pasted or forwarded into another channel, so every
+        // bot message is protected by default. Users still reach everything
+        // through the bot's own buttons and links.
+        protect_content: true,
       };
       if (threadId) body.message_thread_id = threadId;
       const safeKb = this.safeKeyboard(keyboard);
@@ -5123,6 +5129,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         photo: photoUrl,
         caption,
         parse_mode: 'HTML',
+        protect_content: true,
       };
       if (threadId) body.message_thread_id = threadId;
       const safeKb = this.safeKeyboard(keyboard);
@@ -5180,6 +5187,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         chat_id: chatId,
         text,
         disable_web_page_preview: true,
+        protect_content: true,
       };
       if (threadId) body.message_thread_id = threadId;
       const res = await this.api('sendMessage', body);

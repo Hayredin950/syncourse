@@ -195,6 +195,11 @@ export class ContentGuardService {
           document: fileId,
           disable_notification: true,
           caption: 'Syncourse vault copy',
+          // The vault message itself must not be forwardable: an operator (or
+          // anyone who gets into the vault chat) should not be able to pass the
+          // file on. Delivery still re-sends the same file_id with its own
+          // protection, so this does not break downloads.
+          protect_content: true,
         });
         const json = (await res.json()) as {
           ok: boolean;
@@ -217,6 +222,7 @@ export class ContentGuardService {
           from_chat_id: Number(chatId),
           message_id: Number(messageId),
           disable_notification: true,
+          protect_content: true,
         });
         const json = (await res.json()) as {
           ok: boolean;
@@ -259,6 +265,7 @@ export class ContentGuardService {
       form.append('chat_id', String(vault));
       form.append('disable_notification', 'true');
       form.append('caption', `Syncourse cleaned copy · ${fileName}`);
+      form.append('protect_content', 'true');
       form.append(
         'document',
         new Blob([new Uint8Array(buf)], { type: 'application/zip' }),
@@ -658,9 +665,16 @@ export class ContentGuardService {
     const classified = await this.classifyObvious();
     const vaulted = opts.vault === false ? 0 : await this.vaultPending(limit * 3);
 
-    const links = await this.prisma.telegramCourseLink.findMany({
-      where: { scanStatus: { in: ['pending', 'failed'] } },
-      orderBy: { createdAt: 'asc' },
+    // Fresh uploads jump the backlog: a file attached today must not wait
+    // behind hundreds of older rows. Once they are done, the oldest pending
+    // rows fill the rest of the batch.
+    const freshSince = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const freshLinks = await this.prisma.telegramCourseLink.findMany({
+      where: {
+        scanStatus: { in: ['pending', 'failed'] },
+        createdAt: { gte: freshSince },
+      },
+      orderBy: { createdAt: 'desc' },
       take: limit,
       select: {
         id: true,
@@ -675,6 +689,33 @@ export class ContentGuardService {
         fileMessageId: true,
       },
     });
+    const olderRoom = limit - freshLinks.length;
+    const links =
+      olderRoom > 0
+        ? [
+            ...freshLinks,
+            ...(await this.prisma.telegramCourseLink.findMany({
+              where: {
+                scanStatus: { in: ['pending', 'failed'] },
+                createdAt: { lt: freshSince },
+              },
+              orderBy: { createdAt: 'asc' },
+              take: olderRoom,
+              select: {
+                id: true,
+                courseId: true,
+                fileName: true,
+                fileSizeMb: true,
+                fileId: true,
+                vaultFileId: true,
+                vaultChatId: true,
+                vaultMessageId: true,
+                chatId: true,
+                fileMessageId: true,
+              },
+            })),
+          ]
+        : freshLinks;
     const media = await this.prisma.resourceMedia.findMany({
       where: {
         scanStatus: { in: ['pending', 'failed'] },

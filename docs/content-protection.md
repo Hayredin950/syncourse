@@ -29,10 +29,19 @@ bot picker all end there.
 
 ## 2. Telegram `protect_content`
 
-Every `sendDocument`/`forwardMessage` in `sendOneFile()` sets
-`protect_content: true`. Telegram then refuses to forward or save that message
-from the recipient's client. It does not stop a screenshot, a screen recording
-or a re-upload of the downloaded file; layers 3–5 cover those.
+Every outgoing bot message sets `protect_content: true`: the text helpers
+(`sendRich`, `sendText`, `sendPhoto`), the broadcast, notifications, the file
+delivery in `sendOneFile()`, and the vault copies. Telegram then refuses to
+forward or save those messages from the recipient's client, so the course
+catalog, download links and delivered files cannot be passed into another chat.
+It does not stop a screenshot, a screen recording or a re-upload of a downloaded
+file; layers 3–5 cover those.
+
+A quick diagnostic (`prisma/forward-check.ts`, run by the `forward-check`
+workflow) sends a protected and an unprotected copy of text and a file to the
+operator DM and tries to forward each one back. It is the check to run after
+touching this code, because Telegram's behaviour depends on the message type and
+on whether the source message was itself protected.
 
 ## 3. Durable vault copies
 
@@ -47,6 +56,12 @@ ResourceMedia.vault* (same columns)
 
 Delivery prefers `vaultFileId`. Deleting the post in the public group therefore
 does not break anything: the vault message still owns the bytes.
+
+The vault message itself is sent with `protect_content: true`, so the copy in
+the operator DM or private channel cannot be forwarded either. Copies created
+before that flag existed are migrated by the `revault` workflow
+(`prisma/reprotect-vault.ts`): it re-sends the same `file_id` as a protected
+message, updates the row, then deletes the old message. Safe to run again.
 
 Why this matters: a `file_id` is a reference, not a URL. When the last message
 holding a file is deleted, Telegram can garbage-collect the file and the

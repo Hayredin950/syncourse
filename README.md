@@ -107,7 +107,7 @@ Expo: `npm run typecheck -w apps/mobile-expo`.
 ## Deployment
 
 - **API** — `https://syncourse-api.vercel.app` (serverless NestJS; `GET /api/health` reports database connectivity).
-- **Web** — `https://syncourse-web.vercel.app`.
+- **Web** — `https://syncourse.pages.dev`.
 - **Apps** — `/download` serves the latest Android APK, Windows zip, Linux tarball and macOS disk image from the `app-latest` GitHub release. `.github/workflows/build-apps.yml` builds them from `apps/mobile` on a tag push or manually.
 - **Expo** — `apps/mobile-expo` remains available for OTA/Expo builds.
 - **CI** — `.github/workflows/ci.yml` installs, generates the Prisma client, type-checks api/web/Expo, runs the plan/parser tests, and builds.

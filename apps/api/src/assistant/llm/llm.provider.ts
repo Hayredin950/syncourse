@@ -278,7 +278,7 @@ export function resolveLlm(env: NodeJS.ProcessEnv = process.env): LlmSelection {
           env.OPENROUTER_MODEL?.trim() || DEFAULTS.openrouter,
           'https://openrouter.ai/api/v1',
           // OpenRouter attributes free-tier traffic by these two headers.
-          { 'HTTP-Referer': env.PUBLIC_APP_URL ?? 'https://syncourse-web.vercel.app', 'X-Title': 'Syncourse' },
+          { 'HTTP-Referer': env.PUBLIC_APP_URL ?? 'https://syncourse.pages.dev', 'X-Title': 'Syncourse' },
         )
       : null;
 

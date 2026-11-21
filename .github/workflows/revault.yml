@@ -1,0 +1,48 @@
+name: revault
+
+# One-time (and safe to repeat) migration: replace every existing vault copy
+# with a `protect_content` copy and delete the old, forwardable message. New
+# copies are protected at upload time, so this only exists to fix the backlog.
+#
+# Required repository secrets: DATABASE_URL, TELEGRAM_BOT_TOKEN,
+# TELEGRAM_ADMIN_IDS (or TELEGRAM_VAULT_CHAT_ID).
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'How many copies to protect in this run'
+        required: false
+        default: '200'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: revault
+  cancel-in-progress: false
+
+jobs:
+  revault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Protect the vault copies
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
+          TELEGRAM_VAULT_CHAT_ID: ${{ secrets.TELEGRAM_VAULT_CHAT_ID }}
+        run: npx tsx apps/api/prisma/reprotect-vault.ts --limit "${{ inputs.limit || '200' }}"
