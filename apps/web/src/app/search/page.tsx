@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Building2, FileText, Mic, Search, Square, X } from "lucide-react";
 import { get, post } from "@/lib/api";
+import { openAssistant } from "@/lib/assistantDock";
 import type { CourseSummary, ResourceSummary } from "@/lib/types";
 import { CourseRow } from "@/components/CourseCard";
 import AutoLoadMore from "@/components/AutoLoadMore";
@@ -13,6 +14,7 @@ import { SkRows } from "@/components/Skeleton";
 import { LoadError } from "@/components/LoadError";
 import { CoverImage } from "@/components/CoverImage";
 import { typeMeta } from "@/components/ResourceCard";
+import { tabKeyDown } from "@/lib/tabKeys";
 
 interface SearchData {
   query?: string;
@@ -39,6 +41,8 @@ const KINDS: { value: SearchKind; label: string }[] = [
   { value: "people", label: "People" },
   { value: "channels", label: "Channels" },
 ];
+
+const KIND_VALUES = KINDS.map((k) => k.value);
 
 function isKind(value: string | null): value is SearchKind {
   return !!value && KINDS.some((k) => k.value === value);
@@ -274,6 +278,8 @@ function SearchInner() {
       <div className="s-field">
         <Search size={16} className="s-field__icon" />
         <input
+          data-global-search
+          aria-keyshortcuts="Control+K Meta+K"
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -304,12 +310,22 @@ function SearchInner() {
       {q.trim().length >= 3 && (
         <p style={{ margin: "2px 0 0", fontSize: 13, opacity: 0.8 }}>
           Want an answer rather than a list?{" "}
-          <Link
-            href={`/assistant?q=${encodeURIComponent(q.trim())}`}
-            style={{ textDecoration: "underline", textUnderlineOffset: 2 }}
+          <button
+            type="button"
+            onClick={() => openAssistant({ question: q.trim() })}
+            style={{
+              textDecoration: "underline",
+              textUnderlineOffset: 2,
+              background: "none",
+              border: 0,
+              padding: 0,
+              color: "inherit",
+              font: "inherit",
+              cursor: "pointer",
+            }}
           >
             Ask the assistant
-          </Link>
+          </button>
         </p>
       )}
 
@@ -321,8 +337,10 @@ function SearchInner() {
               type="button"
               role="tab"
               aria-selected={kind === k.value}
+              tabIndex={kind === k.value ? 0 : -1}
               className={`tab${kind === k.value ? " active" : ""}`}
               onClick={() => setKind(k.value)}
+              onKeyDown={tabKeyDown(KIND_VALUES, kind, setKind)}
             >
               {k.label}
             </button>

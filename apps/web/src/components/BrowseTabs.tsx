@@ -28,21 +28,20 @@ const TABS = [
 export function BrowseTabs() {
   const pathname = usePathname();
   return (
-    <div className="browse-tabs" role="tablist" aria-label="Browse">
+    <nav className="browse-tabs" aria-label="Browse">
       {TABS.map((t) => {
         const on = pathname.startsWith(t.href);
         return (
           <Link
             key={t.href}
             href={t.href}
-            role="tab"
-            aria-selected={on}
+            aria-current={on ? "page" : undefined}
             className={`browse-tab ${on ? "active" : ""}`}
           >
             <t.icon size={14} /> {t.label}
           </Link>
         );
       })}
-    </div>
+    </nav>
   );
 }

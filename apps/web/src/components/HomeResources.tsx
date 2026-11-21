@@ -8,6 +8,7 @@ import type { ResourceList, ResourceSummary } from "@/lib/types";
 import { compact, plural } from "@/lib/format";
 import { CoverImage } from "@/components/CoverImage";
 import { ResourceCard, ResourceFeature, resourceTint, typeMeta } from "@/components/ResourceCard";
+import { tabKeyDown } from "@/lib/tabKeys";
 
 /**
  * The reading shelf on the home page — cheat-sheets, roadmaps and notes.
@@ -36,6 +37,7 @@ export function HomeResources() {
   }, []);
 
   const counts = data?.counts ?? {};
+  const tabValues = ["", ...TYPE_ORDER.filter((t) => counts[t])];
   const libraryTotal = useMemo(
     () => Object.values(counts).reduce((a, b) => a + b, 0),
     [counts],
@@ -78,8 +80,10 @@ export function HomeResources() {
           type="button"
           role="tab"
           aria-selected={!type}
+          tabIndex={!type ? 0 : -1}
           className={`res-tab ${type ? "" : "active"}`}
           onClick={() => setType("")}
+          onKeyDown={tabKeyDown(tabValues, type, setType)}
         >
           <LayoutGrid size={13} /> All
           {libraryTotal > 0 && <b>{libraryTotal}</b>}
@@ -93,8 +97,10 @@ export function HomeResources() {
               type="button"
               role="tab"
               aria-selected={type === t}
+              tabIndex={type === t ? 0 : -1}
               className={`res-tab ${type === t ? "active" : ""}`}
               onClick={() => setType(type === t ? "" : t)}
+              onKeyDown={tabKeyDown(tabValues, type, setType)}
             >
               <Icon size={13} /> {meta.plural}
               <b>{counts[t]}</b>

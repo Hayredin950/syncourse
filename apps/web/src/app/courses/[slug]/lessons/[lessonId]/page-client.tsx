@@ -7,7 +7,9 @@ import { useParams, useRouter } from "next/navigation";
 import { get, post } from "@/lib/api";
 import type { LessonDetail } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
+import { openAssistant } from "@/lib/assistantDock";
 import { SkRows } from "@/components/Skeleton";
+import { MobileHeader } from "@/components/Nav";
 import { formatSec, mediaTitle } from "@/lib/format";
 import { Toast } from "@/components/Toast";
 
@@ -163,9 +165,14 @@ export default function LessonPage() {
   if (gone) {
     return (
       <main className="page" style={{ maxWidth: 860 }}>
+        <MobileHeader title="Lesson" />
         <div className="empty-state" style={{ marginTop: 30 }}>
           <div className="empty-icon">🔍</div>
-          <p>This lesson isn&apos;t here — it may have been moved or unpublished.</p>
+          <span className="eyebrow">Lesson unavailable</span>
+          <h1 className="display" style={{ fontSize: 22, margin: "6px 0 4px" }}>
+            This lesson isn&apos;t here
+          </h1>
+          <p>It may have been moved or unpublished. The course itself is still available.</p>
           <Link href={`/courses/${slug}`} className="btn primary" style={{ display: "inline-block", marginTop: 14 }}>
             Back to the course
           </Link>
@@ -177,6 +184,7 @@ export default function LessonPage() {
   if (!lesson) {
     return (
       <main className="page" style={{ maxWidth: 860 }}>
+        <MobileHeader title="Lesson" />
         <SkRows n={5} label="Loading the lesson" />
       </main>
     );
@@ -291,14 +299,18 @@ export default function LessonPage() {
                 <div className="h-full bg-accent" style={{ width: `${progress.pct}%` }} />
               </div>
             )}
-            <Link
-              href={`/assistant?course=${encodeURIComponent(slug)}&q=${encodeURIComponent(
-                `Explain this lesson: ${lesson.title}`,
-              )}`}
-              className="mt-3 inline-block text-xs font-semibold text-accent"
+            <button
+              type="button"
+              onClick={() =>
+                openAssistant({
+                  courseSlug: slug,
+                  question: `Explain this lesson: ${lesson.title}`,
+                })
+              }
+              className="mt-3 inline-block text-left text-xs font-semibold text-accent"
             >
               ✨ Explain this lesson with the study assistant →
-            </Link>
+            </button>
           </div>
 
           {/* lesson attachments — ZIPs, PDFs (the actual downloadable files) */}

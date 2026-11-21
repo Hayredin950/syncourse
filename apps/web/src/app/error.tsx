@@ -19,11 +19,16 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
         <div style={{ fontSize: 40, marginBottom: 8 }}>⚠️</div>
         <h2 style={{ marginBottom: 8 }}>Something went wrong</h2>
         <p className="muted" style={{ margin: "0 0 20px" }}>
-          A hiccup just happened. Your account is safe — reload and you&apos;ll be right back.
+          A hiccup just happened. Your account is safe — try the page again, or head back home.
         </p>
-        <button className="btn primary" onClick={() => window.location.reload()}>
-          Reload page
-        </button>
+        <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+          <button className="btn primary" onClick={() => reset()}>
+            Try again
+          </button>
+          <a className="btn ghost" href="/">
+            Go home
+          </a>
+        </div>
       </div>
     </main>
   );

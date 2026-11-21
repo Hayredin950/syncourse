@@ -69,17 +69,17 @@ export default function Confirm({
       width={420}
       footer={
         <div className="sheet-foot__row">
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          {/* Focus starts on Cancel, not on the destructive action. Enter on a
+              dialog you did not mean to open should be harmless; the wide half
+              still belongs to the action the dialog exists for. */}
+          <button type="button" className="btn" onClick={onClose} disabled={busy} autoFocus>
             Cancel
           </button>
-          {/* The destructive option takes the wide half: it is what the dialog is
-              for, and Cancel is also the ×, the backdrop and the Escape key. */}
           <button
             type="button"
             className={`btn ${destructive ? "danger" : "primary"} btn--grow`}
             onClick={go}
             disabled={busy}
-            autoFocus
           >
             {busy ? pendingLabel : confirmLabel}
           </button>

@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Pause,
   Play,
   Star,
   Zap,
@@ -27,11 +28,17 @@ import { Sk, SkCard } from "@/components/Skeleton";
 import { useAuth } from "@/lib/auth";
 import { formatDuration, plural } from "@/lib/format";
 import { cloudinaryUrl } from "@/lib/cloudinary";
+import { clearRecentCourses, readRecentCourses, type RecentCourse } from "@/lib/recentCourses";
+import { tabKeyDown } from "@/lib/tabKeys";
+
+const TREND_TABS = ["popular", "top", "newest"] as const;
 
 export default function HomePage() {
   const [home, setHome] = useState<HomeData | null>(null);
   const [library, setLibrary] = useState<LibraryData | null>(null);
   const [forYou, setForYou] = useState<{ source: string; courses: CourseSummary[] } | null>(null);
+  /** Last courses opened on this device; useful before sign-in too. */
+  const [recent, setRecent] = useState<RecentCourse[]>([]);
   const [error, setError] = useState(false);
   const { user } = useAuth();
 
@@ -95,6 +102,8 @@ export default function HomePage() {
       .catch(() => setError(true));
   }, []);
 
+  useEffect(() => setRecent(readRecentCourses()), []);
+
   useEffect(() => {
     get<HomeData["lecturers"]>("/lecturers")
       .then(setAllLecturers)
@@ -135,14 +144,18 @@ export default function HomePage() {
     return out.slice(0, 6);
   }, [home]);
   const [slide, setSlide] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+  /** Hovering or tabbing into the hero holds the carousel without changing the
+   *  explicit pause button's state. */
+  const [heroHold, setHeroHold] = useState(false);
   const featured = featuredList[slide] ?? featuredList[0];
 
   useEffect(() => {
-    if (featuredList.length < 2) return;
+    if (featuredList.length < 2 || heroPaused || heroHold) return;
     if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const t = setInterval(() => setSlide((s) => (s + 1) % featuredList.length), 8000);
     return () => clearInterval(t);
-  }, [featuredList.length]);
+  }, [featuredList.length, heroPaused, heroHold]);
 
   if (error) {
     return (
@@ -218,6 +231,12 @@ export default function HomePage() {
       {featured && (
         <div
           className="hero"
+          onMouseEnter={() => setHeroHold(true)}
+          onMouseLeave={() => setHeroHold(false)}
+          onFocusCapture={() => setHeroHold(true)}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHeroHold(false);
+          }}
           style={
             featured.thumbnailUrl
               ? { backgroundImage: `linear-gradient(rgba(14,14,13,.35), rgba(14,14,13,.55)), url("${cloudinaryUrl(featured.thumbnailUrl, { width: 1200 })}")` }
@@ -283,10 +302,20 @@ export default function HomePage() {
                     key={c.id}
                     type="button"
                     className={`hero-dot ${i === slide ? "active" : ""}`}
-                    aria-label={`Featured ${i + 1}`}
+                    aria-label={`Show ${c.title}`}
+                    aria-current={i === slide ? "true" : undefined}
                     onClick={() => setSlide(i)}
                   />
                 ))}
+                <button
+                  type="button"
+                  className="hero-pause"
+                  aria-label={heroPaused ? "Play featured courses" : "Pause featured courses"}
+                  aria-pressed={heroPaused}
+                  onClick={() => setHeroPaused((p) => !p)}
+                >
+                  {heroPaused ? <Play size={11} fill="currentColor" /> : <Pause size={11} fill="currentColor" />}
+                </button>
               </div>
             </>
           )}
@@ -311,6 +340,31 @@ export default function HomePage() {
         </Rail>
       )}
 
+      {/* Jump back in — the last courses this device opened. It leads the page
+          for a returning reader, before the catalogue's own order. */}
+      {recent.length > 0 && (
+        <Rail
+          title="Jump back in"
+          subtitle="The courses you opened recently — pick up where you left off."
+          right={
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                clearRecentCourses();
+                setRecent([]);
+              }}
+            >
+              Clear
+            </button>
+          }
+        >
+          {recent.map((c) => (
+            <CourseCard key={c.slug} course={c} />
+          ))}
+        </Rail>
+      )}
+
       {/* New drops */}
       <Rail
         title="New drops"
@@ -328,13 +382,15 @@ export default function HomePage() {
         href="/browse?sort=top-rated"
         right={
           <div className="tabs" role="tablist" aria-label="Sort trending">
-            {(["popular", "top", "newest"] as const).map((p) => (
+            {TREND_TABS.map((p) => (
               <button
                 key={p}
                 role="tab"
                 aria-selected={trendTab === p}
+                tabIndex={trendTab === p ? 0 : -1}
                 className={`tab ${trendTab === p ? "active" : ""}`}
                 onClick={() => setTrendTab(p)}
+                onKeyDown={tabKeyDown(TREND_TABS, trendTab, setTrendTab)}
               >
                 {p === "popular" ? "Popular" : p === "top" ? "Top rated" : "Newest"}
               </button>

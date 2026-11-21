@@ -23,6 +23,8 @@ import {
 import { del, get, patch, post, apiUrl } from "@/lib/api";
 import type { CourseDetail, CourseSummary, ReviewRow, TelegramFile } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
+import { openAssistant } from "@/lib/assistantDock";
+import { rememberCourse } from "@/lib/recentCourses";
 import { StarPicker } from "@/components/StarRating";
 import { formatDuration, formatSec, compact, formatDate, plural, isOpaqueFileName, mediaTitle } from "@/lib/format";
 import { hueFromString, CourseCard } from "@/components/CourseCard";
@@ -194,6 +196,7 @@ export function CourseDetailView({ slug }: { slug: string }) {
     get<CourseDetail>(`/courses/${slug}`)
       .then((d) => {
         setCourse(d);
+        rememberCourse(d);
         setOpenSection(d.sections[0]?.id ?? null);
         // Hydrate the action row from the server. Without this the buttons always
         // opened as "Save"/"Like" — you could like a course, reload, and be
@@ -535,15 +538,17 @@ export function CourseDetailView({ slug }: { slug: string }) {
                   <SparklesInline /> Preview
                 </a>
               )}
-              {/* Scopes the assistant to this course, so "what does this cover?"
-                  answers from these transcripts instead of the whole catalogue. */}
-              <Link
-                href={`/assistant?course=${encodeURIComponent(course.slug)}`}
+              {/* Opens the dock scoped to this course, so "what does this
+                  cover?" answers from these transcripts without leaving the
+                  page the reader is deciding on. */}
+              <button
+                type="button"
                 className="hero-dl"
+                onClick={() => openAssistant({ courseSlug: course.slug, courseTitle: course.title })}
                 aria-label={`Ask the study assistant about ${course.title}`}
               >
                 <SparklesInline /> Ask about this
-              </Link>
+              </button>
             </div>
             {/* The icon carries the state, not the label. A button that swaps "Like"
                 for "Liked" makes you read a word to find out what you did; a filled

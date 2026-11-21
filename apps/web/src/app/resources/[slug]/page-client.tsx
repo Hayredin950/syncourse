@@ -28,6 +28,7 @@ import { CoverImage } from "@/components/CoverImage";
 import { compact, formatDate, mediaTitle, plural } from "@/lib/format";
 import { ResourceCard, mediaMeta, resourceTint, typeMeta } from "@/components/ResourceCard";
 import { useToast } from "@/lib/useToast";
+import { useFocusTrap } from "@/lib/useFocusTrap";
 import { Toast } from "@/components/Toast";
 
 /** The host, for a link whose stored name is a storage key or missing entirely. */
@@ -157,6 +158,18 @@ export function ResourceDetailView({ slug }: { slug: string }) {
 
   const media = r?.media ?? [];
   const images = useMemo(() => media.filter((m) => m.kind === "image" && m.url), [media]);
+  const lightbox = useFocusTrap<HTMLDivElement>(shot !== null);
+
+  // The lightbox covers the page, so the page underneath must not scroll away
+  // while the reader is paging through screenshots.
+  useEffect(() => {
+    if (shot === null) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [shot === null]);
   // A video or recording with no mirrored URL is still attached: the bot holds
   // the original, so it gets a card and a Telegram link instead of vanishing.
   const videos = useMemo(() => media.filter((m) => m.kind === "video"), [media]);
@@ -605,7 +618,15 @@ export function ResourceDetailView({ slug }: { slug: string }) {
       )}
 
       {shot !== null && images[shot] && (
-        <div className="res-lightbox" onClick={() => setShot(null)} role="dialog" aria-modal="true">
+        <div
+          ref={lightbox}
+          className="res-lightbox"
+          onClick={() => setShot(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Image viewer"
+          tabIndex={-1}
+        >
           {/* Had no handler at all: it closed only because the click bubbled to
               the backdrop, which is luck rather than a control. */}
           <button type="button" className="res-lightbox__close" aria-label="Close" onClick={() => setShot(null)}>

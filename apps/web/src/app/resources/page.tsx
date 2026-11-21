@@ -11,6 +11,7 @@ import AutoLoadMore from "@/components/AutoLoadMore";
 import { BrowseTabs } from "@/components/BrowseTabs";
 import { ResourceCard, ResourceFeature, typeMeta } from "@/components/ResourceCard";
 import { SkCards } from "@/components/Skeleton";
+import { tabKeyDown } from "@/lib/tabKeys";
 
 /**
  * The resource library — cheat-sheets, roadmaps and useful notes.
@@ -23,6 +24,7 @@ import { SkCards } from "@/components/Skeleton";
 
 const PER_PAGE = 24;
 const TYPE_ORDER = ["cheat-sheet", "roadmap", "note"];
+const TYPE_TAB_VALUES = ["", ...TYPE_ORDER];
 const SORTS = [
   { value: "newest", label: "Newest" },
   { value: "popular", label: "Most read" },
@@ -145,8 +147,10 @@ function ResourcesInner() {
             type="button"
             role="tab"
             aria-selected={!f.type}
+            tabIndex={!f.type ? 0 : -1}
             className={`res-tab ${f.type ? "" : "active"}`}
             onClick={() => apply({ type: "" })}
+            onKeyDown={tabKeyDown(TYPE_TAB_VALUES, f.type, (next) => apply({ type: next }))}
           >
             <LayoutGrid size={13} /> All
             {libraryTotal > 0 && <b>{libraryTotal}</b>}
@@ -160,8 +164,10 @@ function ResourcesInner() {
                 type="button"
                 role="tab"
                 aria-selected={f.type === t}
+                tabIndex={f.type === t ? 0 : -1}
                 className={`res-tab ${f.type === t ? "active" : ""}`}
                 onClick={() => apply({ type: f.type === t ? "" : t })}
+                onKeyDown={tabKeyDown(TYPE_TAB_VALUES, f.type, (next) => apply({ type: next }))}
               >
                 <Icon size={13} /> {meta.plural}
                 {counts[t] ? <b>{counts[t]}</b> : null}

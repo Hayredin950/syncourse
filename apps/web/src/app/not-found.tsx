@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Sk } from "@/components/Skeleton";
 import { CourseDetailView } from "./courses/[slug]/page-client";
 import { ResourceDetailView } from "./resources/[slug]/page-client";
@@ -66,15 +67,28 @@ export default function NotFound() {
   }
   if (hit === null) {
     return (
-      <div style={{ padding: "20vh 20px", textAlign: "center" }}>
-        <h1 className="display" style={{ fontSize: 48 }}>404</h1>
-        <p className="muted" style={{ marginTop: 8 }}>
-          This page could not be found.
-        </p>
-        <a className="btn primary" href="/" style={{ marginTop: 20, display: "inline-block" }}>
-          Go home
-        </a>
-      </div>
+      <main className="page">
+        <div style={{ padding: "18vh 20px 12vh", textAlign: "center" }}>
+          <div style={{ fontSize: 42, marginBottom: 10 }} aria-hidden>
+            🧭
+          </div>
+          <p className="eyebrow">404</p>
+          <h1 className="display" style={{ fontSize: "clamp(32px, 6vw, 48px)", margin: "8px 0 0" }}>
+            This link went quiet.
+          </h1>
+          <p className="muted" style={{ margin: "10px auto 0", maxWidth: "46ch", lineHeight: 1.6 }}>
+            The page may have moved, or the address may have a typo. The catalogue is still here.
+          </p>
+          <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap", marginTop: 22 }}>
+            <Link href="/browse" className="btn primary">
+              Browse the catalogue
+            </Link>
+            <Link href="/search" className="btn ghost">
+              Search instead
+            </Link>
+          </div>
+        </div>
+      </main>
     );
   }
   // Looks like a detail URL — render the real page, which fetches from the API

@@ -43,6 +43,7 @@ export function SearchableMenu({
   const [hi, setHi] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const current = options.find((o) => o.value === value);
 
   const shown = useMemo(() => {
@@ -83,6 +84,7 @@ export function SearchableMenu({
   const pick = (next: string) => {
     onChange(next);
     setOpen(false);
+    trigger.current?.focus();
   };
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -96,12 +98,14 @@ export function SearchableMenu({
     } else if (e.key === "Escape") {
       e.preventDefault();
       setOpen(false);
+      trigger.current?.focus();
     }
   };
 
   return (
     <div className={`menu menu--searchable ${className}`} ref={ref}>
       <button
+        ref={trigger}
         type="button"
         className={`menu-btn ${open ? "open" : ""}`}
         onClick={() => setOpen((o) => !o)}

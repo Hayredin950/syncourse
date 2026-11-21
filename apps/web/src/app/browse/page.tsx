@@ -13,6 +13,7 @@ import { MobileHeader } from "@/components/Nav";
 import { BrowseTabs } from "@/components/BrowseTabs";
 import { SkGrid } from "@/components/Skeleton";
 import { LoadError } from "@/components/LoadError";
+import { tabKeyDown } from "@/lib/tabKeys";
 
 const LEVELS = ["All Levels", "Beginner", "Intermediate", "Advanced"];
 // Courses only — cheat-sheets, roadmaps and notes are Resources with their own
@@ -25,6 +26,7 @@ const TYPE_TABS = [
   { value: "course", label: "Courses", icon: BookOpen },
   { value: "mini-course", label: "Mini-courses", icon: Zap },
 ] as const;
+const TYPE_TAB_VALUES = ["", ...TYPE_TABS.map((t) => t.value)];
 const SORTS = [
   { value: "newest", label: "Newest" },
   { value: "top-rated", label: "Top rated" },
@@ -199,8 +201,10 @@ function BrowseInner() {
           type="button"
           role="tab"
           aria-selected={!type}
+          tabIndex={!type ? 0 : -1}
           className={`res-tab ${type ? "" : "active"}`}
           onClick={() => setParam("type", "")}
+          onKeyDown={tabKeyDown(TYPE_TAB_VALUES, type, (next) => setParam("type", next))}
         >
           <LayoutGrid size={13} /> All
           {counts.all ? <b>{counts.all}</b> : null}
@@ -211,8 +215,10 @@ function BrowseInner() {
             type="button"
             role="tab"
             aria-selected={type === t.value}
+            tabIndex={type === t.value ? 0 : -1}
             className={`res-tab ${type === t.value ? "active" : ""}`}
             onClick={() => setParam("type", type === t.value ? "" : t.value)}
+            onKeyDown={tabKeyDown(TYPE_TAB_VALUES, type, (next) => setParam("type", next))}
           >
             <t.icon size={13} /> {t.label}
             {counts[t.value] ? <b>{counts[t.value]}</b> : null}

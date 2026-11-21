@@ -1,0 +1,216 @@
+/* The floating assistant: a launcher that belongs to the shell, and a panel
+   that can be resized or expanded without leaving the page. Colours come from
+   the same PhonoFilm tokens as the rest of the site; only the elevation is
+   louder, because this layer floats above the page. */
+
+.launcher {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 65;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 50px;
+  padding: 0 19px 0 15px;
+  border: 1px solid rgba(255, 227, 181, 0.42);
+  border-radius: var(--r-full, 999px);
+  background:
+    radial-gradient(circle at 28% 18%, rgba(255, 255, 255, 0.42), transparent 36%),
+    linear-gradient(180deg, #f4b65d 0%, #e8a13a 55%, #d18d26 100%);
+  color: #1a1309;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  box-shadow:
+    0 16px 36px -16px rgba(232, 161, 58, 0.86),
+    0 2px 0 rgba(255, 255, 255, 0.18) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.22) inset;
+  cursor: pointer;
+  transition: transform 0.18s var(--ease-out, ease), box-shadow 0.18s var(--ease, ease);
+}
+
+.launcher:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 22px 42px -16px rgba(232, 161, 58, 0.95),
+    0 2px 0 rgba(255, 255, 255, 0.22) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.24) inset;
+}
+
+.launcher:active {
+  transform: scale(0.96);
+}
+
+.launcher:focus-visible {
+  outline: 2px solid #f5f2ea;
+  outline-offset: 3px;
+}
+
+.launcher svg {
+  flex: none;
+}
+
+.label {
+  white-space: nowrap;
+}
+
+/* A slow halo, not a bounce: enough to notice on a quiet page, quiet enough
+   to ignore while reading. Stops entirely for reduced-motion users. */
+.launcher::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  z-index: -1;
+  border-radius: inherit;
+  border: 1px solid rgba(232, 161, 58, 0.32);
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .launcher::before {
+    animation: dockHalo 5.5s ease-out infinite;
+  }
+}
+
+@keyframes dockHalo {
+  0%,
+  72%,
+  100% {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  80% {
+    opacity: 0.7;
+  }
+  96% {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+}
+
+.panel {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--dock-w, 432px), calc(100vw - 32px));
+  height: min(var(--dock-h, 660px), calc(100dvh - 92px));
+  min-width: 340px;
+  min-height: 420px;
+  overflow: hidden;
+  border: 1px solid rgba(245, 242, 234, 0.14);
+  border-radius: var(--r-2xl, 22px);
+  background:
+    radial-gradient(120% 70% at 100% 0%, rgba(232, 161, 58, 0.1), transparent 58%),
+    linear-gradient(180deg, #191714 0%, #121110 100%);
+  box-shadow:
+    var(--e-4, 0 28px 70px rgba(0, 0, 0, 0.9)),
+    0 0 0 1px rgba(0, 0, 0, 0.35);
+  color: hsl(var(--foreground));
+  animation: dockIn 0.26s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.panelExpanded {
+  width: min(720px, calc(100vw - 48px));
+  height: min(900px, calc(100dvh - 44px));
+}
+
+.resizing {
+  user-select: none;
+  cursor: nwse-resize;
+}
+
+@keyframes dockIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Drag this corner to resize: left and up, because the panel is anchored to
+   the bottom-right where the launcher sits. */
+.resize {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-2xl, 22px) 0 8px 0;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.resize::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid rgba(245, 242, 234, 0.32);
+  border-left: 1.5px solid rgba(245, 242, 234, 0.32);
+  border-radius: 2px 0 0 0;
+  transition: border-color 0.15s ease;
+}
+
+.resize:hover::before,
+.resize:focus-visible::before {
+  border-color: hsl(var(--primary));
+}
+
+.resize:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+}
+
+@media (max-width: 899px) {
+  .launcher {
+    right: 14px;
+    bottom: calc(64px + env(safe-area-inset-bottom) + 10px);
+    width: 54px;
+    height: 54px;
+    padding: 0;
+  }
+
+  .label {
+    display: none;
+  }
+
+  .panel,
+  .panelExpanded {
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    min-width: 0;
+    min-height: 0;
+    padding-top: env(safe-area-inset-top);
+    border: 0;
+    border-radius: 0;
+  }
+
+  .resize {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    animation: none;
+  }
+  .launcher {
+    transition: none;
+  }
+}

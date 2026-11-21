@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/lib/useToast";
+import { tabKeyDown } from "@/lib/tabKeys";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -393,6 +394,7 @@ export default function MePage() {
     { id: "subscription", label: "Subscription", icon: <CreditCard size={14} /> },
     { id: "settings", label: "Settings", icon: <Settings size={14} /> },
   ];
+  const tabValues = tabs.map((t) => t.id);
 
   const privacyDefaults: { key: string; label: string; desc: string }[] = [
     { key: "downloadHistory", label: "Download history", desc: "Courses you've downloaded" },
@@ -481,8 +483,10 @@ export default function MePage() {
             key={t.id}
             role="tab"
             aria-selected={tab === t.id}
+            tabIndex={tab === t.id ? 0 : -1}
             className={`tab ${tab === t.id ? "active" : ""}`}
             onClick={() => setTab(t.id)}
+            onKeyDown={tabKeyDown(tabValues, tab, setTab)}
           >
             {t.icon} {t.label}
           </button>

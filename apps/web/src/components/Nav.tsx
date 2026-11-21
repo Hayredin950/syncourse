@@ -233,7 +233,10 @@ export function TopNav() {
           <form className="top-search" onSubmit={submit} role="search" ref={searchRef}>
             <Search size={18} strokeWidth={1.8} />
             <input
+              data-global-search
               aria-label="Search courses, resources, lecturers and channels"
+              aria-keyshortcuts="Control+K Meta+K"
+              title="Search everything (Ctrl K)"
               placeholder="Search everything"
               value={value}
               onChange={(e) => setValue(e.target.value)}

@@ -29,6 +29,8 @@ export function Menu({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const current = options.find((o) => o.value === value);
 
   useEffect(() => {
@@ -37,7 +39,9 @@ export function Menu({
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      trigger.current?.focus();
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -47,9 +51,37 @@ export function Menu({
     };
   }, [open]);
 
+  // Opening a listbox puts the keyboard on the current choice, not back at the
+  // top. Arrow keys then move between the real buttons.
+  useEffect(() => {
+    if (!open) return;
+    const items = panel.current?.querySelectorAll<HTMLButtonElement>('[role="option"]');
+    const selected = panel.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+    (selected ?? items?.[0])?.focus({ preventScroll: true });
+  }, [open]);
+
+  const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+      if (items.length === 0) return;
+      e.preventDefault();
+      const next =
+        e.key === "Home"
+          ? 0
+          : e.key === "End"
+            ? items.length - 1
+            : e.key === "ArrowDown"
+              ? (Math.max(-1, at) + 1) % items.length
+              : (at <= 0 ? items.length : at) - 1;
+      items[next]?.focus();
+    }
+  };
+
   return (
     <div className={`menu ${className}`} ref={ref}>
       <button
+        ref={trigger}
         type="button"
         className={`menu-btn ${open ? "open" : ""}`}
         onClick={() => setOpen((o) => !o)}
@@ -61,7 +93,12 @@ export function Menu({
         <ChevronDown className="chev" size={14} strokeWidth={2.2} />
       </button>
       {open && (
-        <div className={`menu-panel ${align === "right" ? "menu-panel--right" : ""}`} role="listbox">
+        <div
+          ref={panel}
+          className={`menu-panel ${align === "right" ? "menu-panel--right" : ""}`}
+          role="listbox"
+          onKeyDown={onPanelKeyDown}
+        >
           {options.map((o) => (
             <button
               key={o.value}
@@ -72,6 +109,7 @@ export function Menu({
               onClick={() => {
                 onChange(o.value);
                 setOpen(false);
+                trigger.current?.focus();
               }}
             >
               <span>{o.label}</span>
