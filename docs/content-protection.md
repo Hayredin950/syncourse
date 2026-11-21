@@ -114,7 +114,7 @@ Run it:
   bulk: audio/video/images become `media-only`, and RAR/7z/split archives
   become `unsupported`. Neither is ever called `clean`.
 - **Automatically, large files** — `.github/workflows/content-guard-large.yml`
-  runs hourly with `--limit 3 --clean`. It logs into MTProto as the same bot,
+  runs hourly with `--limit 8 --clean`. It logs into MTProto as the same bot,
   downloads archives the Bot API refuses (up to 1.9 GB), applies the same
   rules, and uploads a cleaned copy to the vault. Cleaned copies under 50 MB
   go through the Bot API; larger ones go through MTProto and are forwarded once

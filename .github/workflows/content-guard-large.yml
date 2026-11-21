@@ -30,7 +30,11 @@ on:
       limit:
         description: 'Files to process in this run (keep the job under 6 h)'
         required: true
-        default: '3'
+        default: '8'
+      min_mb:
+        description: 'Lower size bound (default 19 — the Bot API ceiling)'
+        required: false
+        default: '19'
       max_mb:
         description: 'Upper size bound (default 1900; MTProto caps bots near 2 GB)'
         required: false
@@ -111,7 +115,8 @@ jobs:
           TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
           TELEGRAM_GUARD_ALLOWED: ${{ secrets.TELEGRAM_GUARD_ALLOWED }}
           TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
-          LIMIT: ${{ inputs.limit || '3' }}
+          LIMIT: ${{ inputs.limit || '8' }}
+          MIN_MB: ${{ inputs.min_mb || '19' }}
           MAX_MB: ${{ inputs.max_mb || '1900' }}
           COURSE: ${{ inputs.course }}
           CLEAN: ${{ github.event_name == 'schedule' && 'true' || inputs.clean }}
@@ -119,7 +124,7 @@ jobs:
           STATS: ${{ inputs.stats }}
           PROBE: ${{ inputs.probe }}
         run: |
-          args=(--limit "$LIMIT" --max-mb "$MAX_MB")
+          args=(--limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB")
           if [ -n "$COURSE" ]; then args+=(--course "$COURSE"); fi
           if [ "$CLEAN" = "true" ]; then args+=(--clean); fi
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi

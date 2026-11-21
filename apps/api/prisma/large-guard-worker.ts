@@ -678,6 +678,28 @@ async function main() {
   if (!args.dryRun) {
     const classified = await classifyObvious(prisma);
     if (classified) console.log(`classified ${classified} media/unsupported row(s) without downloading`);
+
+    // Anything past the bot MTProto ceiling cannot be opened by this worker.
+    // Say so once, with the right reason, instead of leaving the API's
+    // "Bot API limit" note on it forever.
+    const beyond = await prisma.telegramCourseLink.findMany({
+      where: {
+        scanStatus: { in: ['pending', 'too-large', 'failed'] },
+        fileSizeMb: { gt: HARD_MAX_MB },
+      },
+      select: { id: true, fileName: true },
+      take: 100,
+    });
+    for (const row of beyond) {
+      await record(row.id, 'too-large', [
+        {
+          kind: 'promo',
+          entry: row.fileName ?? '(file)',
+          detail: `larger than the ${HARD_MAX_MB} MB MTProto limit`,
+        },
+      ]);
+    }
+    if (beyond.length) console.log(`marked ${beyond.length} file(s) beyond the MTProto limit`);
   }
 
   const candidates = await prisma.telegramCourseLink.findMany(whereFor(args, args.limit * 5));
