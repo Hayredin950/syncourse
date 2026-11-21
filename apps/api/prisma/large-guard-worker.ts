@@ -297,24 +297,47 @@ async function botChatId(raw: string): Promise<number | null> {
   }
 }
 
+async function reachableChat(chatId: number): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${token()}/getChat?chat_id=${chatId}`,
+    );
+    const json = (await res.json()) as { ok: boolean };
+    return json.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The private channel when one is configured, then an operator DM from the
- * environment, then the first staff account paired with the bot. The last
- * fallback means the worker can clean files without a dedicated channel.
+ * environment, then the first staff account the bot can actually reach. The
+ * last fallback means the worker can clean files without a dedicated channel,
+ * but it validates each candidate so a stale demo account cannot swallow the
+ * upload.
  */
 async function resolveVault(): Promise<number | null> {
   const configured = (process.env.TELEGRAM_VAULT_CHAT_ID || '').trim();
-  if (configured) return botChatId(configured);
+  if (configured) {
+    const id = await botChatId(configured);
+    if (id != null) return id;
+  }
 
   const admin = adminIds()[0];
-  if (admin) return admin;
+  if (admin && (await reachableChat(admin))) return admin;
 
-  const staff = await prisma.user.findFirst({
+  const staff = await prisma.user.findMany({
     where: { isStaff: true, telegramId: { not: null } },
     orderBy: { createdAt: 'asc' },
+    take: 10,
     select: { telegramId: true },
   });
-  return staff?.telegramId ? Number(staff.telegramId) : null;
+  for (const row of staff) {
+    const id = Number(row.telegramId);
+    if (!Number.isFinite(id) || id === 0) continue;
+    if (await reachableChat(id)) return id;
+  }
+  return null;
 }
 
 /** GramJS needs an access hash; recent dialogs populate its entity cache. */
@@ -678,9 +701,11 @@ async function main() {
   }
 
   const vault = args.clean ? await resolveVault() : null;
-  if (args.clean && !vault) {
+  if (vault) {
+    console.log(`vault target: ${vault}`);
+  } else if (args.clean) {
     console.warn(
-      'No vault target: set TELEGRAM_VAULT_CHAT_ID, TELEGRAM_ADMIN_IDS, or pair a staff account. ' +
+      'No reachable vault target: set TELEGRAM_VAULT_CHAT_ID or TELEGRAM_ADMIN_IDS. ' +
         'Scanning will continue, but cleaned copies cannot be uploaded.',
     );
   }
