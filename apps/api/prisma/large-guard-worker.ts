@@ -527,6 +527,25 @@ async function scanDownloaded(
   args: Args,
 ): Promise<{ report: GuardReport; cleanedPath: string | null }> {
   if (inspectKind(name) !== 'zip') {
+    if (sizeMb > args.inMemoryMb) {
+      // A giant PDF would need the whole file in the heap. Report the limit
+      // honestly instead of risking the runner.
+      return {
+        report: {
+          status: 'flagged',
+          findings: [
+            {
+              kind: 'promo',
+              entry: name,
+              detail: `larger than the ${args.inMemoryMb} MB in-memory scan limit`,
+            },
+          ],
+          removable: [],
+          entries: 0,
+        },
+        cleanedPath: null,
+      };
+    }
     const buf = await readFile(path);
     return { report: analyzeContent(name, buf, { allowed: allowed() }), cleanedPath: null };
   }

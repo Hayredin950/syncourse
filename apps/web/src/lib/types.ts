@@ -936,6 +936,8 @@ export interface AdminGuardRun {
   scanned: number;
   flagged: number;
   cleaned: number;
+  /** Media/unsupported rows cleared in bulk before the batch. */
+  classified: number;
   skipped: number;
   vaultConfigured: boolean;
   results: {

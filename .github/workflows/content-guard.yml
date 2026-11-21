@@ -7,8 +7,9 @@ name: content-guard
 #
 # Kept small on purpose. A serverless request has a short wall clock, and the
 # Bot API only downloads files up to 20 MB, so the queue drains a few at a time
-# (`limit: 2`). Larger files are recorded as `too-large` and shown in the admin
-# console instead of being silently treated as clean.
+# (`limit: 2`). Larger files are recorded as `too-large`; the separate
+# content-guard-large workflow opens those over MTProto and uploads cleaned
+# copies.
 #
 # Requires the same TELEGRAM_SCAN_SECRET repository secret as telegram-scan,
 # and TELEGRAM_VAULT_CHAT_ID on the API (private channel, bot as admin).
