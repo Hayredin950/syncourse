@@ -332,9 +332,19 @@ model ResourceMedia {
   fileSizeMb     Float?
   caption        String?
   orderIndex     Int      @default(0)
+  /// Durable vault copy, same idea as TelegramCourseLink.vaultFileId.
+  vaultChatId    BigInt?
+  vaultMessageId BigInt?
+  vaultFileId    String?
+  vaultedAt      DateTime?
+  /// Content guard state, see TelegramCourseLink.
+  scanStatus     String   @default("pending")
+  scanFindings   String?
+  scannedAt      DateTime?
   resource       Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
 
   @@index([resourceId, orderIndex])
+  @@index([scanStatus])
 }
 
 // ---------------------------------------------------------------
@@ -778,6 +788,18 @@ model TelegramCourseLink {
   fileName        String?
   fileSizeMb      Float?
   caption         String?
+  /// Durable copy in the private vault chat. Deliveries prefer this over the
+  /// source message, so deleting a post in the group cannot break a download
+  /// that someone already paid for.
+  vaultChatId     BigInt?
+  vaultMessageId  BigInt?
+  vaultFileId     String?
+  vaultedAt       DateTime?
+  /// Content guard state: pending → clean | flagged | cleaned | too-large |
+  /// no-file | failed. `scanFindings` is a JSON array of what was found.
+  scanStatus      String         @default("pending")
+  scanFindings    String?
+  scannedAt       DateTime?
   createdById     String?
   createdAt       DateTime       @default(now())
   /// Indexer state, so a long backfill is resumable and observable:
@@ -793,6 +815,7 @@ model TelegramCourseLink {
   @@index([courseId, moduleOrder, partIndex])
   @@index([sectionId])
   @@index([indexStatus])
+  @@index([scanStatus])
 }
 
 // Persisted "last file this Telegram user sent/forwarded to the bot" so

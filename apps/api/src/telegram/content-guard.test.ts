@@ -1,0 +1,104 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import AdmZip from 'adm-zip';
+import { analyzeContent, stripContent } from './content-guard';
+
+/** The exact ad sheet found inside a re-shared LinkedIn Learning pack. */
+const PROMO_README = `To Download More Courses Like This One:
+
+Java, C++, C#, Python and More: https://t.me/The_Coding_Space
+
+Linkedin Courses: https://t.me/Linkedin_Learning
+
+Python Courses: https://t.me/LearnPython3
+
+Udemy Courses: https://t.me/Zero_To_Mastery
+
+Codedamn Courses: https://t.me/codedamn
+
+Javascript Courses: https://t.me/JavaScript_Trainings
+
+Web development Courses: https://t.me/webdev_trainings
+
+React and Nextjs Courses: https://t.me/React_Training
+`;
+
+function zip(files: Record<string, string>): Buffer {
+  const z = new AdmZip();
+  for (const [name, body] of Object.entries(files)) z.addFile(name, Buffer.from(body));
+  return z.toBuffer();
+}
+
+test('flags a packager readme and .url shortcut as removable', () => {
+  const buf = zip({
+    'Readme.txt': PROMO_README,
+    'Linkedin_Learning.url': '[InternetShortcut]\r\nURL=https://t.me/Linkedin_Learning\r\n',
+    '01 Introduction.mp4': 'not really a video',
+    'notes/week-1.md': '# Week 1\n\nWrite your first function.',
+  });
+  const report = analyzeContent('linkedin-learning.zip', buf, {
+    allowed: ['syncourse', 'syncourse_bot'],
+  });
+  assert.equal(report.status, 'flagged');
+  assert.ok(report.removable.includes('Readme.txt'));
+  assert.ok(report.removable.includes('Linkedin_Learning.url'));
+  // Course material is never in the removal list.
+  assert.ok(!report.removable.includes('notes/week-1.md'));
+  assert.ok(report.findings.some((f) => f.kind === 'shortcut'));
+  assert.ok(report.findings.some((f) => f.kind === 'promo'));
+  assert.ok(report.findings.some((f) => f.url === 'https://t.me/Linkedin_Learning'));
+});
+
+test('leaves our own channel links alone', () => {
+  const buf = zip({
+    'README.md': 'Join the community: https://t.me/syncourse\n',
+    'lesson.md': 'Open https://syncourse.pages.dev to track progress.',
+  });
+  const report = analyzeContent('course.zip', buf, {
+    allowed: ['syncourse', 'syncourse_bot'],
+  });
+  assert.equal(report.status, 'clean');
+  assert.deepEqual(report.removable, []);
+});
+
+test('flags a foreign link but does not remove real notes that mention it', () => {
+  const buf = zip({
+    'notes.md': 'Credits: the author posts at https://t.me/some_author\n',
+  });
+  const report = analyzeContent('course.zip', buf, {
+    allowed: ['syncourse', 'syncourse_bot'],
+  });
+  assert.equal(report.status, 'flagged');
+  assert.deepEqual(report.removable, []);
+});
+
+test('plain text ad is flagged', () => {
+  const report = analyzeContent('download-more.txt', Buffer.from(PROMO_README), {
+    allowed: ['syncourse'],
+  });
+  assert.equal(report.status, 'flagged');
+  assert.ok(report.findings.length >= 2);
+});
+
+test('strips only the flagged entries', () => {
+  const buf = zip({
+    'Readme.txt': PROMO_README,
+    'Linkedin_Learning.url': 'URL=https://t.me/Linkedin_Learning\n',
+    '01 Introduction.mp4': 'video bytes',
+  });
+  const cleaned = stripContent(buf, ['Readme.txt', 'Linkedin_Learning.url']);
+  assert.ok(cleaned);
+  const zipAfter = new AdmZip(cleaned!);
+  const names = zipAfter.getEntries().map((e) => e.entryName).sort();
+  assert.deepEqual(names, ['01 Introduction.mp4']);
+  // The cleaned archive passes the guard.
+  const report = analyzeContent('course.zip', cleaned!, { allowed: ['syncourse'] });
+  assert.equal(report.status, 'clean');
+});
+
+test('a corrupt archive is reported, never silently clean', () => {
+  const report = analyzeContent('broken.zip', Buffer.from('not a zip at all'), {
+    allowed: ['syncourse'],
+  });
+  assert.equal(report.status, 'flagged');
+});

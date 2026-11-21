@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CloudinaryService, type UploadKind } from '../cloudinary/cloudinary.service';
 import { parseChatRef, TelegramService } from '../telegram/telegram.service';
+import { ContentGuardService } from '../telegram/content-guard.service';
 import { PLANS, premiumExpiresAt } from '../payments/plans';
 import { bumpVersion, legalTitle } from '../legal/legal.constants';
 import { matchRows } from '../common/match-rows';
@@ -169,6 +170,7 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
     private readonly telegram: TelegramService,
+    private readonly guard: ContentGuardService,
   ) {}
 
   private async assertStaff(userId: string): Promise<void> {
@@ -2098,6 +2100,18 @@ export class AdminService {
         ? { fileName: forwarded.fileName, fileSizeMb: forwarded.fileSizeMb, at: forwarded.updatedAt }
         : null,
     };
+  }
+
+  /** Vault coverage + everything the content guard flagged. */
+  async guardSummary(userId: string) {
+    await this.assertStaff(userId);
+    return this.guard.summary();
+  }
+
+  /** Run a guard batch from the console (vault copies + leak scan). */
+  async guardScan(userId: string, body: { limit?: number; clean?: boolean }) {
+    await this.assertStaff(userId);
+    return this.guard.run({ limit: body.limit, clean: body.clean });
   }
 
   /** The files attached to a course, grouped into modules. */

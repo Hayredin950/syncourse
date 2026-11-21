@@ -7,10 +7,12 @@ import {
   Link2,
   Megaphone,
   RefreshCw,
+  ScanLine,
   Send,
+  ShieldCheck,
 } from "lucide-react";
 import { get, post } from "@/lib/api";
-import type { AdminTelegramConsole } from "@/lib/types";
+import type { AdminGuardSummary, AdminTelegramConsole } from "@/lib/types";
 import { relativeTime } from "@/lib/metrics";
 import { useAdminToast } from "@/components/admin/AdminToast";
 import AdminEmpty from "@/components/admin/AdminEmpty";
@@ -39,6 +41,8 @@ export default function AdminTelegramPage() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState("");
   const [scanResult, setScanResult] = useState("");
+  const [guard, setGuard] = useState<AdminGuardSummary | null>(null);
+  const [guardNote, setGuardNote] = useState("");
 
   const load = useCallback(() => {
     // Clearing first matters for the retry button: the error branch renders on a
@@ -48,6 +52,10 @@ export default function AdminTelegramPage() {
     get<AdminTelegramConsole>("/admin/telegram")
       .then(setData)
       .catch((e) => setError(e instanceof Error ? e.message : "Could not reach the bot"));
+    // The guard is a separate table; a failure here must not blank the console.
+    get<AdminGuardSummary>("/admin/telegram/guard")
+      .then(setGuard)
+      .catch(() => setGuard(null));
   }, []);
 
   useEffect(load, [load]);
@@ -258,6 +266,153 @@ export default function AdminTelegramPage() {
               </span>
             </div>
           </div>
+
+
+          <AdminFold
+            title="Content guard"
+            hint={
+              guard
+                ? `${guard.vault.covered}/${guard.vault.total} vaulted · ${(guard.courses.flagged ?? 0) + (guard.resources.flagged ?? 0)} flagged`
+                : "Not loaded"
+            }
+            collapseOnPhone
+          >
+            <p className="page-desc" style={{ marginTop: -4 }}>
+              Every attached file gets a second copy in the private vault, so deleting the original group post cannot
+              break a download. Files under {guard?.maxMb ?? 19} MB are opened and checked for other channels&apos;
+              Telegram links and <code>.url</code> shortcuts. Nothing is rewritten until you choose clean.
+            </p>
+            {!guard ? (
+              <p className="admin-field__hint">Could not read the guard summary. Try Refresh.</p>
+            ) : (
+              <>
+                {guard.vaultTarget === "admin-dm" && (
+                  <p className="admin-field__hint" style={{ marginBottom: 10 }}>
+                    Vault is using the first operator&apos;s DM with the bot. Set <code>TELEGRAM_VAULT_CHAT_ID</code> to
+                    a private channel to move the copies out of that chat.
+                  </p>
+                )}
+                {!guard.vaultConfigured && (
+                  <div className="admin-notice admin-notice--warn" role="status" style={{ marginBottom: 12 }}>
+                    <AlertTriangle size={14} />
+                    <span>
+                      <strong>Vault is off.</strong> Set <code>TELEGRAM_VAULT_CHAT_ID</code> to a private channel where
+                      the bot is an admin. Until then downloads still depend on the source message existing.
+                    </span>
+                  </div>
+                )}
+                <div className="admin-minitiles" style={{ marginBottom: 12 }}>
+                  <div className="admin-minitile">
+                    <strong>{guard.vault.covered.toLocaleString("en-US")}</strong>
+                    <span>Vault copies</span>
+                  </div>
+                  <div className="admin-minitile">
+                    <strong>{((guard.courses.pending ?? 0) + (guard.resources.pending ?? 0)).toLocaleString("en-US")}</strong>
+                    <span>Waiting to scan</span>
+                  </div>
+                  <div className="admin-minitile">
+                    <strong>{((guard.courses.flagged ?? 0) + (guard.resources.flagged ?? 0)).toLocaleString("en-US")}</strong>
+                    <span>Flagged</span>
+                  </div>
+                  <div className="admin-minitile">
+                    <strong>{((guard.courses.cleaned ?? 0) + (guard.resources.cleaned ?? 0)).toLocaleString("en-US")}</strong>
+                    <span>Cleaned</span>
+                  </div>
+                  <div className="admin-minitile">
+                    <strong>{((guard.courses["too-large"] ?? 0) + (guard.resources["too-large"] ?? 0)).toLocaleString("en-US")}</strong>
+                    <span>Too large</span>
+                  </div>
+                </div>
+                <div className="admin-inline">
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--primary admin-btn--sm"
+                    disabled={Boolean(busy) || !guard.vaultConfigured}
+                    onClick={async () => {
+                      setBusy("guard");
+                      setGuardNote("");
+                      try {
+                        const r = await post<{ scanned: number; flagged: number; cleaned: number; vaulted: number }>(
+                          "/admin/telegram/guard/scan",
+                          { limit: 3, clean: false },
+                        );
+                        const message = `${r.scanned} scanned, ${r.vaulted} vaulted, ${r.flagged} flagged.`;
+                        setGuardNote(message);
+                        toast.success(message);
+                        const next = await get<AdminGuardSummary>("/admin/telegram/guard");
+                        setGuard(next);
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : "Could not scan");
+                      } finally {
+                        setBusy("");
+                      }
+                    }}
+                  >
+                    <ScanLine size={12} /> {busy === "guard" ? "Scanning…" : "Scan next 3"}
+                  </button>
+                  <ConfirmButton
+                    label="Scan & clean 3"
+                    question="Re-upload flagged archives without their ad shortcuts and promo readmes? The original vault copy is kept."
+                    confirmLabel="Scan and clean"
+                    className="admin-btn admin-btn--ghost admin-btn--sm"
+                    icon={false}
+                    busy={busy === "guard-clean"}
+                    disabled={Boolean(busy) || !guard.vaultConfigured}
+                    onConfirm={async () => {
+                      setBusy("guard-clean");
+                      setGuardNote("");
+                      try {
+                        const r = await post<{ scanned: number; flagged: number; cleaned: number }>(
+                          "/admin/telegram/guard/scan",
+                          { limit: 3, clean: true },
+                        );
+                        const message = `${r.scanned} scanned, ${r.cleaned} cleaned, ${r.flagged} left flagged.`;
+                        setGuardNote(message);
+                        toast.success(message);
+                        const next = await get<AdminGuardSummary>("/admin/telegram/guard");
+                        setGuard(next);
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : "Could not clean");
+                      } finally {
+                        setBusy("");
+                      }
+                    }}
+                  />
+                  <span className="admin-field__hint">
+                    {guardNote || "A scheduled run scans a couple of files every 30 minutes."}
+                  </span>
+                </div>
+                {guard.flagged.length > 0 && (
+                  <div style={{ marginTop: 12 }}>
+                    {guard.flagged.slice(0, 8).map((row) => (
+                      <div key={`${row.kind}-${row.id}`} className="admin-row">
+                        <div className="admin-row__main">
+                          <div className="admin-row__title">
+                            <ShieldCheck size={12} style={{ display: "inline", verticalAlign: -2, marginRight: 5 }} />
+                            {row.title}
+                          </div>
+                          <div className="admin-row__meta">
+                            {row.fileName ?? "file"} · {row.status}
+                            {row.findings.length
+                              ? ` · ${row.findings
+                                  .slice(0, 3)
+                                  .map((f) => f.url ?? f.detail ?? f.entry)
+                                  .join(", ")}`
+                              : ""}
+                          </div>
+                        </div>
+                        <div className="admin-row__actions">
+                          <span className="admin-table__quiet">
+                            {row.scannedAt ? relativeTime(row.scannedAt) : "—"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </AdminFold>
 
           <AdminFold
             title="Recent bot activity"

@@ -905,6 +905,48 @@ export interface AdminTelegramConsole {
   forwarded: { fileName: string | null; fileSizeMb: number | null; at: string } | null;
 }
 
+export interface AdminGuardFinding {
+  kind: "shortcut" | "telegram-link" | "promo" | "ad-name";
+  entry: string;
+  url?: string;
+  detail?: string;
+}
+
+export interface AdminGuardSummary {
+  vaultConfigured: boolean;
+  vaultTarget: "channel" | "admin-dm" | "off";
+  maxMb: number;
+  courses: Record<string, number>;
+  resources: Record<string, number>;
+  vault: { covered: number; total: number };
+  flagged: {
+    kind: "course" | "resource";
+    id: string;
+    title: string;
+    slug: string;
+    fileName: string | null;
+    status: string;
+    findings: AdminGuardFinding[];
+    scannedAt: string | null;
+  }[];
+}
+
+export interface AdminGuardRun {
+  vaulted: number;
+  scanned: number;
+  flagged: number;
+  cleaned: number;
+  skipped: number;
+  vaultConfigured: boolean;
+  results: {
+    kind: "course" | "resource";
+    id: string;
+    name: string;
+    status: string;
+    findings: number;
+  }[];
+}
+
 export interface AdminTelegramImportResult {
   files: number;
   created: number;

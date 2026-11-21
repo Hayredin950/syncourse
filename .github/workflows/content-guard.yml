@@ -1,0 +1,47 @@
+name: content-guard
+
+# Two minutes of upkeep every half hour: copy the next attachments into the
+# private vault, then open the oldest ones and look for other channels' ad
+# links and `.url` shortcuts. Flagged ZIPs are re-uploaded without those
+# entries; the original vault copy is never deleted.
+#
+# Kept small on purpose. A serverless request has a short wall clock, and the
+# Bot API only downloads files up to 20 MB, so the queue drains a few at a time
+# (`limit: 2`). Larger files are recorded as `too-large` and shown in the admin
+# console instead of being silently treated as clean.
+#
+# Requires the same TELEGRAM_SCAN_SECRET repository secret as telegram-scan,
+# and TELEGRAM_VAULT_CHAT_ID on the API (private channel, bot as admin).
+on:
+  schedule:
+    - cron: '15,45 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: content-guard
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Vault + scan the next files
+        env:
+          API_URL: https://syncourse-api.vercel.app
+          SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
+        run: |
+          set -euo pipefail
+          # One call vaults a batch and scans two files. A second call keeps the
+          # queue moving without turning this into a long-running job.
+          for pass in 1 2; do
+            body=$(curl -sS --max-time 90 -X POST "$API_URL/api/telegram/guard/scan/cron" \
+              -H 'content-type: application/json' \
+              -H "x-scan-secret: $SCAN_SECRET" \
+              -d '{"limit":2,"clean":true}')
+            echo "pass $pass: $body"
+            echo "$body" | grep -q '"scanned"'
+          done

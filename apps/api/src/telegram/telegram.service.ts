@@ -3890,12 +3890,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       where: { id: mediaId },
       select: {
         telegramFileId: true,
+        vaultFileId: true,
         fileName: true,
         fileSizeMb: true,
         resource: { select: { id: true, title: true, slug: true, isPremium: true } },
       },
     });
-    if (!media?.telegramFileId) {
+    if (!media?.telegramFileId && !media?.vaultFileId) {
       return this.sendText(chatId, 'That file is no longer attached — open the resource again.', threadId);
     }
     if (media.resource.isPremium && !(await this.canDownloadPremium(chatId))) {
@@ -3912,7 +3913,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const sent = await this.sendOneFile(
       chatId,
       {
-        fileId: media.telegramFileId,
+        // Prefer the vault copy so a deleted source message cannot break it.
+        fileId: media.vaultFileId ?? media.telegramFileId,
+        vaultFileId: null,
         fileName: media.fileName,
         fileSizeMb: media.fileSizeMb,
       } as unknown as TelegramFileRow,
@@ -3992,6 +3995,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (course.isPremium && !(await this.canDownloadPremium(chatId))) {
       return this.denyPremiumDownload(chatId, course.title, threadId);
     }
+    // In a DM the chat id *is* the Telegram user id; group ids are negative and
+    // match nobody. The username is printed on every premium file so a leaked
+    // screenshot can be traced back to the account that pulled it.
+    const reader = chatId > 0
+      ? await this.prisma.user
+          .findFirst({
+            where: { telegramId: BigInt(chatId) },
+            select: { id: true, username: true },
+          })
+          .catch(() => null)
+      : null;
+    const license =
+      course.isPremium && reader?.username
+        ? `🔒 Licensed to <b>@${esc(reader.username)}</b> · personal use only\n`
+        : '';
     let sent = 0;
     for (const [i, f] of files.entries()) {
       // Label from the stored part number, not the loop index: sending part 2 on
@@ -4004,6 +4022,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         partLabel +
         `${DIV}\n` +
         (f.fileSizeMb ? `📦 ${esc(f.fileName ?? 'file')} · ${f.fileSizeMb} MB\n` : '') +
+        license +
         `${DIV}\n` +
         `More at <a href="${APP_URL}/courses/${course.slug}">syncourse-web.vercel.app</a>`;
       const ok = await this.sendOneFile(chatId, f, caption, threadId);
@@ -4021,12 +4040,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.course
       .update({ where: { id: course.id }, data: { downloadCount: { increment: 1 } } })
       .catch(() => undefined);
-    // Attribute the delivery when the chat belongs to a paired reader. In a DM
-    // the chat id *is* the Telegram user id; group ids are negative and match
-    // nobody, which is the anonymous case and fine.
-    const reader = await this.prisma.user
-      .findFirst({ where: { telegramId: BigInt(chatId) }, select: { id: true } })
-      .catch(() => null);
+    // Attribute the delivery when the chat belongs to a paired reader.
     await this.prisma.downloadEvent
       .create({ data: { courseId: course.id, userId: reader?.id ?? null, method: 'bot' } })
       .catch(() => undefined);
@@ -4056,12 +4070,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         let res: Response;
-        if (f.fileId) {
+        // Deliver from the vault copy when the guard has made one: the vault
+        // message is ours, so a deleted source post cannot break this.
+        const fileId = f.vaultFileId ?? f.fileId;
+        if (fileId) {
           const body: Record<string, unknown> = {
             chat_id: chatId,
-            document: f.fileId,
+            document: fileId,
             caption,
             parse_mode: 'HTML',
+            // Stops the recipient forwarding the file to someone else or
+            // saving it to their own Telegram cloud. It cannot stop a screen
+            // recording or a re-upload, which is why the caption is licensed.
+            protect_content: true,
           };
           if (threadId) body.message_thread_id = threadId;
           res = await this.api('sendDocument', body);
@@ -4070,6 +4091,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             chat_id: chatId,
             from_chat_id: String(f.chatId),
             message_id: Number(f.fileMessageId),
+            protect_content: true,
           };
           // the old code dropped this, landing forum files in the wrong topic
           if (threadId) body.message_thread_id = threadId;
@@ -4077,7 +4099,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         }
         const json = (await res.json()) as { ok: boolean; description?: string; parameters?: { retry_after?: number } };
         if (json.ok) {
-          if (!f.fileId) await this.sendText(chatId, caption, threadId);
+          if (!fileId) await this.sendText(chatId, caption, threadId);
           return true;
         }
         const wait = json.parameters?.retry_after;

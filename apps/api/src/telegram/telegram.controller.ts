@@ -4,6 +4,7 @@ import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
+import { ContentGuardService } from './content-guard.service';
 import { TelegramService, TelegramUpdate } from './telegram.service';
 
 class ScanGroupDto {
@@ -29,10 +30,25 @@ class ScanGroupDto {
   force?: boolean;
 }
 
+class GuardScanDto {
+  /** Files to inspect in this call. Small by design: a serverless request. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  limit?: number;
+
+  /** Re-upload flagged ZIPs without their ad shortcuts/readmes. */
+  @IsOptional()
+  @IsBoolean()
+  clean?: boolean;
+}
+
 @Controller('telegram')
 export class TelegramController {
   constructor(
     private readonly telegram: TelegramService,
+    private readonly guard: ContentGuardService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -95,5 +111,41 @@ export class TelegramController {
     const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
     if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
     return this.telegram.scanOwnPosts(body);
+  }
+
+  /** Content guard summary: vault coverage and everything the scanner flagged. */
+  @Get('guard')
+  async guardSummary(@CurrentUser() user: AuthUser) {
+    const dbUser = await this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: { isStaff: true },
+    });
+    if (!dbUser?.isStaff) throw new ForbiddenException('Staff access required');
+    return this.guard.summary();
+  }
+
+  /** Staff-triggered batch. Reads the next `limit` files and records findings. */
+  @Post('guard/scan')
+  @HttpCode(HttpStatus.OK)
+  async guardScan(@Body() body: GuardScanDto, @CurrentUser() user: AuthUser) {
+    const dbUser = await this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: { isStaff: true },
+    });
+    if (!dbUser?.isStaff) throw new ForbiddenException('Staff access required');
+    return this.guard.run({ limit: body.limit, clean: body.clean });
+  }
+
+  /** The scheduled variant. The workflow calls this every half hour. */
+  @Public()
+  @Post('guard/scan/cron')
+  @HttpCode(HttpStatus.OK)
+  async guardCron(
+    @Headers('x-scan-secret') secret?: string,
+    @Body() body?: GuardScanDto,
+  ) {
+    const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
+    if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
+    return this.guard.run({ limit: body?.limit, clean: body?.clean });
   }
 }

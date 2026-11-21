@@ -7,16 +7,7 @@ import {
   Patch,
   Post,
 } from '@nestjs/common';
-import {
-  IsArray,
-  IsBoolean,
-  IsIn,
-  IsInt,
-  IsNumber,
-  IsOptional,
-  IsString,
-  ValidateNested,
-} from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, ValidateNested, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AdminService, type AdminBatchField, type AdminBatchMode, type AdminBatchSnapshot } from './admin.service';
 import { CurrentUser } from '../common/current-user.decorator';
@@ -382,6 +373,18 @@ class TelegramImportDto {
   to: number;
 }
 
+class GuardScanDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  limit?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  clean?: boolean;
+}
+
 class BroadcastDto {
   @IsString()
   text: string;
@@ -674,6 +677,18 @@ export class AdminController {
   @Get('telegram')
   telegram(@CurrentUser() user: AuthUser) {
     return this.admin.telegramConsole(user.id);
+  }
+
+  /** Staff-only. Vault coverage + content-guard findings. */
+  @Get('telegram/guard')
+  guard(@CurrentUser() user: AuthUser) {
+    return this.admin.guardSummary(user.id);
+  }
+
+  /** Staff-only. Inspect the next files, optionally rewriting flagged ZIPs. */
+  @Post('telegram/guard/scan')
+  guardScan(@CurrentUser() user: AuthUser, @Body() dto: GuardScanDto) {
+    return this.admin.guardScan(user.id, dto);
   }
 
   /** Staff-only. `/broadcast` — reaches accounts that completed pairing. */

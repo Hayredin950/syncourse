@@ -36,7 +36,8 @@
     "test:assistant-unit": "tsx --test src/assistant/assistant.test.ts",
     "test:extract": "tsx prisma/extract-check.ts",
     "test:draft-fields": "tsx src/telegram-ingest/draft-fields.test.ts",
-    "test:actions": "tsx src/assistant/action-parser.test.ts"
+    "test:actions": "tsx src/assistant/action-parser.test.ts",
+    "test:content-guard": "tsx --test src/telegram/content-guard.test.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
