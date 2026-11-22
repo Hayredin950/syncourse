@@ -1603,7 +1603,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (wizard.kind === 'search' && wizard.step === 'keyword') {
-      await this.searchCourses(chatId, text, threadId, wizard.messageId);
+      // Pass the user id so the query is remembered in nav state; otherwise the
+      // Next/Previous buttons have nothing to page through.
+      await this.searchCourses(chatId, text, threadId, wizard.messageId, userId, 0);
       await this.clearWizard(userId);
       return;
     }
