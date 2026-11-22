@@ -104,11 +104,18 @@ interface UserRow {
   planExpiresAt: Date | null;
 }
 
+interface RefRow {
+  id: string;
+  reference: string;
+  subscriptionId?: string | null;
+  verified?: boolean;
+}
+
 /** A small relational stand-in that mirrors the conditional update semantics. */
 class FakeDb {
   subs = new Map<string, SubRow>();
   payments = new Map<string, PaymentRow>();
-  refs = new Map<string, { reference: string }>();
+  refs = new Map<string, RefRow>();
   users = new Map<string, UserRow>();
   private seq = 0;
 
@@ -207,7 +214,7 @@ class FakeDb {
       Object.assign(row, data);
       return row;
     },
-    create: async ({ data }: { data: { reference: string } }) => {
+    create: async ({ data }: { data: { reference: string; subscriptionId?: string; verified?: boolean } }) => {
       // The real table has a unique index on `reference`.
       if (this.refs.has(data.reference)) {
         throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
@@ -215,8 +222,9 @@ class FakeDb {
           clientVersion: '5.22.0',
         });
       }
-      this.refs.set(data.reference, data);
-      return data;
+      const row: RefRow = { id: `ref_${++this.seq}`, ...data };
+      this.refs.set(data.reference, row);
+      return row;
     },
   };
 
