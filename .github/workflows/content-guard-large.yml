@@ -136,6 +136,9 @@ jobs:
           PROBE: ${{ inputs.probe }}
           USER_SESSION: ${{ inputs.user_session }}
         run: |
+          # The form's 1900 default is the bot ceiling, not a deliberate bound:
+          # when the dedicated session is chosen, lift it to the user ceiling.
+          if [ "$USER_SESSION" = "true" ] && [ "$MAX_MB" = "1900" ]; then MAX_MB=3900; fi
           args=(--limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB")
           if [ "$USER_SESSION" = "true" ]; then args+=(--user-session); fi
           if [ -n "$COURSE" ]; then args+=(--course "$COURSE"); fi
