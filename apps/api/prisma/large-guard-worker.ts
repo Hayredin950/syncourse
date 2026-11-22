@@ -69,6 +69,8 @@ const DEFAULT_IN_MEMORY_MB = 512;
 const BOT_UPLOAD_MAX = 49 * 1024 * 1024;
 /** New uploads jump the backlog for this long, so fresh content is checked first. */
 const FRESH_MS = 24 * 60 * 60 * 1000;
+/** A single file that hangs is abandoned so the runner can move on. */
+const FILE_BUDGET_MS = 45 * 60 * 1000;
 
 type GuardStatus =
   | 'clean'
@@ -130,6 +132,32 @@ function parseArgs(argv: string[]): Args {
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * A dropped MTProto response never rejects on its own, so every network call
+ * gets a deadline. Without this a single lost chunk hangs a runner until the
+ * six-hour job timeout and its files stay claimed.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)),
+      ms,
+    );
+  });
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    deadline,
+  ]);
+}
+
+/** Telegram's own retry hint, when the error carries one. */
+function retryDelayMs(err: unknown, attempt: number): number {
+  const seconds = (err as { seconds?: number })?.seconds;
+  const hinted = Number.isFinite(seconds) && seconds && seconds > 0 ? seconds * 1000 : 0;
+  return Math.min(120_000, Math.max(3_000 * attempt, hinted));
 }
 
 // ---------------------------------------------------------------
@@ -235,7 +263,7 @@ async function withRetry<T>(label: string, fn: () => Promise<T>, attempts = 3): 
     } catch (err) {
       last = err;
       if (i === attempts) break;
-      const wait = 3_000 * i;
+      const wait = retryDelayMs(err, i);
       console.warn(`${label}: attempt ${i} failed (${(err as Error).message}); retrying in ${wait / 1000}s`);
       await sleep(wait);
     }
@@ -269,7 +297,11 @@ async function downloadToFile(
   const size = doc ? Number(doc.size) : 0;
   if (!doc || !Number.isFinite(size) || size <= 0) {
     // Unknown shape or size: fall back to the library's sequential download.
-    await client.downloadMedia(message, { outputFile: dest });
+    await withTimeout(
+      client.downloadMedia(message, { outputFile: dest }),
+      20 * 60 * 1000,
+      'downloadMedia',
+    );
     const info = await stat(dest);
     if (info.size === 0) throw new Error('the download produced an empty file');
     return info.size;
@@ -302,16 +334,22 @@ async function downloadToFile(
             // Borrow the sender per request. `getSender` disconnects an
             // exported (other-DC) sender 30 s after it was last borrowed, so a
             // cached one dies mid-download on anything above ~100 MB.
-            const sender = await client.getSender(doc.dcId);
-            const result = await client.invokeWithSender(
-              new Api.upload.GetFile({
-                location,
-                offset: bigInt(offset),
-                limit,
-                precise: true,
-                cdnSupported: false,
-              }),
-              sender,
+            const result = await withTimeout(
+              (async () => {
+                const sender = await client.getSender(doc.dcId);
+                return client.invokeWithSender(
+                  new Api.upload.GetFile({
+                    location,
+                    offset: bigInt(offset),
+                    limit,
+                    precise: true,
+                    cdnSupported: false,
+                  }),
+                  sender,
+                );
+              })(),
+              90_000,
+              'upload.getFile',
             );
             if (result instanceof Api.upload.FileCdnRedirect) {
               throw new Error('Telegram returned a CDN redirect');
@@ -320,7 +358,7 @@ async function downloadToFile(
             break;
           } catch (err) {
             if (attempt === 5) throw err;
-            await sleep(1_000 * attempt);
+            await sleep(retryDelayMs(err, attempt));
           }
         }
         if (!bytes?.length) throw new Error(`empty chunk at ${offset}`);
@@ -535,14 +573,18 @@ async function uploadCleaned(
   const sent = await withRetry(
     'upload',
     () =>
-      client.sendFile(entity, {
-        file: path,
-        forceDocument: true,
-        caption: `Syncourse cleaned copy · ${name}`,
-        attributes: [new Api.DocumentAttributeFilename({ fileName: name })],
-        supportsStreaming: true,
-        workers: 4,
-      }),
+      withTimeout(
+        client.sendFile(entity, {
+          file: path,
+          forceDocument: true,
+          caption: `Syncourse cleaned copy · ${name}`,
+          attributes: [new Api.DocumentAttributeFilename({ fileName: name })],
+          supportsStreaming: true,
+          workers: 4,
+        }),
+        30 * 60 * 1000,
+        'upload',
+      ),
     2,
   );
 
@@ -592,7 +634,7 @@ type LinkRow = Prisma.TelegramCourseLinkGetPayload<{
 }>;
 
 /** A claim older than this is treated as abandoned by a crashed runner. */
-const CLAIM_STALE_MS = 3 * 60 * 60 * 1000;
+const CLAIM_STALE_MS = 60 * 60 * 1000;
 
 /**
  * Put back rows a killed runner left in `processing`. Without this, a cancelled
@@ -957,7 +999,19 @@ async function main() {
   try {
     for (const [i, link] of batch.entries()) {
       console.log(`\n[${i + 1}/${batch.length}]`);
-      const status = await processLink(client, link, args, vault);
+      const label = link.fileName ?? link.id;
+      const status = await withTimeout(
+        processLink(client, link, args, vault),
+        FILE_BUDGET_MS,
+        `file ${label}`,
+      ).catch(async (err) => {
+        const message = (err as Error).message.slice(0, 400);
+        await record(link.id, 'failed', [
+          { kind: 'promo', entry: label, detail: message },
+        ]).catch(() => undefined);
+        console.error(`✗ ${label}: ${message}`);
+        return 'failed' as GuardStatus;
+      });
       tally[status] = (tally[status] ?? 0) + 1;
     }
   } finally {

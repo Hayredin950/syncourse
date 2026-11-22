@@ -21,7 +21,7 @@ on:
       workers:
         description: 'Concurrent chunk reads per file (1-16)'
         required: false
-        default: '6'
+        default: '4'
 
 permissions:
   contents: read
@@ -85,7 +85,7 @@ jobs:
           TELEGRAM_GUARD_ALLOWED: ${{ secrets.TELEGRAM_GUARD_ALLOWED }}
           TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
           TELEGRAM_USE_WSS: 'false'
-          TELEGRAM_DOWNLOAD_WORKERS: ${{ inputs.workers || '6' }}
+          TELEGRAM_DOWNLOAD_WORKERS: ${{ inputs.workers || '4' }}
           LIMIT: ${{ inputs.limit || '2' }}
           MIN_MB: ${{ matrix.min }}
           MAX_MB: ${{ matrix.max }}
