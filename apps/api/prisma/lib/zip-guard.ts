@@ -18,6 +18,7 @@ import {
   GuardOptions,
   GuardReport,
   allowedSet,
+  iconSiblings,
   inspectEntryName,
   inspectPdfEntry,
   inspectTextEntry,
@@ -85,6 +86,7 @@ export function scanZipPath(path: string, opts: GuardOptions = {}): Promise<Guar
 
       const findings: GuardFinding[] = [];
       const removable: string[] = [];
+      const names: string[] = [];
       let inspected = 0;
       let inflated = 0;
       let encrypted = 0;
@@ -98,6 +100,7 @@ export function scanZipPath(path: string, opts: GuardOptions = {}): Promise<Guar
             detail: `${encrypted} encrypted entr${encrypted === 1 ? 'y' : 'ies'} could not be inspected`,
           });
         }
+        removable.push(...iconSiblings(removable, names));
         finish(makeReport(findings, removable, inspected));
       });
       zip.on('entry', (entry) => {
@@ -105,6 +108,7 @@ export function scanZipPath(path: string, opts: GuardOptions = {}): Promise<Guar
           zip.readEntry();
           return;
         }
+        names.push(entry.fileName);
         if (inspected >= maxEntries || inflated >= maxTotalBytes) {
           zip.close();
           finish(makeReport(findings, removable, inspected));

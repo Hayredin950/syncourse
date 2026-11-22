@@ -49,8 +49,21 @@ test('flags a packager readme and .url shortcut as removable', () => {
   assert.ok(report.findings.some((f) => f.url === 'https://t.me/Linkedin_Learning'));
 });
 
-test('leaves our own channel links alone', () => {
+test('drops the logo that belongs to a promo shortcut', () => {
   const buf = zip({
+    'Linkedin_Learning.url': 'URL=https://t.me/Linkedin_Learning\n',
+    'LinkedIn_Learning.jpg': 'logo bytes',
+    '01 Introduction.mp4': 'not really a video',
+  });
+  const report = analyzeContent('linkedin-learning.zip', buf, {
+    allowed: ['syncourse', 'syncourse_bot'],
+  });
+  assert.ok(report.removable.includes('Linkedin_Learning.url'));
+  assert.ok(report.removable.includes('LinkedIn_Learning.jpg'));
+  assert.ok(!report.removable.includes('01 Introduction.mp4'));
+});
+
+test('leaves our own channel links alone', () => {  const buf = zip({
     'README.md': 'Join the community: https://t.me/syncourse\n',
     'lesson.md': 'Open https://syncourse.pages.dev to track progress.',
   });

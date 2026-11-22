@@ -52,6 +52,8 @@ const TEXT_EXTS = new Set([
 ]);
 const PDF_EXTS = new Set(['pdf']);
 const ZIP_EXTS = new Set(['zip']);
+/** Image files a `.url` shortcut uses as its icon/logo. */
+const ICON_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'ico']);
 
 /** `t.me/name`, `telegram.me/name`, `https://t.me/joinchat/abc`, `t.me/+invite`. */
 const TG_LINK =
@@ -273,6 +275,38 @@ export function makeReport(findings: GuardFinding[], removable: string[], entrie
   };
 }
 
+/**
+ * A promo `.url` often ships with its own logo (`Linkedin_Learning.url` +
+ * `LinkedIn_Learning.jpg`). Removing only the shortcut leaves the branding
+ * behind, so this returns same-named icon files in the same folder. Course
+ * material is never named after an ad shortcut, so the rule stays narrow.
+ */
+export function iconSiblings(removable: string[], names: string[]): string[] {
+  const extra: string[] = [];
+  for (const removed of removable) {
+    if (extOf(removed) !== 'url') continue;
+    const normalized = removed.replace(/\\/g, '/');
+    const slash = normalized.lastIndexOf('/');
+    const dir = slash >= 0 ? normalized.slice(0, slash + 1) : '';
+    const file = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+    const stem = file.replace(/\.url$/i, '').toLowerCase();
+    for (const candidate of names) {
+      if (removable.includes(candidate) || extra.includes(candidate)) continue;
+      const normalizedCandidate = candidate.replace(/\\/g, '/');
+      const cSlash = normalizedCandidate.lastIndexOf('/');
+      const cDir = cSlash >= 0 ? normalizedCandidate.slice(0, cSlash + 1) : '';
+      if (cDir.toLowerCase() !== dir.toLowerCase()) continue;
+      const cFile =
+        cSlash >= 0 ? normalizedCandidate.slice(cSlash + 1) : normalizedCandidate;
+      const ext = extOf(cFile);
+      if (!ICON_EXTS.has(ext)) continue;
+      const cStem = cFile.slice(0, cFile.length - ext.length - 1).toLowerCase();
+      if (cStem === stem) extra.push(candidate);
+    }
+  }
+  return extra;
+}
+
 function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
   const allowed = allowedSet(opts);
   const maxEntries = opts.maxEntries ?? 4000;
@@ -329,6 +363,15 @@ function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
 
     findings.push(...inspectTextEntry(name, data.toString('utf8'), allowed, removable));
   }
+
+  // A promo `.url` often ships with its own logo (`Linkedin_Learning.url` +
+  // `LinkedIn_Learning.jpg`). Removing only the shortcut leaves the branding
+  // behind, so drop a same-named icon in the same folder too.
+  const names = zip
+    .getEntries()
+    .filter((entry) => !entry.isDirectory)
+    .map((entry) => entry.entryName);
+  removable.push(...iconSiblings(removable, names));
 
   return makeReport(findings, removable, inspected);
 }

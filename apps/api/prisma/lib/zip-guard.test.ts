@@ -44,6 +44,22 @@ test('streams a ZIP and flags the packager readme and shortcut', async () => {
   );
 });
 
+test('streams a ZIP and drops the logo that belongs to a promo shortcut', async () => {
+  await withZip(
+    {
+      'The_Coding_Space.url': 'URL=https://t.me/The_Coding_Space\n',
+      'The_Coding_Space.jpg': 'logo bytes',
+      '01 Introduction.mp4': 'video bytes',
+    },
+    async (path) => {
+      const report = await scanZipPath(path, { allowed: ['syncourse', 'syncourse_bot'] });
+      assert.ok(report.removable.includes('The_Coding_Space.url'));
+      assert.ok(report.removable.includes('The_Coding_Space.jpg'));
+      assert.ok(!report.removable.includes('01 Introduction.mp4'));
+    },
+  );
+});
+
 test('leaves a clean archive alone', async () => {
   await withZip(
     {

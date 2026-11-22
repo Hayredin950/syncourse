@@ -356,20 +356,43 @@ export class ContentGuardService {
   /** Vault-only pass: cheap, no download. */
   async vaultPending(limit = 20): Promise<number> {
     if (!this.vaultChatId) return 0;
-    const [links, media] = await Promise.all([
-      this.prisma.telegramCourseLink.findMany({
-        where: { vaultFileId: null, fileId: { not: null } },
-        orderBy: { createdAt: 'asc' },
-        take: limit,
-        select: { id: true, fileId: true, chatId: true, fileMessageId: true },
-      }),
-      this.prisma.resourceMedia.findMany({
-        where: { vaultFileId: null, telegramFileId: { not: null } },
-        orderBy: { id: 'asc' },
-        take: limit,
-        select: { id: true, telegramFileId: true },
-      }),
-    ]);
+    // Fresh attachments are vaulted first for the same reason they are scanned
+    // first: their delivery should not depend on a source post that may be
+    // deleted before the backlog reaches them.
+    const freshSince = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const freshLinks = await this.prisma.telegramCourseLink.findMany({
+      where: {
+        vaultFileId: null,
+        fileId: { not: null },
+        createdAt: { gte: freshSince },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      select: { id: true, fileId: true, chatId: true, fileMessageId: true },
+    });
+    const olderRoom = limit - freshLinks.length;
+    const links =
+      olderRoom > 0
+        ? [
+            ...freshLinks,
+            ...(await this.prisma.telegramCourseLink.findMany({
+              where: {
+                vaultFileId: null,
+                fileId: { not: null },
+                createdAt: { lt: freshSince },
+              },
+              orderBy: { createdAt: 'asc' },
+              take: olderRoom,
+              select: { id: true, fileId: true, chatId: true, fileMessageId: true },
+            })),
+          ]
+        : freshLinks;
+    const media = await this.prisma.resourceMedia.findMany({
+      where: { vaultFileId: null, telegramFileId: { not: null } },
+      orderBy: { id: 'asc' },
+      take: limit,
+      select: { id: true, telegramFileId: true },
+    });
     let done = 0;
     for (const link of links) {
       const ref = await this.vaultCopy(link.fileId, link.chatId, link.fileMessageId);
