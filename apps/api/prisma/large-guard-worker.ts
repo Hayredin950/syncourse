@@ -1843,12 +1843,33 @@ async function main() {
     );
   }
 
-  const client = await connect(args.userSession);
+  // A lost MTProto login can sit in its own retry loop for a very long time.
+  // Cap it so a stuck band releases its concurrency slot and the next run can
+  // reclaim the files it already claimed, instead of blocking the queue for
+  // the whole six-hour job timeout.
+  const client = await withTimeout(
+    connect(args.userSession),
+    10 * 60 * 1000,
+    'connect',
+  ).catch((err) => {
+    // Nothing has been downloaded yet, so exiting is safe. Without it the
+    // half-open sockets keep the process alive and the band stays "running"
+    // until the six-hour job timeout.
+    console.error(`${(err as Error).message}; exiting so the runner is freed`);
+    return process.exit(1);
+  });
   // The dedicated account can fetch big files but cannot post into the bot's
   // operator DM, so uploads always go through the bot. When no user session is
   // in play the same client serves both roles.
   const uploadClient =
-    args.userSession && hasUserSession() ? await connectBot() : client;
+    args.userSession && hasUserSession()
+      ? await withTimeout(connectBot(), 10 * 60 * 1000, 'connect (upload)').catch(
+          (err) => {
+            console.error(`${(err as Error).message}; exiting so the runner is freed`);
+            return process.exit(1);
+          },
+        )
+      : client;
   const tally: Record<string, number> = {};
   try {
     for (const [i, link] of batch.entries()) {
