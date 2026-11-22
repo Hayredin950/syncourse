@@ -40,6 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { band: '0-19', min: 0, max: 19 }
           - { band: '19-25', min: 19, max: 25 }
           - { band: '25-50', min: 25, max: 50 }
           - { band: '50-100', min: 50, max: 100 }

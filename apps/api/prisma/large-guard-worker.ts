@@ -260,7 +260,8 @@ async function printStats() {
     prisma.resourceMedia.groupBy({ by: ['scanStatus'], _count: { _all: true } }),
     prisma.$queryRaw<Array<{ band: string; n: bigint; mb: number | null }>>`
       SELECT CASE
-               WHEN coalesce("fileSizeMb", 0) <= 25 THEN '20-25'
+               WHEN coalesce("fileSizeMb", 0) < 19 THEN '0-19'
+               WHEN coalesce("fileSizeMb", 0) <= 25 THEN '19-25'
                WHEN coalesce("fileSizeMb", 0) <= 100 THEN '25-100'
                WHEN coalesce("fileSizeMb", 0) <= 500 THEN '100-500'
                WHEN coalesce("fileSizeMb", 0) <= 1900 THEN '500-1900'
