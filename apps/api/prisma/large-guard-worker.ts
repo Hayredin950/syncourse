@@ -44,7 +44,17 @@ import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import { Api } from 'telegram';
 import bigInt from 'big-integer';
-import { readFile, rm, stat, writeFile, open } from 'node:fs/promises';
+import {
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -59,6 +69,7 @@ import { scanZipPath, stripZipPath } from './lib/zip-guard';
 import { classifyObvious } from '../src/telegram/content-guard-bulk';
 
 const prisma = new PrismaClient();
+const execFileAsync = promisify(execFile);
 
 const DEFAULT_LIMIT = 3;
 const DEFAULT_MIN_MB = 19;
@@ -76,6 +87,7 @@ type GuardStatus =
   | 'clean'
   | 'flagged'
   | 'cleaned'
+  | 'kept'
   | 'too-large'
   | 'media-only'
   | 'unsupported'
@@ -92,6 +104,11 @@ interface Args {
   maxMb: number;
   inMemoryMb: number;
   course?: string;
+  /** One-off: join a `.001`/`.002` split ZIP, clean it, and re-split it. */
+  joinSplit: boolean;
+  splitFirst: string;
+  splitSecond: string;
+  partMb: number;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -105,6 +122,10 @@ function parseArgs(argv: string[]): Args {
     minMb: DEFAULT_MIN_MB,
     maxMb: HARD_MAX_MB,
     inMemoryMb: DEFAULT_IN_MEMORY_MB,
+    joinSplit: false,
+    splitFirst: '13. Designing Databases.zip.001',
+    splitSecond: '13. Designing Databases.zip.002',
+    partMb: 1900,
   };
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
@@ -113,6 +134,10 @@ function parseArgs(argv: string[]): Args {
       case '--probe': args.probe = true; break;
       case '--clean': args.clean = true; break;
       case '--force': args.force = true; break;
+      case '--join-split': args.joinSplit = true; break;
+      case '--split-first': args.splitFirst = argv[++i]; break;
+      case '--split-second': args.splitSecond = argv[++i]; break;
+      case '--part-mb': args.partMb = Number(argv[++i]); break;
       case '--limit': args.limit = Number(argv[++i]); break;
       case '--course': args.course = argv[++i]; break;
       case '--min-mb': args.minMb = Number(argv[++i]); break;
@@ -126,6 +151,9 @@ function parseArgs(argv: string[]): Args {
   if (!Number.isFinite(args.maxMb) || args.maxMb > HARD_MAX_MB) args.maxMb = HARD_MAX_MB;
   if (!Number.isFinite(args.inMemoryMb) || args.inMemoryMb < 1) {
     args.inMemoryMb = DEFAULT_IN_MEMORY_MB;
+  }
+  if (!Number.isFinite(args.partMb) || args.partMb < 100 || args.partMb > 1900) {
+    args.partMb = 1900;
   }
   return args;
 }
@@ -711,18 +739,46 @@ function findingsJson(findings: GuardFinding[]): string | null {
   return findings.length ? JSON.stringify(findings.slice(0, 60)) : null;
 }
 
+function parseEntries(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (value): value is string =>
+            typeof value === 'string' && value.length > 0 && value !== '(archive)',
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 async function record(
   id: string,
   status: GuardStatus,
   findings: GuardFinding[],
   ref?: StoredRef | null,
+  opts: { reviewNeeded?: boolean } = {},
 ): Promise<void> {
+  const reviewNeeded = opts.reviewNeeded === true;
   await prisma.telegramCourseLink.update({
     where: { id },
     data: {
       scanStatus: status,
       scanFindings: findingsJson(findings),
       scannedAt: new Date(),
+      reviewNeeded,
+      ...(reviewNeeded ? {} : { reviewAlertedAt: null }),
+      scanRemoveEntries: null,
+      scanReviewAction: null,
       ...(ref
         ? {
             vaultChatId: BigInt(ref.chatId),
@@ -735,51 +791,126 @@ async function record(
   });
 }
 
+/**
+ * One message per review row. The cleaned copy is already deliverable; this
+ * only makes sure a residual ad cannot sit unnoticed in the admin list.
+ */
+async function notifyReview(
+  link: LinkRow,
+  status: string,
+  findings: GuardFinding[],
+  vault: number | null,
+): Promise<void> {
+  if (!findings.length || link.reviewAlertedAt) return;
+  const chatId = vault ?? adminIds()[0];
+  if (!chatId) return;
+  const appUrl = (
+    process.env.PUBLIC_APP_URL ||
+    process.env.APP_URL ||
+    'https://syncourse.pages.dev'
+  ).replace(/\/$/, '');
+  const lines = findings
+    .slice(0, 5)
+    .map((finding) => `• ${escapeHtml(finding.detail ?? finding.url ?? finding.entry)}`)
+    .join('\n');
+  const text =
+    `⚠️ <b>Needs review</b>\n\n` +
+    `<b>${escapeHtml(link.course.slug)}</b>\n` +
+    `<code>${escapeHtml(link.fileName ?? link.id)}</code>\n` +
+    `${escapeHtml(status)}\n` +
+    `${lines}\n\n` +
+    `<a href="${appUrl}/admin/telegram">Open the review list</a>`;
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${token()}/sendMessage`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+          protect_content: true,
+        }),
+      },
+    );
+    const json = (await res.json()) as { ok: boolean; description?: string };
+    if (!json.ok) {
+      console.warn(`  review alert failed: ${json.description ?? 'unknown error'}`);
+      return;
+    }
+    await prisma.telegramCourseLink.update({
+      where: { id: link.id },
+      data: { reviewAlertedAt: new Date() },
+    });
+  } catch (err) {
+    console.warn(`  review alert error: ${(err as Error).message}`);
+  }
+}
+
 async function scanDownloaded(
   path: string,
   name: string,
   sizeMb: number,
   args: Args,
-): Promise<{ report: GuardReport; cleanedPath: string | null }> {
+  extraRemovable: string[] = [],
+): Promise<{
+  report: GuardReport;
+  cleanedPath: string | null;
+  residual: GuardFinding[];
+}> {
   if (inspectKind(name) !== 'zip') {
     if (sizeMb > args.inMemoryMb) {
       // A giant PDF would need the whole file in the heap. Report the limit
       // honestly instead of risking the runner.
-      return {
-        report: {
-          status: 'flagged',
-          findings: [
-            {
-              kind: 'promo',
-              entry: name,
-              detail: `larger than the ${args.inMemoryMb} MB in-memory scan limit`,
-            },
-          ],
-          removable: [],
-          entries: 0,
-        },
-        cleanedPath: null,
+      const report: GuardReport = {
+        status: 'flagged',
+        findings: [
+          {
+            kind: 'promo',
+            entry: name,
+            detail: `larger than the ${args.inMemoryMb} MB in-memory scan limit`,
+          },
+        ],
+        removable: [],
+        entries: 0,
       };
+      return { report, cleanedPath: null, residual: report.findings };
     }
     const buf = await readFile(path);
-    return { report: analyzeContent(name, buf, { allowed: allowed() }), cleanedPath: null };
+    const report = analyzeContent(name, buf, { allowed: allowed() });
+    return { report, cleanedPath: null, residual: report.findings };
   }
+
+  const clean = args.clean || extraRemovable.length > 0;
 
   if (sizeMb <= args.inMemoryMb) {
     const buf = await readFile(path);
     const report = analyzeContent(name, buf, { allowed: allowed() });
-    if (!args.clean || !report.removable.length) return { report, cleanedPath: null };
+    const removable = [...new Set([...report.removable, ...extraRemovable])];
+    if (!clean || !removable.length) {
+      return { report, cleanedPath: null, residual: report.findings };
+    }
 
-    const cleaned = stripContent(buf, report.removable);
-    if (!cleaned) return { report, cleanedPath: null };
+    const cleaned = stripContent(buf, removable);
+    if (!cleaned) return { report, cleanedPath: null, residual: report.findings };
     const cleanedPath = `${path}.clean`;
     await writeFile(cleanedPath, cleaned);
-    return { report, cleanedPath };
+    // Only findings that survive the strip belong in the review list.
+    const residual = analyzeContent(name, cleaned, { allowed: allowed() }).findings;
+    return { report, cleanedPath, residual };
   }
 
   const report = await scanZipPath(path, { allowed: allowed() });
-  if (!args.clean || !report.removable.length) return { report, cleanedPath: null };
-  return { report, cleanedPath: (await stripZipPath(path, report.removable)) ? path : null };
+  const removable = [...new Set([...report.removable, ...extraRemovable])];
+  if (!clean || !removable.length) {
+    return { report, cleanedPath: null, residual: report.findings };
+  }
+  const stripped = await stripZipPath(path, removable);
+  if (!stripped) return { report, cleanedPath: null, residual: report.findings };
+  const residual = (await scanZipPath(path, { allowed: allowed() })).findings;
+  return { report, cleanedPath: path, residual };
 }
 
 async function processLink(
@@ -853,10 +984,18 @@ async function processLink(
       return 'too-large';
     }
 
-    const { report, cleanedPath } = await scanDownloaded(dest, name, sizeMb, args);
+    const extra = parseEntries(link.scanRemoveEntries);
+    const { report, cleanedPath, residual } = await scanDownloaded(
+      dest,
+      name,
+      sizeMb,
+      args,
+      extra,
+    );
     console.log(
       `  ${report.status}: ${report.findings.length} finding(s), ` +
-        `${report.removable.length} removable`,
+        `${report.removable.length + extra.length} removable, ` +
+        `${residual.length} residual`,
     );
 
     if (report.status === 'clean') {
@@ -867,8 +1006,14 @@ async function processLink(
     if (cleanedPath && vault) {
       const ref = await uploadCleaned(client, vault, cleanedPath, name);
       if (ref) {
-        await record(link.id, 'cleaned', report.findings, ref);
-        console.log(`✓ ${label}: cleaned copy uploaded`);
+        await record(link.id, 'cleaned', residual, ref, {
+          reviewNeeded: residual.length > 0,
+        });
+        if (residual.length) await notifyReview(link, 'cleaned', residual, vault);
+        console.log(
+          `✓ ${label}: cleaned copy uploaded` +
+            (residual.length ? ` (${residual.length} residual)` : ''),
+        );
         return 'cleaned';
       }
       // The ads were removable, so this is a transient upload failure, not a
@@ -878,7 +1023,8 @@ async function processLink(
       return 'failed';
     }
 
-    await record(link.id, 'flagged', report.findings);
+    await record(link.id, 'flagged', residual, undefined, { reviewNeeded: true });
+    await notifyReview(link, 'flagged', residual, vault);
     console.log(`! ${label}: flagged`);
     return 'flagged';
   } catch (err) {
@@ -890,6 +1036,204 @@ async function processLink(
   } finally {
     await rm(dest, { force: true }).catch(() => undefined);
     await rm(`${dest}.clean`, { force: true }).catch(() => undefined);
+  }
+}
+
+/** `.z01`, `.z02`, …, `.zip` — the final `.zip` is the last part. */
+function splitPartOrder(name: string): number {
+  if (name.endsWith('.zip')) return 9999;
+  const match = name.match(/\.z(\d+)$/);
+  return match ? Number(match[1]) : 0;
+}
+
+async function downloadRow(
+  client: TelegramClient,
+  row: LinkRow,
+  dest: string,
+): Promise<number> {
+  const chatId =
+    row.vaultMessageId != null && row.vaultChatId != null
+      ? row.vaultChatId
+      : row.chatId;
+  const messageId =
+    row.vaultMessageId != null && row.vaultChatId != null
+      ? row.vaultMessageId
+      : row.fileMessageId;
+  return withRetry('download', () => downloadToFile(client, chatId, messageId, dest));
+}
+
+/**
+ * One-off repair for a ZIP that arrived as `.001` + `.002`.
+ *
+ * The two halves are downloaded, joined, scanned, stripped of the same ad
+ * entries the normal guard removes, then re-split into parts the bot can
+ * deliver (each under ~1.9 GB). The two existing rows are repointed at the
+ * cleaned parts, so the course page needs no manual edit.
+ */
+async function joinSplitZip(args: Args): Promise<void> {
+  const rows = await prisma.telegramCourseLink.findMany({
+    where: { fileName: { in: [args.splitFirst, args.splitSecond] } },
+    include: { course: { select: { id: true, slug: true } } },
+  });
+  if (rows.length !== 2) {
+    throw new Error(
+      `expected two rows (${args.splitFirst}, ${args.splitSecond}), found ${rows.length}`,
+    );
+  }
+  const first = rows.find((row) => row.fileName === args.splitFirst);
+  const second = rows.find((row) => row.fileName === args.splitSecond);
+  if (!first || !second || first.courseId !== second.courseId) {
+    throw new Error('the two split parts do not belong to the same course');
+  }
+  const ordered = [first, second];
+
+  console.log(
+    `split ZIP: ${first.course.slug} · ${args.splitFirst} + ${args.splitSecond}`,
+  );
+  if (args.dryRun) {
+    console.log('dry run: nothing downloaded or written');
+    return;
+  }
+
+  const vault = await resolveVault();
+  if (!vault) {
+    throw new Error(
+      'no reachable vault target: set TELEGRAM_VAULT_CHAT_ID or TELEGRAM_ADMIN_IDS',
+    );
+  }
+
+  const work = join(tmpdir(), `syncourse-split-${first.id}`);
+  await mkdir(work, { recursive: true });
+  const part1 = join(work, 'part.001');
+  const part2 = join(work, 'part.002');
+  const joined = join(work, 'joined.zip');
+  const outBase = join(work, 'cleaned.zip');
+
+  const client = await connect();
+  try {
+    console.log(`↓ ${args.splitFirst}`);
+    await downloadRow(client, first, part1);
+    console.log(`↓ ${args.splitSecond}`);
+    await downloadRow(client, second, part2);
+
+    const size1 = (await stat(part1)).size;
+    const size2 = (await stat(part2)).size;
+    await execFileAsync('bash', [
+      '-lc',
+      `cat '${part1}' '${part2}' > '${joined}'`,
+    ]);
+    const joinedSize = (await stat(joined)).size;
+    if (joinedSize !== size1 + size2) {
+      throw new Error(
+        `joined size ${joinedSize} does not match ${size1 + size2} bytes`,
+      );
+    }
+    // Free the halves before `zip -d` needs its own temporary copy.
+    await rm(part1, { force: true });
+    await rm(part2, { force: true });
+    console.log(`  joined ${(joinedSize / 1024 / 1024).toFixed(0)} MB`);
+
+    const report = await scanZipPath(joined, { allowed: allowed() });
+    console.log(
+      `  scan: ${report.status}, ${report.findings.length} finding(s), ` +
+        `${report.removable.length} removable`,
+    );
+
+    // Joining a split pack exists to clean it, so strip whatever the rules can
+    // remove without asking for a second flag. Findings that survive are kept
+    // for the review list; they never block delivery, because a clean-looking
+    // pack with an embedded ad is still better than an unjoinable one.
+    let residual = report.findings;
+    if (report.removable.length) {
+      const stripped = await stripZipPath(joined, report.removable);
+      if (!stripped) throw new Error('could not remove the ad entries');
+      residual = (await scanZipPath(joined, { allowed: allowed() })).findings;
+      console.log(`  cleaned; ${residual.length} residual finding(s)`);
+    } else if (report.findings.length) {
+      console.log('  no removable entries; delivering as-is for manual review');
+    }
+
+    await execFileAsync('zip', [
+      '-q',
+      '-s',
+      `${args.partMb}m`,
+      joined,
+      '--out',
+      outBase,
+    ], { maxBuffer: 8 * 1024 * 1024 });
+
+    const parts = (await readdir(work))
+      .filter((name) => name.startsWith('cleaned.'))
+      .sort((a, b) => splitPartOrder(a) - splitPartOrder(b));
+    if (parts.length !== ordered.length) {
+      throw new Error(
+        `cleaned archive split into ${parts.length} part(s), but the course has ` +
+          `${ordered.length} row(s); split again with a larger --part-mb or add rows`,
+      );
+    }
+    await rm(joined, { force: true });
+    console.log(`  split into ${parts.length} part(s)`);
+
+    const uploaded: Array<{
+      row: LinkRow;
+      name: string;
+      sizeMb: number;
+      ref: StoredRef;
+    }> = [];
+    for (const [index, part] of parts.entries()) {
+      const ext = part.split('.').pop() ?? 'zip';
+      const name = `13. Designing Databases (part ${index + 1} of ${parts.length}).${ext}`;
+      const path = join(work, part);
+      const sizeMb = (await stat(path)).size / 1024 / 1024;
+      console.log(`↑ ${name} (${sizeMb.toFixed(0)} MB)`);
+      const ref = await uploadCleaned(client, vault, path, name);
+      if (!ref) throw new Error(`upload failed for ${name}`);
+      uploaded.push({ row: ordered[index], name, sizeMb, ref });
+    }
+
+    await prisma.$transaction(
+      uploaded.map((item, index) =>
+        prisma.telegramCourseLink.update({
+          where: { id: item.row.id },
+          data: {
+            fileName: item.name,
+            fileSizeMb: item.sizeMb,
+            fileId: item.ref.fileId,
+            vaultChatId: BigInt(item.ref.chatId),
+            vaultMessageId: BigInt(item.ref.messageId),
+            vaultFileId: item.ref.fileId,
+            vaultedAt: new Date(),
+            scanStatus: 'cleaned',
+            scanFindings: findingsJson(residual),
+            scannedAt: new Date(),
+            reviewNeeded: residual.length > 0,
+            reviewAlertedAt: null,
+            scanRemoveEntries: null,
+            scanReviewAction: null,
+            partIndex: index + 1,
+          },
+        }),
+      ),
+    );
+
+    for (const item of uploaded) {
+      if (residual.length) {
+        await notifyReview(
+          { ...item.row, fileName: item.name },
+          'cleaned',
+          residual,
+          vault,
+        );
+      }
+    }
+
+    console.log(
+      `done: ${uploaded.length} cleaned part(s); ` +
+        `${residual.length ? `${residual.length} residual finding(s) need review` : 'no residual findings'}`,
+    );
+  } finally {
+    await client.destroy().catch(() => undefined);
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -910,6 +1254,11 @@ async function main() {
     } finally {
       await client.destroy().catch(() => undefined);
     }
+    return;
+  }
+
+  if (args.joinSplit) {
+    await joinSplitZip(args);
     return;
   }
 

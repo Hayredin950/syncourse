@@ -1,0 +1,108 @@
+name: content-guard-join-split
+
+# Repair a ZIP that arrived as `.001` + `.002`.
+#
+# Some packs were uploaded as raw split archives, which the bot cannot deliver
+# and the guard cannot open. This one-off job downloads the parts, joins them,
+# strips the same ad entries the normal guard removes, then re-splits the clean
+# archive into parts small enough for the bot. The two existing rows are
+# repointed at the new parts, so the course page needs no manual edit.
+#
+# Manual only. It is destructive on those two rows, so it never runs on a
+# schedule. `--dry-run` prints the plan without downloading or writing.
+#
+# Required repository secrets are the same as content-guard-large:
+#   DATABASE_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_API_ID, TELEGRAM_API_HASH
+# Optional: TELEGRAM_VAULT_CHAT_ID, TELEGRAM_ADMIN_IDS
+
+on:
+  workflow_dispatch:
+    inputs:
+      split_first:
+        description: 'First part file name'
+        required: true
+        default: '13. Designing Databases.zip.001'
+      split_second:
+        description: 'Second part file name'
+        required: true
+        default: '13. Designing Databases.zip.002'
+      part_mb:
+        description: 'Part size in MB (max 1900)'
+        required: true
+        default: '1900'
+      dry_run:
+        description: 'Print the plan; download nothing'
+        type: boolean
+        default: true
+
+concurrency:
+  group: content-guard-join-split
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  join:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the secrets are present
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          missing=0
+          for name in DATABASE_URL TELEGRAM_BOT_TOKEN TELEGRAM_API_ID TELEGRAM_API_HASH; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Free disk
+        run: |
+          df -h /
+          zip -v | head -1
+
+      - name: Join, clean, and re-split
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_VAULT_CHAT_ID: ${{ secrets.TELEGRAM_VAULT_CHAT_ID }}
+          TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
+          TELEGRAM_GUARD_ALLOWED: ${{ secrets.TELEGRAM_GUARD_ALLOWED }}
+          TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
+          TELEGRAM_USE_WSS: 'false'
+          TELEGRAM_DOWNLOAD_WORKERS: '8'
+          SPLIT_FIRST: ${{ inputs.split_first }}
+          SPLIT_SECOND: ${{ inputs.split_second }}
+          PART_MB: ${{ inputs.part_mb }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(--join-split --split-first "$SPLIT_FIRST" --split-second "$SPLIT_SECOND" --part-mb "$PART_MB")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          npx tsx apps/api/prisma/large-guard-worker.ts "${args[@]}"
+
+      - name: Free disk after the run
+        if: always()
+        run: |
+          df -h /
+          rm -rf /tmp/syncourse-split-* 2>/dev/null || true

@@ -341,10 +341,15 @@ model ResourceMedia {
   scanStatus     String   @default("pending")
   scanFindings   String?
   scannedAt      DateTime?
+  reviewNeeded   Boolean  @default(false)
+  reviewAlertedAt DateTime?
+  scanRemoveEntries String?
+  scanReviewAction  String?
   resource       Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
 
   @@index([resourceId, orderIndex])
   @@index([scanStatus])
+  @@index([reviewNeeded])
 }
 
 // ---------------------------------------------------------------
@@ -798,8 +803,20 @@ model TelegramCourseLink {
   /// Content guard state: pending → clean | flagged | cleaned | too-large |
   /// no-file | failed. `scanFindings` is a JSON array of what was found.
   scanStatus      String         @default("pending")
+  /// Residual findings on the *cleaned* copy. Empty for a clean pack; a row
+  /// can be `cleaned` and still need review when an ad is embedded in a real
+  /// course file and cannot be removed without deleting course material.
   scanFindings    String?
   scannedAt       DateTime?
+  /// True when a cleaned copy still has an ad a person should look at. The
+  /// cleaned pack stays deliverable; this only drives the admin review list.
+  reviewNeeded    Boolean        @default(false)
+  /// When the operator was last alerted, so a row is not announced repeatedly.
+  reviewAlertedAt DateTime?
+  /// JSON array of archive entries an admin explicitly asked to remove.
+  scanRemoveEntries String?
+  /// Admin review action: remove | keep | replace.
+  scanReviewAction  String?
   /// Set when a reader asks for an archive that has not been cleaned yet, so
   /// the worker picks it before the rest of the backlog.
   scanPriorityAt  DateTime?
@@ -820,6 +837,7 @@ model TelegramCourseLink {
   @@index([indexStatus])
   @@index([scanStatus])
   @@index([scanStatus, scanPriorityAt])
+  @@index([reviewNeeded])
 }
 
 // Persisted "last file this Telegram user sent/forwarded to the bot" so

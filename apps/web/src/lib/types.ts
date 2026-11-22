@@ -912,6 +912,20 @@ export interface AdminGuardFinding {
   detail?: string;
 }
 
+export interface AdminGuardRow {
+  kind: "course" | "resource";
+  id: string;
+  title: string;
+  slug: string;
+  fileName: string | null;
+  status: string;
+  findings: AdminGuardFinding[];
+  scannedAt: string | null;
+  reviewNeeded: boolean;
+  action: string | null;
+  entries: string[];
+}
+
 export interface AdminGuardSummary {
   vaultConfigured: boolean;
   vaultTarget: "channel" | "admin-dm" | "off";
@@ -919,16 +933,9 @@ export interface AdminGuardSummary {
   courses: Record<string, number>;
   resources: Record<string, number>;
   vault: { covered: number; total: number };
-  flagged: {
-    kind: "course" | "resource";
-    id: string;
-    title: string;
-    slug: string;
-    fileName: string | null;
-    status: string;
-    findings: AdminGuardFinding[];
-    scannedAt: string | null;
-  }[];
+  /** Rows that need a person: flagged, or cleaned with residual findings. */
+  review: AdminGuardRow[];
+  flagged: AdminGuardRow[];
 }
 
 export interface AdminGuardRun {

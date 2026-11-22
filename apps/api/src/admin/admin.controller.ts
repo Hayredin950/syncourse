@@ -385,6 +385,23 @@ class GuardScanDto {
   clean?: boolean;
 }
 
+class GuardReviewDto {
+  @IsIn(['course', 'resource'])
+  kind: 'course' | 'resource';
+
+  @IsString()
+  id: string;
+
+  @IsIn(['remove', 'keep', 'replace'])
+  action: 'remove' | 'keep' | 'replace';
+
+  /** Exact archive entries to remove; defaults to the recorded findings. */
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  entries?: string[];
+}
+
 class BroadcastDto {
   @IsString()
   text: string;
@@ -689,6 +706,12 @@ export class AdminController {
   @Post('telegram/guard/scan')
   guardScan(@CurrentUser() user: AuthUser, @Body() dto: GuardScanDto) {
     return this.admin.guardScan(user.id, dto);
+  }
+
+  /** Staff-only. Apply an operator's choice on a row in the review list. */
+  @Post('telegram/guard/review')
+  guardReview(@CurrentUser() user: AuthUser, @Body() dto: GuardReviewDto) {
+    return this.admin.guardReview(user.id, dto);
   }
 
   /** Staff-only. `/broadcast` — reaches accounts that completed pairing. */

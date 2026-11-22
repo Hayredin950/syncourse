@@ -47,12 +47,14 @@ export interface GuardOptions {
 }
 
 const TEXT_EXTS = new Set([
-  'txt', 'md', 'markdown', 'url', 'nfo', 'html', 'htm', 'rtf', 'ini',
-  'json', 'csv', 'xml', 'yaml', 'yml', 'srt', 'vtt',
+  'txt', 'md', 'markdown', 'url', 'lnk', 'webloc', 'desktop', 'nfo', 'html',
+  'htm', 'rtf', 'ini', 'json', 'csv', 'xml', 'yaml', 'yml', 'srt', 'vtt',
 ]);
 const PDF_EXTS = new Set(['pdf']);
 const ZIP_EXTS = new Set(['zip']);
-/** Image files a `.url` shortcut uses as its icon/logo. */
+/** Shortcut files whose only job is to open a link. Never course material. */
+const SHORTCUT_EXTS = new Set(['url', 'lnk', 'webloc', 'desktop']);
+/** Image files a shortcut uses as its icon/logo. */
 const ICON_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'ico']);
 
 /** `t.me/name`, `telegram.me/name`, `https://t.me/joinchat/abc`, `t.me/+invite`. */
@@ -64,10 +66,11 @@ const PROMO_COPY =
   /(?:to download more|more courses like|join (?:our|the|my) (?:channel|group)|free courses|daily (?:courses|updates)|subscribe to (?:our|the|my)|for more (?:courses|content))/i;
 
 /** A readme-ish file whose whole job is advertising. */
-const PROMO_NAME = /(?:^|\/)(?:readme|download|more|join|free|links?|info)(?:[^\/]*)\.(?:txt|md|url|html?|nfo)$/i;
+const PROMO_NAME =
+  /(?:^|\/)(?:read ?me|download|more|join|free|links?|info|promo|advert|follow|subscribe)(?:[^\/]*)\.(?:txt|md|url|lnk|webloc|desktop|html?|nfo)$/i;
 
 /** The one file name a real packer uses for its ad sheet. */
-const PROMO_NAME_HINT = /(?:download|more|join|free|visit|readme)/i;
+const PROMO_NAME_HINT = /(?:download|more|join|free|visit|read ?me|promo|advert|follow|subscribe)/i;
 
 export function extOf(name: string): string {
   const clean = name.split('?')[0].split('#')[0];
@@ -219,7 +222,7 @@ export function inspectTextEntry(
   removable: string[],
 ): GuardFinding[] {
   const findings: GuardFinding[] = [];
-  const isShortcut = extOf(entry) === 'url';
+  const isShortcut = SHORTCUT_EXTS.has(extOf(entry));
   for (const user of linksIn(text)) {
     if (!isForeign(user, allowed)) continue;
     findings.push({
@@ -243,10 +246,11 @@ export function inspectTextEntry(
     });
   }
 
-  // Only drop things that cannot be course material: a `.url` shortcut that
-  // points away from us, or a readme-ish text file whose body is an ad.
+  // Only drop things that cannot be course material: a shortcut that points
+  // away from us, or a readme-ish text file whose body is an ad. A real notes
+  // file that merely mentions a foreign link stays in the archive.
   const drop =
-    (extOf(entry) === 'url' && foreignCount > 0) ||
+    (isShortcut && foreignCount > 0) ||
     (foreignCount > 0 && (promo || PROMO_NAME.test(entry)));
   if (drop && !removable.includes(entry)) removable.push(entry);
   return findings;
@@ -284,12 +288,12 @@ export function makeReport(findings: GuardFinding[], removable: string[], entrie
 export function iconSiblings(removable: string[], names: string[]): string[] {
   const extra: string[] = [];
   for (const removed of removable) {
-    if (extOf(removed) !== 'url') continue;
+    if (!SHORTCUT_EXTS.has(extOf(removed))) continue;
     const normalized = removed.replace(/\\/g, '/');
     const slash = normalized.lastIndexOf('/');
     const dir = slash >= 0 ? normalized.slice(0, slash + 1) : '';
     const file = slash >= 0 ? normalized.slice(slash + 1) : normalized;
-    const stem = file.replace(/\.url$/i, '').toLowerCase();
+    const stem = file.replace(/\.[^.]+$/, '').toLowerCase();
     for (const candidate of names) {
       if (removable.includes(candidate) || extra.includes(candidate)) continue;
       const normalizedCandidate = candidate.replace(/\\/g, '/');

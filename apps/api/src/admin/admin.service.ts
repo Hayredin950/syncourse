@@ -2114,6 +2114,20 @@ export class AdminService {
     return this.guard.run({ limit: body.limit, clean: body.clean });
   }
 
+  /** Apply remove / keep / replace on a row in the review list. */
+  async guardReview(
+    userId: string,
+    body: {
+      kind: 'course' | 'resource';
+      id: string;
+      action: 'remove' | 'keep' | 'replace';
+      entries?: string[];
+    },
+  ) {
+    await this.assertStaff(userId);
+    return this.guard.review(body.kind, body.id, body.action, body.entries);
+  }
+
   /** The files attached to a course, grouped into modules. */
   async courseTelegramFiles(userId: string, slug: string) {
     await this.assertStaff(userId);

@@ -49,6 +49,37 @@ test('flags a packager readme and .url shortcut as removable', () => {
   assert.ok(report.findings.some((f) => f.url === 'https://t.me/Linkedin_Learning'));
 });
 
+test('removes other shortcut formats and their logo siblings', () => {
+  const buf = zip({
+    'Join our channel.lnk': 'https://t.me/foreign_channel\n',
+    'Join our channel.png': 'logo bytes',
+    'Course.webloc': 'https://t.me/another_channel\n',
+    'Course.desktop': '[Desktop Entry]\nURL=https://t.me/third_channel\n',
+    'lesson.md': 'Real course notes.',
+  });
+  const report = analyzeContent('course.zip', buf, {
+    allowed: ['syncourse', 'syncourse_bot'],
+  });
+  assert.ok(report.removable.includes('Join our channel.lnk'));
+  assert.ok(report.removable.includes('Join our channel.png'));
+  assert.ok(report.removable.includes('Course.webloc'));
+  assert.ok(report.removable.includes('Course.desktop'));
+  assert.ok(!report.removable.includes('lesson.md'));
+});
+
+test('removes an ad HTML page but keeps a real course page', () => {
+  const buf = zip({
+    'Download More Courses.html':
+      '<a href="https://t.me/foreign_channel">Join our channel for more courses</a>',
+    'lesson.html': '<h1>Week 1</h1><p>Real lesson.</p>',
+  });
+  const report = analyzeContent('course.zip', buf, {
+    allowed: ['syncourse', 'syncourse_bot'],
+  });
+  assert.ok(report.removable.includes('Download More Courses.html'));
+  assert.ok(!report.removable.includes('lesson.html'));
+});
+
 test('drops the logo that belongs to a promo shortcut', () => {
   const buf = zip({
     'Linkedin_Learning.url': 'URL=https://t.me/Linkedin_Learning\n',

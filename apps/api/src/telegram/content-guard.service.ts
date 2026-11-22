@@ -15,7 +15,7 @@
  * as "clean"; `prisma/large-guard-worker.ts` (GitHub Actions, MTProto) opens
  * those and uploads the cleaned copies.
  */
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type { ResourceMedia, TelegramCourseLink } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -32,6 +32,7 @@ export type GuardStatus =
   | 'clean'
   | 'flagged'
   | 'cleaned'
+  | 'kept'
   | 'too-large'
   | 'media-only'
   | 'unsupported'
@@ -62,6 +63,20 @@ export interface GuardRunResult {
   }[];
 }
 
+export interface GuardReviewRow {
+  kind: 'course' | 'resource';
+  id: string;
+  title: string;
+  slug: string;
+  fileName: string | null;
+  status: string;
+  findings: GuardFinding[];
+  scannedAt: string | null;
+  reviewNeeded: boolean;
+  action: string | null;
+  entries: string[];
+}
+
 export interface GuardSummary {
   vaultConfigured: boolean;
   vaultTarget: 'channel' | 'admin-dm' | 'off';
@@ -69,16 +84,10 @@ export interface GuardSummary {
   courses: Record<string, number>;
   resources: Record<string, number>;
   vault: { covered: number; total: number };
-  flagged: {
-    kind: 'course' | 'resource';
-    id: string;
-    title: string;
-    slug: string;
-    fileName: string | null;
-    status: string;
-    findings: GuardFinding[];
-    scannedAt: string | null;
-  }[];
+  /** Rows that need a person: flagged, or cleaned with residual findings. */
+  review: GuardReviewRow[];
+  /** Kept for the existing console; `review` is the actionable list. */
+  flagged: GuardReviewRow[];
 }
 
 @Injectable()
@@ -296,7 +305,30 @@ export class ContentGuardService {
   }
 
   private findingsJson(findings: GuardFinding[]): string | null {
-    return findings.length ? JSON.stringify(findings) : null;
+    return findings.length ? JSON.stringify(findings.slice(0, 60)) : null;
+  }
+
+  /** Entries an admin explicitly asked the worker to remove. */
+  private parseEntries(raw: string | null | undefined): string[] {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed)
+        ? parsed.filter(
+            (value): value is string =>
+              typeof value === 'string' && value.length > 0 && value !== '(archive)',
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private escapeHtml(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
   }
 
   private async recordCourse(
@@ -305,15 +337,24 @@ export class ContentGuardService {
       status: GuardStatus;
       findings: GuardFinding[];
       ref?: StoredRef | null;
+      reviewNeeded?: boolean;
+      scanRemoveEntries?: string | null;
+      scanReviewAction?: string | null;
     },
   ): Promise<void> {
     const ref = data.ref;
+    const reviewNeeded = data.reviewNeeded === true;
     await this.prisma.telegramCourseLink.update({
       where: { id },
       data: {
         scanStatus: data.status,
         scanFindings: this.findingsJson(data.findings),
         scannedAt: new Date(),
+        reviewNeeded,
+        // A row that leaves review can alert again if the problem returns.
+        ...(reviewNeeded ? {} : { reviewAlertedAt: null }),
+        scanRemoveEntries: data.scanRemoveEntries ?? null,
+        scanReviewAction: data.scanReviewAction ?? null,
         ...(ref
           ? {
               vaultChatId: BigInt(ref.chatId),
@@ -332,15 +373,23 @@ export class ContentGuardService {
       status: GuardStatus;
       findings: GuardFinding[];
       ref?: StoredRef | null;
+      reviewNeeded?: boolean;
+      scanRemoveEntries?: string | null;
+      scanReviewAction?: string | null;
     },
   ): Promise<void> {
     const ref = data.ref;
+    const reviewNeeded = data.reviewNeeded === true;
     await this.prisma.resourceMedia.update({
       where: { id },
       data: {
         scanStatus: data.status,
         scanFindings: this.findingsJson(data.findings),
         scannedAt: new Date(),
+        reviewNeeded,
+        ...(reviewNeeded ? {} : { reviewAlertedAt: null }),
+        scanRemoveEntries: data.scanRemoveEntries ?? null,
+        scanReviewAction: data.scanReviewAction ?? null,
         ...(ref
           ? {
               vaultChatId: BigInt(ref.chatId),
@@ -351,6 +400,98 @@ export class ContentGuardService {
           : {}),
       },
     });
+  }
+
+  /**
+   * Tell the operator once that a cleaned pack still needs a person. The
+   * cleaned file is already deliverable; this is a queue note, not a hold.
+   */
+  private async alertReview(
+    kind: 'course' | 'resource',
+    id: string,
+    status: string,
+    findings: GuardFinding[],
+  ): Promise<void> {
+    if (!findings.length) return;
+    const chatId = this.vaultChatId;
+    if (!chatId) return;
+
+    let title = 'Untitled';
+    let fileName = '(file)';
+    let alertedAt: Date | null = null;
+    if (kind === 'course') {
+      const row = await this.prisma.telegramCourseLink.findUnique({
+        where: { id },
+        select: {
+          reviewAlertedAt: true,
+          fileName: true,
+          course: { select: { title: true } },
+        },
+      });
+      if (!row) return;
+      title = row.course.title;
+      fileName = row.fileName ?? fileName;
+      alertedAt = row.reviewAlertedAt;
+    } else {
+      const row = await this.prisma.resourceMedia.findUnique({
+        where: { id },
+        select: {
+          reviewAlertedAt: true,
+          fileName: true,
+          resource: { select: { title: true } },
+        },
+      });
+      if (!row) return;
+      title = row.resource.title;
+      fileName = row.fileName ?? fileName;
+      alertedAt = row.reviewAlertedAt;
+    }
+    if (alertedAt) return;
+
+    const appUrl = (
+      process.env.PUBLIC_APP_URL ||
+      process.env.APP_URL ||
+      'https://syncourse.pages.dev'
+    ).replace(/\/$/, '');
+    const lines = findings
+      .slice(0, 5)
+      .map((finding) => `• ${this.escapeHtml(finding.detail ?? finding.url ?? finding.entry)}`)
+      .join('\n');
+    const text =
+      `⚠️ <b>Needs review</b>\n\n` +
+      `<b>${this.escapeHtml(title)}</b>\n` +
+      `<code>${this.escapeHtml(fileName)}</code>\n` +
+      `${this.escapeHtml(status)}\n` +
+      `${lines}\n\n` +
+      `<a href="${appUrl}/admin/telegram">Open the review list</a>`;
+
+    try {
+      const res = await this.api('sendMessage', {
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        protect_content: true,
+      });
+      const json = (await res.json()) as { ok: boolean; description?: string };
+      if (!json.ok) {
+        this.logger.warn(`review alert failed: ${json.description ?? 'unknown error'}`);
+        return;
+      }
+      if (kind === 'course') {
+        await this.prisma.telegramCourseLink.update({
+          where: { id },
+          data: { reviewAlertedAt: new Date() },
+        });
+      } else {
+        await this.prisma.resourceMedia.update({
+          where: { id },
+          data: { reviewAlertedAt: new Date() },
+        });
+      }
+    } catch (err) {
+      this.logger.warn(`review alert error: ${(err as Error).message}`);
+    }
   }
 
   /** Vault-only pass: cheap, no download. */
@@ -472,12 +613,17 @@ export class ContentGuardService {
       | 'vaultMessageId'
       | 'chatId'
       | 'fileMessageId'
+      | 'scanRemoveEntries'
     >,
     opts: { clean?: boolean } = {},
   ): Promise<{ status: GuardStatus; findings: GuardFinding[] }> {
     const quick = this.classifyFile(link.fileName);
     if (quick) {
-      await this.recordCourse(link.id, { status: quick.status, findings: quick.findings });
+      await this.recordCourse(link.id, {
+        status: quick.status,
+        findings: quick.findings,
+        reviewNeeded: false,
+      });
       return quick;
     }
 
@@ -549,20 +695,48 @@ export class ContentGuardService {
       { allowed: this.allowed() },
     );
 
-    if (opts.clean && report.removable.length) {
-      const cleaned = stripContent(downloaded.buf, report.removable);
+    // A review action from the console carries the exact entries to remove,
+    // even when the filename rules would not have caught them.
+    const extra = this.parseEntries(link.scanRemoveEntries);
+    const removable = [...new Set([...report.removable, ...extra])];
+    const shouldClean = opts.clean === true || extra.length > 0;
+
+    if (shouldClean && removable.length) {
+      const cleaned = stripContent(downloaded.buf, removable);
       if (cleaned) {
-        const uploaded = await this.upload(
-          link.fileName ?? 'course.zip',
-          cleaned,
-        );
+        const uploaded = await this.upload(link.fileName ?? 'course.zip', cleaned);
         if (uploaded) {
+          // Re-scan the copy we are about to deliver. Only findings that
+          // survived the strip belong in the review list.
+          const residual = analyzeContent(
+            link.fileName ?? 'course.zip',
+            cleaned,
+            { allowed: this.allowed() },
+          ).findings;
           await this.recordCourse(link.id, {
             status: 'cleaned',
-            findings: report.findings,
+            findings: residual,
+            reviewNeeded: residual.length > 0,
+            scanRemoveEntries: null,
+            scanReviewAction: null,
             ref: uploaded,
           });
-          return { status: 'cleaned', findings: report.findings };
+          if (residual.length) {
+            await this.alertReview('course', link.id, 'cleaned', residual);
+          }
+          return { status: 'cleaned', findings: residual };
+        }
+        // The ads were removable, so this is a transient upload failure, not a
+        // content decision. `failed` is retried; `flagged` would sit forever.
+        if (this.vaultChatId) {
+          await this.recordCourse(link.id, {
+            status: 'failed',
+            findings: report.findings,
+            reviewNeeded: false,
+            scanRemoveEntries: null,
+            scanReviewAction: null,
+          });
+          return { status: 'failed', findings: report.findings };
         }
       }
     }
@@ -571,8 +745,14 @@ export class ContentGuardService {
     await this.recordCourse(link.id, {
       status,
       findings: report.findings,
+      reviewNeeded: report.findings.length > 0,
+      scanRemoveEntries: null,
+      scanReviewAction: null,
       ref: ref ?? undefined,
     });
+    if (report.findings.length) {
+      await this.alertReview('course', link.id, status, report.findings);
+    }
     return { status, findings: report.findings };
   }
 
@@ -587,12 +767,17 @@ export class ContentGuardService {
       | 'vaultFileId'
       | 'vaultChatId'
       | 'vaultMessageId'
+      | 'scanRemoveEntries'
     >,
     opts: { clean?: boolean } = {},
   ): Promise<{ status: GuardStatus; findings: GuardFinding[] }> {
     const quick = this.classifyFile(media.fileName);
     if (quick) {
-      await this.recordResource(media.id, { status: quick.status, findings: quick.findings });
+      await this.recordResource(media.id, {
+        status: quick.status,
+        findings: quick.findings,
+        reviewNeeded: false,
+      });
       return quick;
     }
 
@@ -659,23 +844,57 @@ export class ContentGuardService {
       allowed: this.allowed(),
     });
 
-    if (opts.clean && report.removable.length) {
-      const cleaned = stripContent(downloaded.buf, report.removable);
+    const extra = this.parseEntries(media.scanRemoveEntries);
+    const removable = [...new Set([...report.removable, ...extra])];
+    const shouldClean = opts.clean === true || extra.length > 0;
+
+    if (shouldClean && removable.length) {
+      const cleaned = stripContent(downloaded.buf, removable);
       if (cleaned) {
         const uploaded = await this.upload(media.fileName ?? 'resource.zip', cleaned);
         if (uploaded) {
+          const residual = analyzeContent(
+            media.fileName ?? 'resource',
+            cleaned,
+            { allowed: this.allowed() },
+          ).findings;
           await this.recordResource(media.id, {
             status: 'cleaned',
-            findings: report.findings,
+            findings: residual,
+            reviewNeeded: residual.length > 0,
+            scanRemoveEntries: null,
+            scanReviewAction: null,
             ref: uploaded,
           });
-          return { status: 'cleaned', findings: report.findings };
+          if (residual.length) {
+            await this.alertReview('resource', media.id, 'cleaned', residual);
+          }
+          return { status: 'cleaned', findings: residual };
+        }
+        if (this.vaultChatId) {
+          await this.recordResource(media.id, {
+            status: 'failed',
+            findings: report.findings,
+            reviewNeeded: false,
+            scanRemoveEntries: null,
+            scanReviewAction: null,
+          });
+          return { status: 'failed', findings: report.findings };
         }
       }
     }
 
     const status: GuardStatus = report.findings.length ? 'flagged' : 'clean';
-    await this.recordResource(media.id, { status, findings: report.findings });
+    await this.recordResource(media.id, {
+      status,
+      findings: report.findings,
+      reviewNeeded: report.findings.length > 0,
+      scanRemoveEntries: null,
+      scanReviewAction: null,
+    });
+    if (report.findings.length) {
+      await this.alertReview('resource', media.id, status, report.findings);
+    }
     return { status, findings: report.findings };
   }
 
@@ -710,6 +929,7 @@ export class ContentGuardService {
         vaultMessageId: true,
         chatId: true,
         fileMessageId: true,
+        scanRemoveEntries: true,
       },
     });
     const olderRoom = limit - freshLinks.length;
@@ -735,6 +955,7 @@ export class ContentGuardService {
                 vaultMessageId: true,
                 chatId: true,
                 fileMessageId: true,
+                scanRemoveEntries: true,
               },
             })),
           ]
@@ -755,6 +976,7 @@ export class ContentGuardService {
         vaultFileId: true,
         vaultChatId: true,
         vaultMessageId: true,
+        scanRemoveEntries: true,
       },
     });
 
@@ -853,6 +1075,9 @@ export class ContentGuardService {
             scanStatus: true,
             scanFindings: true,
             scannedAt: true,
+            reviewNeeded: true,
+            scanReviewAction: true,
+            scanRemoveEntries: true,
           },
         }),
         this.prisma.resourceMedia.findMany({
@@ -866,6 +1091,9 @@ export class ContentGuardService {
             scanStatus: true,
             scanFindings: true,
             scannedAt: true,
+            reviewNeeded: true,
+            scanReviewAction: true,
+            scanRemoveEntries: true,
           },
         }),
         this.prisma.telegramCourseLink.count({ where: { vaultFileId: { not: null } } }),
@@ -896,7 +1124,7 @@ export class ContentGuardService {
     const courseMap = new Map(courseRows.map((c) => [c.id, c]));
     const resourceMap = new Map(resourceRows.map((r) => [r.id, r]));
 
-    const flagged: GuardSummary['flagged'] = [
+    const rows: GuardSummary['flagged'] = [
       ...links.map((link) => {
         const course = courseMap.get(link.courseId);
         return {
@@ -908,6 +1136,9 @@ export class ContentGuardService {
           status: link.scanStatus,
           findings: this.parseFindings(link.scanFindings),
           scannedAt: link.scannedAt?.toISOString() ?? null,
+          reviewNeeded: link.reviewNeeded,
+          action: link.scanReviewAction,
+          entries: this.parseEntries(link.scanRemoveEntries),
         };
       }),
       ...media.map((item) => {
@@ -921,9 +1152,22 @@ export class ContentGuardService {
           status: item.scanStatus,
           findings: this.parseFindings(item.scanFindings),
           scannedAt: item.scannedAt?.toISOString() ?? null,
+          reviewNeeded: item.reviewNeeded,
+          action: item.scanReviewAction,
+          entries: this.parseEntries(item.scanRemoveEntries),
         };
       }),
     ].sort((a, b) => (b.scannedAt ?? '').localeCompare(a.scannedAt ?? ''));
+
+    // `flagged` is the whole recent list; `review` is the actionable subset.
+    // Legacy flagged rows predate `reviewNeeded`, so include them too — unless
+    // an operator already chose `replace`, which holds the pack deliberately
+    // and must not keep asking for the same decision.
+    const review = rows.filter(
+      (row) =>
+        row.action !== 'replace' &&
+        (row.reviewNeeded || row.status === 'flagged'),
+    );
 
     return {
       vaultConfigured: Boolean(this.vaultChatId),
@@ -932,7 +1176,142 @@ export class ContentGuardService {
       courses,
       resources,
       vault: { covered: courseCovered + mediaCovered, total: linkTotal + mediaTotal },
-      flagged,
+      review,
+      flagged: rows,
     };
+  }
+
+  /**
+   * Apply an operator's review choice.
+   *
+   * `remove` does not rewrite anything here; it queues the exact entries for
+   * the next worker pass and clears the alert flag so a new alert can fire if
+   * the residual is still there. `keep` accepts the pack as it is. `replace`
+   * takes it out of review and holds it until the operator uploads a new pack.
+   */
+  async review(
+    kind: 'course' | 'resource',
+    id: string,
+    action: 'remove' | 'keep' | 'replace',
+    entries?: string[],
+  ): Promise<{ ok: true; action: string; entries: string[] }> {
+    if (kind === 'course') {
+      const row = await this.prisma.telegramCourseLink.findUnique({
+        where: { id },
+        select: { scanFindings: true, scanStatus: true },
+      });
+      if (!row) throw new BadRequestException('That course file no longer exists.');
+
+      if (action === 'remove') {
+        const chosen =
+          entries?.filter(Boolean) ??
+          this.parseFindings(row.scanFindings)
+            .map((finding) => finding.entry)
+            .filter((entry) => entry && entry !== '(archive)');
+        const unique = [...new Set(chosen)];
+        if (!unique.length) {
+          throw new BadRequestException(
+            'No removable entry was found. Use Keep as-is or Replace the pack instead.',
+          );
+        }
+        await this.prisma.telegramCourseLink.update({
+          where: { id },
+          data: {
+            scanStatus: 'pending',
+            scanPriorityAt: new Date(),
+            reviewNeeded: true,
+            reviewAlertedAt: null,
+            scanRemoveEntries: JSON.stringify(unique),
+            scanReviewAction: 'remove',
+          },
+        });
+        return { ok: true, action, entries: unique };
+      }
+
+      if (action === 'keep') {
+        await this.prisma.telegramCourseLink.update({
+          where: { id },
+          data: {
+            // A flagged row has no cleaned copy; `kept` means "deliver the
+            // original after review". A cleaned row stays `cleaned`.
+            scanStatus: row.scanStatus === 'flagged' ? 'kept' : row.scanStatus,
+            reviewNeeded: false,
+            scanRemoveEntries: null,
+            scanReviewAction: 'kept',
+          },
+        });
+        return { ok: true, action, entries: [] };
+      }
+
+      await this.prisma.telegramCourseLink.update({
+        where: { id },
+        data: {
+          // Stay held until a replacement is attached. Do not requeue the old
+          // file, or the same finding simply comes back.
+          scanStatus: 'flagged',
+          reviewNeeded: false,
+          reviewAlertedAt: null,
+          scanRemoveEntries: null,
+          scanReviewAction: 'replace',
+        },
+      });
+      return { ok: true, action, entries: [] };
+    }
+
+    const row = await this.prisma.resourceMedia.findUnique({
+      where: { id },
+      select: { scanFindings: true, scanStatus: true },
+    });
+    if (!row) throw new BadRequestException('That resource file no longer exists.');
+
+    if (action === 'remove') {
+      const chosen =
+        entries?.filter(Boolean) ??
+        this.parseFindings(row.scanFindings)
+          .map((finding) => finding.entry)
+          .filter((entry) => entry && entry !== '(archive)');
+      const unique = [...new Set(chosen)];
+      if (!unique.length) {
+        throw new BadRequestException(
+          'No removable entry was found. Use Keep as-is or Replace the pack instead.',
+        );
+      }
+      await this.prisma.resourceMedia.update({
+        where: { id },
+        data: {
+          scanStatus: 'pending',
+          reviewNeeded: true,
+          reviewAlertedAt: null,
+          scanRemoveEntries: JSON.stringify(unique),
+          scanReviewAction: 'remove',
+        },
+      });
+      return { ok: true, action, entries: unique };
+    }
+
+    if (action === 'keep') {
+      await this.prisma.resourceMedia.update({
+        where: { id },
+        data: {
+          scanStatus: row.scanStatus === 'flagged' ? 'kept' : row.scanStatus,
+          reviewNeeded: false,
+          scanRemoveEntries: null,
+          scanReviewAction: 'kept',
+        },
+      });
+      return { ok: true, action, entries: [] };
+    }
+
+    await this.prisma.resourceMedia.update({
+      where: { id },
+      data: {
+        scanStatus: 'flagged',
+        reviewNeeded: false,
+        reviewAlertedAt: null,
+        scanRemoveEntries: null,
+        scanReviewAction: 'replace',
+      },
+    });
+    return { ok: true, action, entries: [] };
   }
 }

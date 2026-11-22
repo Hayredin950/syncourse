@@ -12,7 +12,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { get, post } from "@/lib/api";
-import type { AdminGuardSummary, AdminTelegramConsole } from "@/lib/types";
+import type { AdminGuardRow, AdminGuardSummary, AdminTelegramConsole } from "@/lib/types";
 import { relativeTime } from "@/lib/metrics";
 import { useAdminToast } from "@/components/admin/AdminToast";
 import AdminEmpty from "@/components/admin/AdminEmpty";
@@ -59,6 +59,34 @@ export default function AdminTelegramPage() {
   }, []);
 
   useEffect(load, [load]);
+
+  const applyReview = async (
+    row: AdminGuardRow,
+    action: "remove" | "keep" | "replace",
+  ) => {
+    const key = `review-${row.kind}-${row.id}-${action}`;
+    setBusy(key);
+    try {
+      await post("/admin/telegram/guard/review", {
+        kind: row.kind,
+        id: row.id,
+        action,
+      });
+      const next = await get<AdminGuardSummary>("/admin/telegram/guard");
+      setGuard(next);
+      toast.success(
+        action === "remove"
+          ? "Queued for a targeted re-clean"
+          : action === "keep"
+            ? "Kept as-is"
+            : "Held until you upload a replacement",
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not update that row");
+    } finally {
+      setBusy("");
+    }
+  };
 
   if (error) {
     return (
@@ -320,6 +348,10 @@ export default function AdminTelegramPage() {
                     <span>Cleaned</span>
                   </div>
                   <div className="admin-minitile">
+                    <strong>{guard.review.length.toLocaleString("en-US")}</strong>
+                    <span>Needs review</span>
+                  </div>
+                  <div className="admin-minitile">
                     <strong>{((guard.courses["too-large"] ?? 0) + (guard.resources["too-large"] ?? 0)).toLocaleString("en-US")}</strong>
                     <span>Too large</span>
                   </div>
@@ -395,6 +427,77 @@ export default function AdminTelegramPage() {
                       "A scheduled run scans a few files every 10 minutes; a separate MTProto job opens the archives over 20 MB."}
                   </span>
                 </div>
+                {guard.review.length > 0 && (
+                  <div style={{ marginTop: 16 }}>
+                    <h4 style={{ margin: "0 0 4px" }}>Needs review</h4>
+                    <p className="admin-field__hint" style={{ marginTop: 0 }}>
+                      Cleaned packs stay deliverable. These are the ads that survived the automatic strip —
+                      remove the named file, accept it, or hold the pack for a replacement.
+                    </p>
+                    {guard.review.slice(0, 12).map((row) => (
+                      <div key={`review-${row.kind}-${row.id}`} className="admin-row">
+                        <div className="admin-row__main">
+                          <div className="admin-row__title">
+                            <AlertTriangle
+                              size={12}
+                              style={{ display: "inline", verticalAlign: -2, marginRight: 5 }}
+                            />
+                            {row.title}
+                          </div>
+                          <div className="admin-row__meta">
+                            {row.fileName ?? "file"} · {row.status}
+                            {row.findings.length
+                              ? ` · ${row.findings
+                                  .slice(0, 3)
+                                  .map((f) => f.entry ?? f.url ?? f.detail)
+                                  .join(", ")}`
+                              : ""}
+                          </div>
+                          {row.entries.length > 0 && (
+                            <div className="admin-field__hint">
+                              Queued to remove: {row.entries.join(", ")}
+                            </div>
+                          )}
+                        </div>
+                        <div className="admin-row__actions">
+                          <div className="admin-inline">
+                            <ConfirmButton
+                              label="Remove ad file"
+                              question="Remove the named entry from the archive? If it is a real lesson file, that content will be deleted. The original vault copy is kept."
+                              confirmLabel="Remove it"
+                              className="admin-btn admin-btn--ghost admin-btn--sm"
+                              busy={busy === `review-${row.kind}-${row.id}-remove`}
+                              disabled={Boolean(busy)}
+                              onConfirm={() => applyReview(row, "remove")}
+                            />
+                            <ConfirmButton
+                              label="Keep as-is"
+                              question="Deliver this pack with the leftover ad?"
+                              confirmLabel="Keep and deliver"
+                              className="admin-btn admin-btn--ghost admin-btn--sm"
+                              confirmClassName="admin-btn admin-btn--primary admin-btn--sm"
+                              icon={false}
+                              busy={busy === `review-${row.kind}-${row.id}-keep`}
+                              disabled={Boolean(busy)}
+                              onConfirm={() => applyReview(row, "keep")}
+                            />
+                            <ConfirmButton
+                              label="Replace"
+                              question="Hold this pack until you upload a replacement?"
+                              confirmLabel="Hold for replacement"
+                              className="admin-btn admin-btn--ghost admin-btn--sm"
+                              icon={false}
+                              busy={busy === `review-${row.kind}-${row.id}-replace`}
+                              disabled={Boolean(busy)}
+                              onConfirm={() => applyReview(row, "replace")}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {guard.flagged.length > 0 && (
                   <div style={{ marginTop: 12 }}>
                     {guard.flagged.slice(0, 8).map((row) => (
