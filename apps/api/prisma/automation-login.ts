@@ -36,7 +36,9 @@ import { assertAutomationAccount, AUTOMATION_USER_ID } from './lib/automation-ac
 function renderQr(text: string): void {
   const modules = toQR(text);
   const size = Math.round(Math.sqrt(modules.length));
-  const quiet = 2;
+  // Four modules of quiet zone is what the QR spec asks for; two often scans
+  // but four is the difference between "works" and "works every time".
+  const quiet = 4;
   const dark = '██';
   const light = '  ';
   const lines: string[] = [];
