@@ -293,7 +293,9 @@ async function downloadToFile(
         const index = next++;
         if (index >= total) return;
         const offset = index * DOWNLOAD_CHUNK;
-        const limit = Math.min(DOWNLOAD_CHUNK, size - offset);
+        // `limit` must stay a multiple of 4096; the API returns a short read for
+        // the final chunk, which is how we detect the end.
+        const limit = DOWNLOAD_CHUNK;
         let bytes: Buffer | null = null;
         for (let attempt = 1; attempt <= 5; attempt++) {
           try {
