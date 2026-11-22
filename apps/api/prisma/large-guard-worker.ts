@@ -89,6 +89,14 @@ const BOT_UPLOAD_MAX = 49 * 1024 * 1024;
 const FRESH_MS = 24 * 60 * 60 * 1000;
 /** A single file that hangs is abandoned so the runner can move on. */
 const FILE_BUDGET_MS = 45 * 60 * 1000;
+/**
+ * Telegram keeps a document filename exactly as sent up to this many
+ * characters. Beyond it, both the Bot API and MTProto rewrite the name
+ * (spaces and parentheses become underscores, `&` is dropped or spaced), so
+ * the two volumes of a split archive can end up with different bases and
+ * nothing reassembles. Split names are fitted to this limit.
+ */
+const TELEGRAM_NAME_MAX = 64;
 
 type GuardStatus =
   | 'clean'
@@ -1258,6 +1266,24 @@ function splitPartOrder(name: string): number {
 }
 
 /**
+ * Make a title safe to use as the shared base of a split archive.
+ *
+ * `&` is the trap: MTProto keeps it but rewrites `(part 9)` to `_part_9`,
+ * while the Bot API turns it into a space. Either way the `.z01` and `.zip`
+ * stop sharing a base. Spelling it out and dropping every other character
+ * Telegram might touch keeps both volumes byte-identical across both upload
+ * paths.
+ */
+function splitBase(title: string): string {
+  return title
+    .replace(/&/g, 'and')
+    .replace(/[^\p{L}\p{N} ._()-]/gu, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/_+/g, '_')
+    .trim();
+}
+
+/**
  * Name one volume of a split archive.
  *
  * A spanning ZIP only reassembles when `archive.z01` and `archive.zip` share
@@ -1267,9 +1293,19 @@ function splitPartOrder(name: string): number {
  * The label therefore identifies the *archive* (its module position), and the
  * extension identifies the volume. Two archives with the same original
  * filename still get distinct names because their part numbers differ.
+ *
+ * The base is truncated so `base + " (part N).ext"` fits in
+ * `TELEGRAM_NAME_MAX`; otherwise Telegram rewrites the suffix away and the
+ * volumes no longer share a base. Every volume uses a three-character
+ * extension (`.zip`/`.z01`), so both volumes of one archive compute the same
+ * base.
  */
 function splitVolumeName(baseTitle: string, partNumber: number, ext: string): string {
-  return `${baseTitle} (part ${partNumber}).${ext}`;
+  const suffix = ` (part ${partNumber}).${ext}`;
+  const room = Math.max(1, TELEGRAM_NAME_MAX - suffix.length);
+  const safe = splitBase(baseTitle);
+  const base = safe.length > room ? safe.slice(0, room).trimEnd() : safe;
+  return `${base}${suffix}`;
 }
 
 async function downloadRow(
@@ -1513,6 +1549,17 @@ async function joinSplitZip(args: Args): Promise<void> {
 
 /** Split volumes made by older runs: `<base> (part 1 of 2).z01` etc. */
 const OLD_SPLIT_NAME = /^(.*?) \(part \d+ of \d+\)\.(z\d+|zip)$/i;
+/** Split volumes made by the first repair: `<base> (part 9).z01` etc. */
+const SPLIT_VOLUME_NAME = /^(.*?) \(part \d+\)\.(z\d+|zip)$/i;
+
+/** Strip the volume label from a split filename, leaving the archive's base. */
+function splitBaseFromName(fileName: string): string | null {
+  const old = fileName.match(OLD_SPLIT_NAME);
+  if (old) return old[1];
+  const current = fileName.match(SPLIT_VOLUME_NAME);
+  if (current) return current[1];
+  return null;
+}
 
 /**
  * One-off repair: give the volumes of an existing split archive a shared base.
@@ -1522,8 +1569,13 @@ const OLD_SPLIT_NAME = /^(.*?) \(part \d+ of \d+\)\.(z\d+|zip)$/i;
  * extracted. Each archive is downloaded from the vault and re-uploaded as
  * `<base> (part <N>).<ext>`, where N is the archive's position in the module.
  * Both volumes of an archive share that base; the extension names the volume.
+ *
+ * A second pass also catches names longer than Telegram's 64-character limit:
+ * the first repair produced correct DB names, but Telegram silently dropped
+ * the `(part N)` suffix when it stored them, so the actual documents still
+ * did not reassemble.
  */
-async function renameSplitPacks(): Promise<void> {
+async function renameSplitPacks(args: Args): Promise<void> {
   const vault = await resolveVault();
   if (!vault) throw new Error('no vault chat is reachable');
 
@@ -1537,7 +1589,13 @@ async function renameSplitPacks(): Promise<void> {
       { createdAt: 'asc' },
     ],
   });
-  const split = rows.filter((row) => OLD_SPLIT_NAME.test(row.fileName ?? ''));
+  const split = rows.filter((row) => {
+    const name = row.fileName ?? '';
+    if (OLD_SPLIT_NAME.test(name)) return true;
+    // A name within the limit is stored exactly as written; only longer names
+    // were rewritten by Telegram and need the fitting pass.
+    return SPLIT_VOLUME_NAME.test(name) && name.length > TELEGRAM_NAME_MAX;
+  });
   if (!split.length) {
     console.log('no split archives need renaming');
     return;
@@ -1568,28 +1626,55 @@ async function renameSplitPacks(): Promise<void> {
   if (pending.length) groups.push(pending);
 
   console.log(`${groups.length} split archive(s) across ${split.length} row(s)`);
+
+  // Work out the new names before touching the network so `--dry-run` can
+  // prove both volumes of every archive share a base.
+  const plans = groups.map((group) => {
+    const first = group[0];
+    const baseTitle = splitBaseFromName(first.fileName ?? '') ?? (first.fileName ?? '');
+    const partNumber = first.partIndex;
+    // A title that still carries the split suffix is replaced with the clean
+    // base; a human module title is left alone.
+    const moduleTitle =
+      first.moduleTitle && !/\.(zip|z\d+)(\.\d+)?$/i.test(first.moduleTitle)
+        ? first.moduleTitle
+        : baseTitle;
+    const volumes = group
+      .map((row) => {
+        const ext = (row.fileName ?? '').match(/\.(z\d+|zip)$/i)?.[1];
+        return ext ? { row, name: splitVolumeName(baseTitle, partNumber, ext) } : null;
+      })
+      .filter((item): item is { row: LinkRow; name: string } => item !== null);
+    return { first, moduleTitle, volumes };
+  });
+
+  for (const plan of plans) {
+    console.log(`\n${plan.first.course.slug} · module ${plan.first.moduleOrder}`);
+    for (const { row, name } of plan.volumes) {
+      const status =
+        name === row.fileName && row.vaultMessageId ? 'unchanged' : 're-upload';
+      console.log(
+        `  ${status}: ${row.fileName} (${(row.fileName ?? '').length})` +
+          `\n    -> ${name} (${name.length})`,
+      );
+    }
+  }
+  if (args.dryRun) {
+    console.log('\ndry run: nothing downloaded or written');
+    return;
+  }
+
   const client = await connectBot();
   try {
-    for (const group of groups) {
-      const first = group[0];
+    for (const plan of plans) {
+      const { first, moduleTitle, volumes } = plan;
       const label = `${first.course.slug} · ${first.fileName}`;
       if (!first.vaultMessageId || !first.vaultChatId) {
         console.warn(`– ${label}: no vault copy, skipped`);
         continue;
       }
-      const baseTitle = (first.fileName ?? '').replace(OLD_SPLIT_NAME, '$1');
-      const partNumber = first.partIndex;
-      // A title that still carries the split suffix is replaced with the clean
-      // base; a human module title is left alone.
-      const moduleTitle =
-        first.moduleTitle && !/\.(zip|z\d+)(\.\d+)?$/i.test(first.moduleTitle)
-          ? first.moduleTitle
-          : baseTitle;
 
-      for (const row of group) {
-        const match = (row.fileName ?? '').match(OLD_SPLIT_NAME);
-        if (!match) continue;
-        const newName = splitVolumeName(baseTitle, partNumber, match[2]);
+      for (const { row, name: newName } of volumes) {
         if (newName === row.fileName && row.vaultMessageId) {
           console.log(`– ${newName}: already named correctly`);
           continue;
@@ -1664,7 +1749,7 @@ async function main() {
   }
 
   if (args.renameSplit) {
-    await renameSplitPacks();
+    await renameSplitPacks(args);
     return;
   }
 
