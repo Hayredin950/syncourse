@@ -871,7 +871,11 @@ async function processLink(
         console.log(`✓ ${label}: cleaned copy uploaded`);
         return 'cleaned';
       }
-      console.warn(`  cleaned copy could not be uploaded; leaving it flagged`);
+      // The ads were removable, so this is a transient upload failure, not a
+      // content decision. `failed` is retried; `flagged` would sit forever.
+      await record(link.id, 'failed', report.findings);
+      console.warn(`  cleaned copy could not be uploaded; queued to retry`);
+      return 'failed';
     }
 
     await record(link.id, 'flagged', report.findings);
