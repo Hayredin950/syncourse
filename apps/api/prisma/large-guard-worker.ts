@@ -278,10 +278,40 @@ async function printStats() {
 // Telegram (MTProto)
 // ---------------------------------------------------------------
 
-async function connect(preferUserSession = false): Promise<TelegramClient> {
+async function connectBot(): Promise<TelegramClient> {
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = process.env.TELEGRAM_API_HASH;
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
+
+  if (!Number.isFinite(apiId) || apiId <= 0) {
+    throw new Error('TELEGRAM_API_ID is missing — add it to apps/api/.env and the Actions secrets');
+  }
+  if (!apiHash) throw new Error('TELEGRAM_API_HASH is missing');
+  if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN is missing');
+
+  const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
+    connectionRetries: 5,
+    // Plain TCP measured ~2x faster than WSS on GitHub runners, and parallel
+    // chunk reads gain another ~2.5x on top of that. Set TELEGRAM_USE_WSS=true
+    // to fall back if a network path blocks TCP.
+    useWSS: process.env.TELEGRAM_USE_WSS === 'true',
+    autoReconnect: true,
+    requestRetries: 5,
+    floodSleepThreshold: 120,
+  });
+
+  await client.start({
+    botAuthToken: botToken,
+    onError: (err) => {
+      throw err;
+    },
+  });
+  return client;
+}
+
+async function connect(preferUserSession = false): Promise<TelegramClient> {
+  const apiId = Number(process.env.TELEGRAM_API_ID);
+  const apiHash = process.env.TELEGRAM_API_HASH;
   const userSession = (process.env.TELEGRAM_USER_SESSION ?? '').trim();
 
   if (!Number.isFinite(apiId) || apiId <= 0) {
@@ -313,26 +343,7 @@ async function connect(preferUserSession = false): Promise<TelegramClient> {
     return userClient;
   }
 
-  if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN is missing');
-
-  const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
-    connectionRetries: 5,
-    // Plain TCP measured ~2x faster than WSS on GitHub runners, and parallel
-    // chunk reads gain another ~2.5x on top of that. Set TELEGRAM_USE_WSS=true
-    // to fall back if a network path blocks TCP.
-    useWSS: process.env.TELEGRAM_USE_WSS === 'true',
-    autoReconnect: true,
-    requestRetries: 5,
-    floodSleepThreshold: 120,
-  });
-
-  await client.start({
-    botAuthToken: botToken,
-    onError: (err) => {
-      throw err;
-    },
-  });
-  return client;
+  return connectBot();
 }
 
 /** Retry only the network step: a corrupt archive should fail, not loop. */
@@ -966,8 +977,105 @@ async function scanDownloaded(
   return { report, cleanedPath: path, residual };
 }
 
+/**
+ * Re-split a cleaned archive that is still above the delivery ceiling, upload
+ * every part, and make the course list exactly those parts.
+ *
+ * A pack fetched with the dedicated user session can be up to ~4 GB, but the
+ * bot can only send ~2 GB, so the cleaned copy must be split before upload.
+ * The first part updates the original row; extra parts become new rows in the
+ * same module. Returns the part count, or null when an upload failed.
+ */
+async function uploadSplitPack(
+  client: TelegramClient,
+  vault: number,
+  cleanedPath: string,
+  name: string,
+  base: LinkRow,
+  residual: GuardFinding[],
+  partMb: number,
+): Promise<number | null> {
+  const work = join(tmpdir(), `syncourse-resplit-${base.id}-${Date.now()}`);
+  await mkdir(work, { recursive: true });
+  const outBase = join(work, 'cleaned.zip');
+  try {
+    await execFileAsync(
+      'zip',
+      ['-q', '-s', `${partMb}m`, cleanedPath, '--out', outBase],
+      { maxBuffer: 8 * 1024 * 1024 },
+    );
+    const parts = (await readdir(work))
+      .filter((part) => part.startsWith('cleaned.'))
+      .sort((a, b) => splitPartOrder(a) - splitPartOrder(b));
+    if (parts.length === 0) throw new Error('cleaned archive produced no split parts');
+    console.log(`  re-split into ${parts.length} part(s)`);
+
+    const baseTitle = name.replace(/\.[^.]+$/, '') || name;
+    const uploaded: Array<{ name: string; sizeMb: number; ref: StoredRef }> = [];
+    for (const [index, part] of parts.entries()) {
+      const ext = part.split('.').pop() ?? 'zip';
+      const partName = `${baseTitle} (part ${index + 1} of ${parts.length}).${ext}`;
+      const path = join(work, part);
+      const sizeMb = (await stat(path)).size / 1024 / 1024;
+      console.log(`↑ ${partName} (${sizeMb.toFixed(0)} MB)`);
+      const ref = await uploadCleaned(client, vault, path, partName);
+      if (!ref) return null;
+      uploaded.push({ name: partName, sizeMb, ref });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      for (const [index, item] of uploaded.entries()) {
+        const data = {
+          fileName: item.name,
+          fileSizeMb: item.sizeMb,
+          moduleTitle: base.moduleTitle ?? baseTitle,
+          moduleOrder: base.moduleOrder,
+          fileId: item.ref.fileId,
+          vaultChatId: BigInt(item.ref.chatId),
+          vaultMessageId: BigInt(item.ref.messageId),
+          vaultFileId: item.ref.fileId,
+          vaultedAt: new Date(),
+          scanStatus: 'cleaned',
+          scanFindings: findingsJson(residual),
+          scannedAt: new Date(),
+          reviewNeeded: residual.length > 0,
+          reviewAlertedAt: null,
+          scanRemoveEntries: null,
+          scanReviewAction: null,
+          partIndex: index + 1,
+        };
+        if (index === 0) {
+          await tx.telegramCourseLink.update({ where: { id: base.id }, data });
+        } else {
+          await tx.telegramCourseLink.create({
+            data: {
+              courseId: base.courseId,
+              sectionId: base.sectionId,
+              chatId: BigInt(item.ref.chatId),
+              messageThreadId: base.messageThreadId,
+              fileMessageId: BigInt(item.ref.messageId),
+              createdById: base.createdById,
+              ...data,
+            },
+          });
+        }
+      }
+    });
+
+    for (const item of uploaded) {
+      if (residual.length) {
+        await notifyReview({ ...base, fileName: item.name }, 'cleaned', residual, vault);
+      }
+    }
+    return uploaded.length;
+  } finally {
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 async function processLink(
   client: TelegramClient,
+  uploadClient: TelegramClient,
   link: LinkRow,
   args: Args,
   vault: number | null,
@@ -1058,7 +1166,35 @@ async function processLink(
     }
 
     if (cleanedPath && vault) {
-      const ref = await uploadCleaned(client, vault, cleanedPath, name);
+      // The download may have used the dedicated session (up to ~4 GB), but the
+      // bot can only send ~2 GB. Anything still over the delivery ceiling is
+      // re-split into bot-sized parts before upload.
+      const cleanedMb = (await stat(cleanedPath)).size / 1024 / 1024;
+      if (cleanedMb > HARD_MAX_MB) {
+        const parts = await uploadSplitPack(
+          uploadClient,
+          vault,
+          cleanedPath,
+          name,
+          link,
+          residual,
+          args.partMb,
+        );
+        if (parts) {
+          console.log(
+            `✓ ${label}: cleaned copy uploaded as ${parts} part(s)` +
+              (residual.length ? ` (${residual.length} residual)` : ''),
+          );
+          return 'cleaned';
+        }
+        await record(link.id, 'failed', report.findings);
+        console.warn(`  cleaned copy could not be uploaded; queued to retry`);
+        return 'failed';
+      }
+
+      // Upload with the bot even when the download used the dedicated account:
+      // the vault is the operator's DM, which only the bot can post into.
+      const ref = await uploadCleaned(uploadClient, vault, cleanedPath, name);
       if (ref) {
         await record(link.id, 'cleaned', residual, ref, {
           reviewNeeded: residual.length > 0,
@@ -1450,13 +1586,18 @@ async function main() {
   }
 
   const client = await connect(args.userSession);
+  // The dedicated account can fetch big files but cannot post into the bot's
+  // operator DM, so uploads always go through the bot. When no user session is
+  // in play the same client serves both roles.
+  const uploadClient =
+    args.userSession && hasUserSession() ? await connectBot() : client;
   const tally: Record<string, number> = {};
   try {
     for (const [i, link] of batch.entries()) {
       console.log(`\n[${i + 1}/${batch.length}]`);
       const label = link.fileName ?? link.id;
       const status = await withTimeout(
-        processLink(client, link, args, vault),
+        processLink(client, uploadClient, link, args, vault),
         FILE_BUDGET_MS,
         `file ${label}`,
       ).catch(async (err) => {
@@ -1471,6 +1612,9 @@ async function main() {
     }
   } finally {
     await client.destroy().catch(() => undefined);
+    if (uploadClient !== client) {
+      await uploadClient.destroy().catch(() => undefined);
+    }
   }
 
   console.log(
