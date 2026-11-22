@@ -415,7 +415,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _connectTelegram() async {
     try {
-      final link = await Api.telegramLink();
+      // Mint on the tap only: a new token invalidates the previous unused one,
+      // so polling for status must not create tokens.
+      final link = await Api.telegramLinkToken();
       final url = link['link'] as String?;
       if (url == null) {
         _toast('Could not create a connect link — try again');
@@ -1316,6 +1318,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           style: const TextStyle(
                               fontSize: 13, color: AppColors.success),
                         ),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 4,
+                    children: [
+                      TextButton(
+                        onPressed: _connectTelegram,
+                        child: const Text('Move Telegram'),
                       ),
                       TextButton(
                         onPressed: _disconnectTelegram,

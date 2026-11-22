@@ -855,6 +855,11 @@ export interface TelegramLinkStatus {
   telegramId: string | null;
   username: string | null;
   botUsername: string;
+  expiresInMinutes: number;
+}
+
+/** Response from the one-tap connect button; the token is single-use. */
+export interface TelegramLinkToken {
   link: string;
   expiresInMinutes: number;
 }

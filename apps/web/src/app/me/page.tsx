@@ -356,10 +356,20 @@ export default function MePage() {
     void saveSettings({ privacy: { ...(user.privacy ?? {}), [key]: value } });
   };
 
-  const connectTelegram = () => {
-    if (!tgLink) return;
-    window.open(tgLink.link, "_blank", "noopener,noreferrer");
-    setTgWaiting(true);
+  const connectTelegram = async () => {
+    // Mint on the tap, never on the poll: a new token invalidates the previous
+    // unused one, so generating it while waiting would break the link already
+    // open in Telegram.
+    setTgBusy(true);
+    try {
+      const minted = await post<{ link: string; expiresInMinutes: number }>("/telegram/link");
+      window.open(minted.link, "_blank", "noopener,noreferrer");
+      setTgWaiting(true);
+    } catch (e: any) {
+      setToast(e.message);
+    } finally {
+      setTgBusy(false);
+    }
   };
 
   const disconnectTelegram = async () => {
@@ -1032,19 +1042,29 @@ export default function MePage() {
                     <button
                       className="btn ghost"
                       style={{ padding: "7px 12px", fontSize: 11 }}
+                      onClick={connectTelegram}
+                      disabled={tgBusy || tgWaiting}
+                    >
+                      {tgWaiting ? "Waiting for Telegram…" : "Move Telegram"}
+                    </button>
+                    <button
+                      className="btn ghost"
+                      style={{ padding: "7px 12px", fontSize: 11 }}
                       onClick={disconnectTelegram}
                       disabled={tgBusy}
                     >
-                      {tgBusy ? "Disconnecting…" : "Disconnect"}
+                      {tgBusy ? "Working…" : "Disconnect"}
                     </button>
                   </div>
                   <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
-                    Disconnecting stops bot downloads for that Telegram account. You can connect again any time.
+                    {tgWaiting
+                      ? "Tap Start in Telegram on the new account. The old link stops working the moment it connects."
+                      : "Move Telegram switches the link to another Telegram account; the old one loses access immediately. Disconnecting pauses bot downloads."}
                   </p>
                 </>
               ) : (
                 <>
-                  <button className="btn primary" onClick={connectTelegram} disabled={!tgLink || tgWaiting}>
+                  <button className="btn primary" onClick={connectTelegram} disabled={!tgLink || tgWaiting || tgBusy}>
                     {tgWaiting ? "Waiting for Telegram…" : "Connect Telegram"}
                   </button>
                   <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>

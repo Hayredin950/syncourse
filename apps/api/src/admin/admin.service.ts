@@ -2095,7 +2095,7 @@ export class AdminService {
       ...status,
       paired: Boolean(user?.telegramId),
       telegramUsername: user?.telegramUsername ?? null,
-      pairingLink: this.telegram.pairingLink(userId),
+      pairingLink: await this.telegram.pairingLink(userId),
       forwarded: forwarded
         ? { fileName: forwarded.fileName, fileSizeMb: forwarded.fileSizeMb, at: forwarded.updatedAt }
         : null,

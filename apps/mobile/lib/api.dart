@@ -116,13 +116,15 @@ class Api {
     return UserProfile.fromJson(d);
   }
 
-  /// Link the bot chat so downloads made there show up in this account.
-  static Future<void> linkTelegram(String username) =>
-      post('/auth/link-telegram', {'telegramUsername': username});
-
-  /// The signed one-tap link that binds this account to a Telegram user.
+  /// Link state for this account. Poll this; it never mints a token.
   static Future<Map<String, dynamic>> telegramLink() async {
     final d = await get('/telegram/link');
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  /// Mint a single-use connect link. Call on the button tap, not on a poll.
+  static Future<Map<String, dynamic>> telegramLinkToken() async {
+    final d = await post('/telegram/link');
     return Map<String, dynamic>.from(d as Map);
   }
 

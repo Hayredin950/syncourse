@@ -1104,7 +1104,19 @@ async function joinSplitZip(args: Args): Promise<void> {
   if (!first || !second || first.courseId !== second.courseId) {
     throw new Error('the two split parts do not belong to the same course');
   }
-  const ordered = [first, second];
+  // Join in part order, not argument order: `.002` may be passed first by a
+  // caller, and the byte stream only makes sense in numeric order. The two
+  // rows arrive as separate modules (both `partIndex = 1`), so module order is
+  // the reliable key; the numeric file suffix breaks any remaining tie.
+  const ordered = [first, second].sort(
+    (a, b) =>
+      a.moduleOrder - b.moduleOrder ||
+      (a.fileName ?? '').localeCompare(b.fileName ?? '', undefined, { numeric: true }),
+  );
+  // The joined pack is one module, even though it arrived as two. Use the
+  // earliest module order and a title without the split suffix.
+  const base = ordered[0];
+  const baseTitle = (base.fileName ?? args.splitFirst).replace(/\.zip\.\d+$/i, '');
 
   console.log(
     `split ZIP: ${first.course.slug} · ${args.splitFirst} + ${args.splitSecond}`,
@@ -1130,10 +1142,10 @@ async function joinSplitZip(args: Args): Promise<void> {
 
   const client = await connect();
   try {
-    console.log(`↓ ${args.splitFirst}`);
-    await downloadRow(client, first, part1);
-    console.log(`↓ ${args.splitSecond}`);
-    await downloadRow(client, second, part2);
+    console.log(`↓ ${ordered[0].fileName ?? args.splitFirst}`);
+    await downloadRow(client, ordered[0], part1);
+    console.log(`↓ ${ordered[1].fileName ?? args.splitSecond}`);
+    await downloadRow(client, ordered[1], part2);
 
     const size1 = (await stat(part1)).size;
     const size2 = (await stat(part2)).size;
@@ -1184,11 +1196,8 @@ async function joinSplitZip(args: Args): Promise<void> {
     const parts = (await readdir(work))
       .filter((name) => name.startsWith('cleaned.'))
       .sort((a, b) => splitPartOrder(a) - splitPartOrder(b));
-    if (parts.length !== ordered.length) {
-      throw new Error(
-        `cleaned archive split into ${parts.length} part(s), but the course has ` +
-          `${ordered.length} row(s); split again with a larger --part-mb or add rows`,
-      );
+    if (parts.length === 0) {
+      throw new Error('cleaned archive produced no split parts');
     }
     await rm(joined, { force: true });
     console.log(`  split into ${parts.length} part(s)`);
@@ -1201,39 +1210,78 @@ async function joinSplitZip(args: Args): Promise<void> {
     }> = [];
     for (const [index, part] of parts.entries()) {
       const ext = part.split('.').pop() ?? 'zip';
-      const name = `13. Designing Databases (part ${index + 1} of ${parts.length}).${ext}`;
+      const name = `${baseTitle} (part ${index + 1} of ${parts.length}).${ext}`;
       const path = join(work, part);
       const sizeMb = (await stat(path)).size / 1024 / 1024;
       console.log(`↑ ${name} (${sizeMb.toFixed(0)} MB)`);
       const ref = await uploadCleaned(client, vault, path, name);
       if (!ref) throw new Error(`upload failed for ${name}`);
-      uploaded.push({ row: ordered[index], name, sizeMb, ref });
+      // The first N parts update the rows that already exist; any beyond that
+      // are created below, so the placeholder is only a shape to type against.
+      uploaded.push({
+        row: ordered[Math.min(index, ordered.length - 1)],
+        name,
+        sizeMb,
+        ref,
+      });
     }
 
-    await prisma.$transaction(
-      uploaded.map((item, index) =>
-        prisma.telegramCourseLink.update({
-          where: { id: item.row.id },
-          data: {
-            fileName: item.name,
-            fileSizeMb: item.sizeMb,
-            fileId: item.ref.fileId,
-            vaultChatId: BigInt(item.ref.chatId),
-            vaultMessageId: BigInt(item.ref.messageId),
-            vaultFileId: item.ref.fileId,
-            vaultedAt: new Date(),
-            scanStatus: 'cleaned',
-            scanFindings: findingsJson(residual),
-            scannedAt: new Date(),
-            reviewNeeded: residual.length > 0,
-            reviewAlertedAt: null,
-            scanRemoveEntries: null,
-            scanReviewAction: null,
-            partIndex: index + 1,
-          },
-        }),
-      ),
-    );
+    // A cleaned archive can split into more parts than it arrived in (if the
+    // cleaner had to recompress) or fewer (if stripping ads dropped it under
+    // the limit). The course must list exactly the files that exist, so create
+    // rows for extras and remove rows that no longer have a file.
+    const extra = parts.length - ordered.length;
+    if (extra > 0) console.log(`  adding ${extra} new row(s) for the extra part(s)`);
+    if (extra < 0) console.log(`  removing ${-extra} row(s) that no longer have a file`);
+
+    await prisma.$transaction(async (tx) => {
+      for (const [index, item] of uploaded.entries()) {
+        const data = {
+          fileName: item.name,
+          fileSizeMb: item.sizeMb,
+          moduleTitle: baseTitle,
+          moduleOrder: base.moduleOrder,
+          fileId: item.ref.fileId,
+          vaultChatId: BigInt(item.ref.chatId),
+          vaultMessageId: BigInt(item.ref.messageId),
+          vaultFileId: item.ref.fileId,
+          vaultedAt: new Date(),
+          scanStatus: 'cleaned',
+          scanFindings: findingsJson(residual),
+          scannedAt: new Date(),
+          reviewNeeded: residual.length > 0,
+          reviewAlertedAt: null,
+          scanRemoveEntries: null,
+          scanReviewAction: null,
+          partIndex: index + 1,
+        };
+        if (index < ordered.length) {
+          await tx.telegramCourseLink.update({
+            where: { id: ordered[index].id },
+            data,
+          });
+        } else {
+          const created = await tx.telegramCourseLink.create({
+            data: {
+              courseId: base.courseId,
+              sectionId: base.sectionId,
+              chatId: BigInt(item.ref.chatId),
+              messageThreadId: base.messageThreadId,
+              fileMessageId: BigInt(item.ref.messageId),
+              createdById: base.createdById,
+              ...data,
+            },
+          });
+          item.row = { ...base, id: created.id };
+        }
+      }
+      if (extra < 0) {
+        const stale = ordered.slice(uploaded.length).map((row) => row.id);
+        if (stale.length) {
+          await tx.telegramCourseLink.deleteMany({ where: { id: { in: stale } } });
+        }
+      }
+    });
 
     for (const item of uploaded) {
       if (residual.length) {

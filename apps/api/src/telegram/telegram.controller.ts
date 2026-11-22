@@ -77,6 +77,16 @@ export class TelegramController {
     return this.telegram.linkStatus(user.id);
   }
 
+  /**
+   * Mint a fresh one-time connect link. Called on the button tap, never on a
+   * poll, so the token the user opened stays valid until the bot claims it.
+   */
+  @Post('link')
+  @HttpCode(HttpStatus.OK)
+  createLink(@CurrentUser() user: AuthUser) {
+    return this.telegram.createLink(user.id);
+  }
+
   /** Disconnect Telegram. The old account loses bot downloads immediately. */
   @Delete('link')
   unlink(@CurrentUser() user: AuthUser) {

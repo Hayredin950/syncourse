@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { TelegramCourseLink } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
@@ -373,7 +373,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.sendCourseCard(chatId, entry.arg ?? '', undefined, messageId, userId);
         break;
       case 'search':
-        await this.searchCourses(chatId, entry.arg ?? '', undefined, messageId, userId);
+        await this.searchCourses(chatId, entry.arg ?? '', undefined, messageId, userId, entry.page ?? 0);
         break;
     }
   }
@@ -1033,6 +1033,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } else if (data === 'courses') {
       await this.pushNav(uid, { key: 'courses', page: 0 });
       await this.sendCourseList(chatId, undefined, 0, msgId, uid);
+    } else if (data === 'search') {
+      await this.pushNav(uid, { key: 'search' });
+      await this.startSearchWizard(chatId, uid, undefined, msgId);
+    } else if (data.startsWith('srch:')) {
+      const page = Number(data.slice(5));
+      if (!Number.isNaN(page) && page >= 0) {
+        const state = await this.loadNav(uid);
+        const top = state?.history[state.index];
+        if (state && top && top.key === 'search') {
+          top.page = page;
+          await this.saveNav(uid, state);
+          await this.searchCourses(chatId, top.arg ?? '', undefined, msgId, uid, page);
+        }
+      }
     } else if (data === 'help') {
       await this.pushNav(uid, { key: 'help' });
       await this.sendHelp(chatId, undefined, false, msgId, uid);
@@ -1134,6 +1148,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `🔗 <a href="${APP_URL}">Open the Syncourse web app →</a>`;
     const kb: KbButton[][] = [
       [{ text: '📚 Browse courses', callback_data: 'courses' }],
+      [{ text: '🔍 Search', callback_data: 'search' }],
       [{ text: '❓ Help', callback_data: 'help' }, { text: '🌐 Web app', url: APP_URL }],
     ];
     if (userId) {
@@ -1875,12 +1890,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   // ----- search wizard -----
 
   /** /search with no args — ask for a keyword (single bubble, edited in place). */
-  private async startSearchWizard(chatId: number, userId: number, threadId?: number | null) {
+  private async startSearchWizard(
+    chatId: number,
+    userId: number,
+    threadId?: number | null,
+    editMessageId?: number,
+  ) {
     await this.clearWizard(userId);
     const wizard: CourseWizard = {
       kind: 'search',
       step: 'keyword',
       data: {},
+      // A menu button edits the message it was tapped on instead of stacking
+      // another prompt on top of it.
+      messageId: editMessageId,
       expiresAt: Date.now() + WIZARD_TTL_MS,
     };
     await this.saveWizard(userId, wizard);
@@ -4626,6 +4649,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return matches.map((m) => `• <code>${esc(m.slug)}</code> — ${esc(m.title)}`).join('\n');
   }
 
+  /** Results per page: courses and resources paginate independently. */
+  private static readonly SEARCH_COURSES = 8;
+  private static readonly SEARCH_RESOURCES = 6;
+
   /** /search <keyword> — find courses and resources by keyword. */
   private async searchCourses(
     chatId: number,
@@ -4633,8 +4660,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     threadId?: number | null,
     editMessageId?: number,
     userId?: number,
+    page = 0,
   ) {
     const words = arg.split(/\s+/).filter(Boolean);
+    const safePage = Math.max(0, page);
     if (!arg || words.length === 0) {
       return this.sendRich(
         chatId,
@@ -4644,14 +4673,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         threadId,
       );
     }
-    const [matches, resources] = await Promise.all([
+    const courseTake = TelegramService.SEARCH_COURSES;
+    const resourceTake = TelegramService.SEARCH_RESOURCES;
+    const [courseRaw, resourceRaw] = await Promise.all([
       this.prisma.course.findMany({
         where: {
           deletedAt: null,
           AND: words.map((w) => ({ title: { contains: w, mode: 'insensitive' } })),
         },
         select: { id: true, title: true, slug: true, ratingAvg: true, isPremium: true, ...LECTURER_SELECT },
-        take: 8,
+        orderBy: [{ ratingAvg: 'desc' }, { title: 'asc' }],
+        skip: safePage * courseTake,
+        take: courseTake + 1,
       }),
       this.prisma.resource.findMany({
         where: {
@@ -4682,17 +4715,44 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             select: { id: true, fileName: true, fileSizeMb: true },
           },
         },
-        take: 6,
+        orderBy: [{ isFeatured: 'desc' }, { title: 'asc' }],
+        skip: safePage * resourceTake,
+        take: resourceTake + 1,
       }),
     ]);
+    // Fetch one extra per section to know whether a Next page exists.
+    const moreCourses = courseRaw.length > courseTake;
+    const moreResources = resourceRaw.length > resourceTake;
+    const matches = courseRaw.slice(0, courseTake);
+    const resources = resourceRaw.slice(0, resourceTake);
     if (matches.length === 0 && resources.length === 0) {
       const html =
         `${this.brandHeader('Search')}\n\n` +
-        `🔍 No results for <code>${esc(arg)}</code>.\n\n` +
-        `Try fewer words, or browse <code>/courses</code>.`;
-      if (editMessageId) await this.editRich(chatId, editMessageId, html);
-      else await this.sendRich(chatId, html, threadId);
+        (safePage > 0
+          ? `🔍 No more results for <code>${esc(arg)}</code>.`
+          : `🔍 No results for <code>${esc(arg)}</code>.\n\nTry fewer words, or browse <code>/courses</code>.`);
+      const backKb: KbButton[][] =
+        safePage > 0
+          ? [
+              [{ text: '⬅️ Previous', callback_data: `srch:${safePage - 1}` }],
+              [{ text: '🏠 Home', callback_data: 'home' }],
+            ]
+          : [[{ text: '🏠 Home', callback_data: 'home' }]];
+      if (editMessageId) await this.editRich(chatId, editMessageId, html, backKb);
+      else await this.sendRich(chatId, html, threadId, backKb);
       return;
+    }
+
+    // Remember the query so a page button only has to carry the page number.
+    if (userId) {
+      const state = await this.loadNav(userId);
+      const top = state?.history[state.index];
+      if (state && top && top.key === 'search' && top.arg === arg) {
+        top.page = safePage;
+        await this.saveNav(userId, state);
+      } else {
+        await this.pushNav(userId, { key: 'search', arg, page: safePage });
+      }
     }
 
     const linkByCourse = await this.fileSummaryByCourse(matches.map((m) => m.id));
@@ -4719,7 +4779,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           .map((m) => `<a href="${deepLinkBase}dlm_${m.id}">${esc(m.fileName ?? 'file')}</a>${m.fileSizeMb ? ` · ${fmtSize(m.fileSizeMb)}` : ''}`)
           .join('\n   ');
         return (
-          `${i + 1}. <b>${esc(r.title)}</b>${r.isPremium ? ' ⭐' : ''}\n` +
+          `${i + 1}. <b>${esc(r.title)}</b>${r.isPremium ? ' · 🔒 Premium' : ''}\n` +
           `   📄 <code>${esc(r.slug)}</code> · ${esc(r.type.replace(/-/g, ' '))}` +
           (files ? `\n   ${files}` : ' · 📭 no file yet')
         );
@@ -4731,14 +4791,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       resourceRows ? `<b>Resources</b>\n\n${resourceRows}` : '',
     ].filter(Boolean);
 
-    const kb: KbButton[][] = [
-      [{ text: '🏠 Home', callback_data: 'home' }, { text: '❓ Help', callback_data: 'help' }],
-    ];
+    const kb: KbButton[][] = [];
+    const pager: KbButton[] = [];
+    if (safePage > 0) pager.push({ text: '⬅️ Previous', callback_data: `srch:${safePage - 1}` });
+    if (moreCourses || moreResources) pager.push({ text: 'Next ➡️', callback_data: `srch:${safePage + 1}` });
+    if (pager.length) kb.push(pager);
+    kb.push([{ text: '🏠 Home', callback_data: 'home' }, { text: '❓ Help', callback_data: 'help' }]);
     if (userId) {
       const nav = await this.navRowFor(userId);
       if (nav.length) kb.push(nav);
     }
-    const html = `${this.brandHeader('Search Results')}\n\n${sections.join(`\n\n${DIV}\n\n`)}\n\n${DIV}\n<i>🔍 Results for “${esc(arg)}”</i>`;
+    const pageLabel = safePage > 0 ? ` · page ${safePage + 1}` : '';
+    const html = `${this.brandHeader('Search Results')}\n\n${sections.join(`\n\n${DIV}\n\n`)}\n\n${DIV}\n<i>🔍 Results for “${esc(arg)}”${pageLabel}</i>`;
     if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
     else await this.sendRich(chatId, html, threadId, kb);
   }
@@ -4902,44 +4966,57 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * without being listed in TELEGRAM_ADMIN_IDS, and how the web admin borrows
    * an operator's DM as the scratch chat for reading channel files.
    *
-   * Pairing is a signed deep link rather than a stored code: the payload is
-   * `pair_<userId>_<hmac>`, the HMAC covers the user id and a 10-minute window,
-   * and both the current and previous window verify. Nothing to persist, so a
-   * Render restart mid-flow can't invalidate a link, and a leaked link stops
-   * working within 20 minutes.
+   * Pairing is a one-time token rather than a signed id: a row in
+   * `TelegramLinkToken` is bound to one account, expires in 10 minutes, and is
+   * marked used the first time the bot sees it. A leaked link therefore cannot
+   * be replayed, and minting a fresh link invalidates any older unused one.
    */
   private static readonly PAIR_WINDOW_MS = 10 * 60 * 1000;
 
-  private pairSig(appUserId: string, window: number): string {
-    return createHmac('sha256', process.env.JWT_SECRET || 'syncourse-dev')
-      .update(`${appUserId}:${window}`)
-      .digest('base64url')
-      .slice(0, 16);
+  /**
+   * Mint a fresh one-time link for an account. Only the newest unused token is
+   * kept, so tapping Connect twice does not leave a trail of valid links.
+   */
+  async pairingLink(appUserId: string): Promise<string> {
+    const token = randomBytes(24).toString('base64url');
+    const expiresAt = new Date(Date.now() + TelegramService.PAIR_WINDOW_MS);
+    await this.prisma.$transaction([
+      this.prisma.telegramLinkToken.deleteMany({
+        where: {
+          userId: appUserId,
+          OR: [{ usedAt: null }, { expiresAt: { lt: new Date() } }],
+        },
+      }),
+      this.prisma.telegramLinkToken.create({
+        data: { userId: appUserId, token, expiresAt },
+      }),
+    ]);
+    return `https://t.me/${BOT_USERNAME}?start=pair_${token}`;
   }
 
-  /** The `?start=` payload that binds this account when sent to the bot. */
-  pairingPayload(appUserId: string): string {
-    const window = Math.floor(Date.now() / TelegramService.PAIR_WINDOW_MS);
-    return `pair_${appUserId}_${this.pairSig(appUserId, window)}`;
+  /** One-time token plus the human-readable lifetime for the connect card. */
+  async createLink(appUserId: string) {
+    return {
+      link: await this.pairingLink(appUserId),
+      expiresInMinutes: Math.round(TelegramService.PAIR_WINDOW_MS / 60_000),
+    };
   }
 
-  /** One-tap deep link for the web admin's "Connect Telegram" button. */
-  pairingLink(appUserId: string): string {
-    return `https://t.me/${BOT_USERNAME}?start=${this.pairingPayload(appUserId)}`;
-  }
-
-  private verifyPairing(payload: string): string | null {
-    const body = payload.slice('pair_'.length);
-    const cut = body.lastIndexOf('_');
-    if (cut <= 0) return null;
-    const appUserId = body.slice(0, cut);
-    const given = Buffer.from(body.slice(cut + 1));
-    const window = Math.floor(Date.now() / TelegramService.PAIR_WINDOW_MS);
-    for (const w of [window, window - 1]) {
-      const want = Buffer.from(this.pairSig(appUserId, w));
-      if (want.length === given.length && timingSafeEqual(want, given)) return appUserId;
-    }
-    return null;
+  /** Claim a token exactly once; returns the bound account or null. */
+  private async verifyPairing(payload: string): Promise<string | null> {
+    if (!payload.startsWith('pair_')) return null;
+    const token = payload.slice('pair_'.length);
+    if (!token) return null;
+    const row = await this.prisma.telegramLinkToken.findUnique({
+      where: { token },
+      select: { id: true, userId: true, expiresAt: true, usedAt: true },
+    });
+    if (!row || row.usedAt || row.expiresAt <= new Date()) return null;
+    const claimed = await this.prisma.telegramLinkToken.updateMany({
+      where: { id: row.id, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    return claimed.count === 1 ? row.userId : null;
   }
 
   /** The Syncourse account bound to this Telegram user, or null. */
@@ -4977,7 +5054,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return false;
   }
 
-  /** State for the account page. `linked` means a numeric id, not a username. */
+  /**
+   * State for the account page. `linked` means a numeric id, not a username.
+   *
+   * It deliberately does NOT mint a link: the page polls this endpoint while it
+   * waits for the bot, and minting on every poll would invalidate the token the
+   * user already opened. The button calls `createLink` exactly once instead.
+   */
   async linkStatus(appUserId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: appUserId },
@@ -4988,7 +5071,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       telegramId: user?.telegramId != null ? String(user.telegramId) : null,
       username: user?.telegramId != null ? (user.telegramUsername ?? null) : null,
       botUsername: BOT_USERNAME,
-      link: this.pairingLink(appUserId),
       expiresInMinutes: Math.round(TelegramService.PAIR_WINDOW_MS / 60_000),
     };
   }
@@ -5013,7 +5095,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     threadId?: number | null,
   ) {
     if (!from) return;
-    const appUserId = this.verifyPairing(payload);
+    const appUserId = await this.verifyPairing(payload);
     if (!appUserId) {
       return this.sendRich(
         chatId,

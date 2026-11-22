@@ -411,6 +411,22 @@ model User {
   fileProgress     CourseFileProgress[]
   certificates     Certificate[]
   redemptions      RedeemRedemption[]
+  telegramLinkTokens TelegramLinkToken[]
+}
+
+/// One-time, short-lived token behind a Connect/Move Telegram deep link. A
+/// token is bound to one Syncourse account, expires in 10 minutes, and is
+/// marked used on the first bot contact, so a leaked link cannot be replayed.
+model TelegramLinkToken {
+  id        String    @id @default(cuid())
+  userId    String
+  token     String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
 }
 
 model Follow {
