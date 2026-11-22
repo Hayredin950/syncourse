@@ -8,6 +8,7 @@ import { IngestDraftService } from '../telegram-ingest/draft.service';
 import type { DraftPayload } from '../telegram-ingest/draft-parser';
 import { autoPublishBlockers } from '../telegram-ingest/draft-fields';
 import { withPartNumbers } from './part-numbering';
+import { isUnsupportedArchive } from './content-guard';
 
 /** One attached Telegram file row — a course has many (one per module part). */
 type TelegramFileRow = TelegramCourseLink;
@@ -4144,10 +4145,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       'too-large',
       'unsupported',
     ];
-    if (
-      f.fileName?.toLowerCase().endsWith('.zip') &&
-      unsettled.includes(f.scanStatus ?? '')
-    ) {
+    const lowerName = f.fileName?.toLowerCase() ?? '';
+    // Every archive the guard can scan (`zip`) or merely recognise
+    // (`rar`/`7z`/`.001`/`.z01`/…) is held until it is settled. Checking only
+    // `.zip` let an `unsupported` RAR through, which is exactly the pack the
+    // guard cannot vouch for.
+    const archive = lowerName.endsWith('.zip') || isUnsupportedArchive(lowerName);
+    if (archive && unsettled.includes(f.scanStatus ?? '')) {
       if (f.id && source === 'course') {
         await this.prisma.telegramCourseLink
           .update({ where: { id: f.id }, data: { scanPriorityAt: new Date() } })
