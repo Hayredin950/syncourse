@@ -216,6 +216,16 @@ export class AssistantService {
       );
     }
 
+    // "Where is 07. Exploring the Interface Further.zip?" is a lookup, not a
+    // subject question. Answering it from an LLM risks a plausible-sounding
+    // wrong module, so an exact file-name match is answered deterministically
+    // before retrieval or a provider is touched.
+    const fileName = this.fileNameIn(clean);
+    if (fileName) {
+      const found = await this.locateFile(fileName, opts);
+      if (found) return found;
+    }
+
     // Questions about Syncourse itself — its content types, access rules,
     // downloads, accounts or navigation — are answered from the product's own
     // knowledge plus live catalogue figures. Retrieval cannot answer them: the
@@ -299,6 +309,165 @@ export class AssistantService {
       model: null,
       notice: null,
     });
+  }
+
+  // ---------------------------------------------------------------
+  // File lookup
+  // ---------------------------------------------------------------
+
+  /**
+   * The filename a reader typed, or null. Quoted names win; otherwise take the
+   * last filename-shaped run and strip the question words around it.
+   */
+  private fileNameIn(question: string): string | null {
+    const quoted = question.match(/["“'‘]([^"”'’\n]{3,180}\.[a-z0-9]{2,6})["”'’]/i);
+    let name = quoted?.[1]?.trim() ?? null;
+    if (!name) {
+      const match = question.match(
+        /((?:[A-Za-z0-9][\w()\[\]&+,'’.\-]*\s+){0,10}[A-Za-z0-9][\w()\[\]&+,'’.\-]*\.[a-z0-9]{2,6})(?=\s|$|[?"'”])/i,
+      );
+      name = match?.[1]?.trim() ?? null;
+    }
+    if (!name) return null;
+    name = name
+      .replace(
+        /^(?:where(?:'s| is| can i find| do i find)?|find|locate|search for|show me|do we have|is there|get|download|open)\s+/i,
+        '',
+      )
+      .replace(/[?"'”]+$/, '')
+      .trim();
+    // A sentence ending in a full stop is not a file name.
+    return name.length >= 3 && /\.[a-z0-9]{2,6}$/i.test(name) ? name : null;
+  }
+
+  /** Exact-ish file-name lookup across course packs and resource attachments. */
+  private async locateFile(
+    query: string,
+    opts: { userId?: string; courseSlug?: string },
+  ): Promise<AssistantAnswer | null> {
+    const [links, media] = await Promise.all([
+      this.prisma.telegramCourseLink.findMany({
+        where: {
+          fileName: { contains: query, mode: 'insensitive' },
+          ...(opts.courseSlug ? { course: { slug: opts.courseSlug } } : {}),
+        },
+        select: {
+          id: true,
+          fileName: true,
+          fileSizeMb: true,
+          moduleTitle: true,
+          scanStatus: true,
+          course: {
+            select: {
+              id: true,
+              title: true,
+              slug: true,
+              isPremium: true,
+              ratingAvg: true,
+              level: { select: { name: true } },
+            },
+          },
+        },
+        orderBy: { fileName: 'asc' },
+        take: 6,
+      }),
+      opts.courseSlug
+        ? Promise.resolve([])
+        : this.prisma.resourceMedia.findMany({
+            where: { fileName: { contains: query, mode: 'insensitive' } },
+            select: {
+              id: true,
+              fileName: true,
+              fileSizeMb: true,
+              resource: { select: { id: true, title: true, slug: true, isPremium: true } },
+            },
+            orderBy: { fileName: 'asc' },
+            take: 4,
+          }),
+    ]);
+    if (links.length === 0 && media.length === 0) return null;
+
+    const premium = await this.isPremium(opts.userId);
+    const appUrl = (process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev').replace(/\/$/, '');
+    const citations: AssistantCitation[] = [];
+    const courses: AssistantAnswer['courses'] = [];
+    const lines: string[] = [];
+
+    const held = new Set(['pending', 'processing', 'flagged', 'failed', 'too-large', 'unsupported']);
+    for (const link of links) {
+      const locked = link.course.isPremium && !premium;
+      const size = link.fileSizeMb ? ` (${Math.round(link.fileSizeMb)} MB)` : '';
+      lines.push(
+        `${link.fileName} is in “${link.course.title}”` +
+          (link.moduleTitle ? `, under ${link.moduleTitle}` : '') +
+          `${size}.` +
+          (locked ? ' It is a Premium pack, so an active plan is needed before it opens.' : '') +
+          (held.has(link.scanStatus)
+            ? ' It is still being checked for the uploader\'s ads, so the download opens once that finishes.'
+            : '') +
+          ` Open it at ${appUrl}/courses/${link.course.slug}.`,
+      );
+      citations.push({
+        index: citations.length + 1,
+        courseId: link.course.id,
+        courseTitle: link.course.title,
+        courseSlug: link.course.slug,
+        kind: 'entry-name',
+        name: link.fileName ?? query,
+        moduleTitle: link.moduleTitle,
+        snippet: 'Exact file-name match in this course.',
+        url: `/courses/${link.course.slug}`,
+      });
+      if (!courses.some((c) => c.id === link.course.id)) {
+        courses.push({
+          id: link.course.id,
+          title: link.course.title,
+          slug: link.course.slug,
+          level: link.course.level?.name ?? 'All Levels',
+          ratingAvg: link.course.ratingAvg,
+          isPremium: link.course.isPremium,
+          locked,
+        });
+      }
+    }
+
+    for (const item of media) {
+      const locked = item.resource.isPremium && !premium;
+      const size = item.fileSizeMb ? ` (${Math.round(item.fileSizeMb)} MB)` : '';
+      lines.push(
+        `${item.fileName} is attached to the resource “${item.resource.title}”${size}.` +
+          (locked ? ' That resource is Premium, so an active plan is needed to open it.' : '') +
+          ` Open it at ${appUrl}/resources/${item.resource.slug}.`,
+      );
+      citations.push({
+        index: citations.length + 1,
+        courseId: item.resource.id,
+        courseTitle: item.resource.title,
+        courseSlug: item.resource.slug,
+        kind: 'entry-name',
+        name: item.fileName ?? query,
+        moduleTitle: null,
+        snippet: 'Exact file-name match on this resource.',
+        url: `/resources/${item.resource.slug}`,
+      });
+    }
+
+    const intro =
+      links.length + media.length === 1
+        ? `I found “${links[0]?.fileName ?? media[0]?.fileName ?? query}”.`
+        : `I found ${links.length + media.length} files matching “${query}”.`;
+
+    return {
+      answer: [intro, ...lines].join('\n\n'),
+      scope: 'catalogue',
+      mode: 'extractive',
+      provider: null,
+      model: null,
+      notice: null,
+      citations,
+      courses,
+      premiumActive: premium,
+    };
   }
 
   // ---------------------------------------------------------------

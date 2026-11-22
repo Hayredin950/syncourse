@@ -373,6 +373,7 @@ class UserProfile {
   final String? gender;
   final String planType;
   final String? planExpiresAt, telegramUsername;
+  final bool telegramLinked;
   final DateTime memberSince;
   final Map<String, int> stats;
   final bool isStaff, isVerified, hasGoogle, hasPassword;
@@ -390,6 +391,7 @@ class UserProfile {
         planType = j['planType'] as String? ?? 'free',
         planExpiresAt = j['planExpiresAt'] as String?,
         telegramUsername = j['telegramUsername'] as String?,
+        telegramLinked = j['telegramLinked'] == true,
         memberSince = DateTime.tryParse(j['memberSince'] as String? ?? '') ??
             DateTime.now(),
         stats = ((j['stats'] as Map<String, dynamic>?) ?? {})

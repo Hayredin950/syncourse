@@ -260,6 +260,13 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   }
 
   Future<void> _downloadOffline(CourseDetail c, bool hasLessons) async {
+    // Show the badge, but do not send a free reader to a download the server
+    // will refuse. Premium unlocks the pack; the upgrade screen explains it.
+    if (c.isPremium && _progress?['premiumActive'] != true) {
+      _toast('This is a Premium course — an active plan unlocks the download');
+      await Navigator.pushNamed(context, '/premium');
+      return;
+    }
     if (!hasLessons) {
       await _openUrl(_botLink('dl_${c.slug}'));
       return;

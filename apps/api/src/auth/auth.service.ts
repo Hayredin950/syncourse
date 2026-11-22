@@ -217,6 +217,7 @@ export class AuthService {
     isVerified: boolean;
     planType: string;
     planExpiresAt: Date | null;
+    telegramId?: bigint | null;
     telegramUsername: string | null;
     isStaff: boolean;
   }) {
@@ -230,7 +231,9 @@ export class AuthService {
       isVerified: user.isVerified,
       planType: user.planType,
       planExpiresAt: user.planExpiresAt,
-      telegramUsername: user.telegramUsername,
+      // A username alone is unverified; only the numeric link counts.
+      telegramLinked: user.telegramId != null,
+      telegramUsername: user.telegramId != null ? user.telegramUsername : null,
       isStaff: user.isStaff,
     };
   }
@@ -387,7 +390,8 @@ export class AuthService {
       isVerified: user.isVerified,
       planType: user.planType,
       planExpiresAt: user.planExpiresAt,
-      telegramUsername: user.telegramUsername,
+      telegramLinked: user.telegramId != null,
+      telegramUsername: user.telegramId != null ? user.telegramUsername : null,
       isStaff: user.isStaff,
     };
   }

@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Headers, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Headers, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { IsBoolean, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../common/current-user.decorator';
@@ -65,6 +65,22 @@ export class TelegramController {
     });
     if (!dbUser?.isStaff) throw new ForbiddenException('Staff access required');
     return this.telegram.status();
+  }
+
+  /**
+   * The signed one-tap link that binds the signed-in account to a Telegram
+   * user. `linked` is the numeric id the bot checks, so a typed username is
+   * never enough.
+   */
+  @Get('link')
+  linkStatus(@CurrentUser() user: AuthUser) {
+    return this.telegram.linkStatus(user.id);
+  }
+
+  /** Disconnect Telegram. The old account loses bot downloads immediately. */
+  @Delete('link')
+  unlink(@CurrentUser() user: AuthUser) {
+    return this.telegram.unlinkAccount(user.id);
   }
 
   /**

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -404,39 +405,60 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _linkTelegram() async {
-    final p = _profile;
-    if (p == null) return;
-    final controller = TextEditingController(text: p.telegramUsername ?? '');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-            p.telegramUsername == null ? 'Link Telegram' : 'Update Telegram'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(hintText: '@username or t.me link'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Save')),
-        ],
-      ),
-    );
-    if (ok == true && controller.text.trim().isNotEmpty) {
-      try {
-        await Api.linkTelegram(controller.text.trim());
-        _toast('Telegram linked — bot downloads sync here');
-        _load();
-      } catch (e) {
-        _toast('$e');
+  Timer? _tgPoll;
+
+  @override
+  void dispose() {
+    _tgPoll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _connectTelegram() async {
+    try {
+      final link = await Api.telegramLink();
+      final url = link['link'] as String?;
+      if (url == null) {
+        _toast('Could not create a connect link — try again');
+        return;
       }
+      final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      if (!ok) {
+        _toast('Could not open Telegram');
+        return;
+      }
+      _toast('Tap Start in Telegram — you will be linked automatically');
+      _tgPoll?.cancel();
+      final started = DateTime.now();
+      _tgPoll = Timer.periodic(const Duration(seconds: 3), (timer) async {
+        if (DateTime.now().difference(started) > const Duration(minutes: 3)) {
+          timer.cancel();
+          return;
+        }
+        try {
+          final next = await Api.telegramLink();
+          if (next['linked'] == true) {
+            timer.cancel();
+            if (!mounted) return;
+            _toast('Telegram connected — bot downloads unlocked');
+            _load();
+          }
+        } catch (_) {
+          /* keep polling; a blip should not cancel the wait */
+        }
+      });
+    } catch (e) {
+      _toast('$e');
     }
-    controller.dispose();
+  }
+
+  Future<void> _disconnectTelegram() async {
+    try {
+      await Api.unlinkTelegram();
+      _toast('Telegram disconnected — bot downloads paused');
+      _load();
+    } catch (e) {
+      _toast('$e');
+    }
   }
 
   Future<void> _redeem(String code) async {
@@ -1275,23 +1297,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Link your Telegram to track your bot downloads here.',
-                  style: TextStyle(fontSize: 12, color: AppColors.dim),
+                Text(
+                  'Bot downloads — free and Premium — go only to a connected account. One tap links this login to your Telegram.',
+                  style: const TextStyle(fontSize: 12, color: AppColors.dim),
                 ),
                 const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: _linkTelegram,
-                  child: Text(p.telegramUsername == null
-                      ? 'Link Telegram'
-                      : 'Update @${p.telegramUsername}'),
-                ),
-                if (p.telegramUsername != null) ...[
-                  const SizedBox(height: 8),
-                  Text('✓ Linked to @${p.telegramUsername}',
-                      style: const TextStyle(
-                          fontSize: 12, color: AppColors.success)),
-                ],
+                if (p.telegramLinked) ...[
+                  Row(
+                    children: [
+                      const Icon(Icons.check_circle,
+                          size: 16, color: AppColors.success),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          p.telegramUsername == null
+                              ? 'Connected'
+                              : 'Connected as @${p.telegramUsername}',
+                          style: const TextStyle(
+                              fontSize: 13, color: AppColors.success),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _disconnectTelegram,
+                        child: const Text('Disconnect'),
+                      ),
+                    ],
+                  ),
+                ] else
+                  FilledButton(
+                    onPressed: _connectTelegram,
+                    child: const Text('Connect Telegram'),
+                  ),
               ],
             ),
           ),

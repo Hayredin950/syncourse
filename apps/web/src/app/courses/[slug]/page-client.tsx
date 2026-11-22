@@ -99,7 +99,7 @@ export default function CoursePage() {
  */
 export function CourseDetailView({ slug }: { slug: string }) {
   const router = useRouter();
-  const { user, token } = useAuth();
+  const { user, token, isPremium } = useAuth();
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [similar, setSimilar] = useState<CourseSummary[]>([]);
@@ -529,10 +529,18 @@ export function CourseDetailView({ slug }: { slug: string }) {
                 </Link>
               )}
               {/* The archive *is* the course, so downloading is the primary action
-                  whenever there are no lessons to open on the site. */}
-              <button onClick={() => setDownloadOpen(true)} className={firstLesson ? "hero-dl" : "hero-cta"}>
-                <Download size={18} /> Download
-              </button>
+                  whenever there are no lessons to open on the site. A Premium
+                  pack shows its badge but sends a free reader to the upgrade
+                  page instead of a download that the server will refuse. */}
+              {course.isPremium && !isPremium ? (
+                <Link href="/premium" className={firstLesson ? "hero-dl" : "hero-cta"}>
+                  <ZapInline /> Unlock with Premium
+                </Link>
+              ) : (
+                <button onClick={() => setDownloadOpen(true)} className={firstLesson ? "hero-dl" : "hero-cta"}>
+                  <Download size={18} /> Download
+                </button>
+              )}
               {course.previewVideoUrl && (
                 <a href={course.previewVideoUrl} target="_blank" rel="noreferrer" className="hero-dl">
                   <SparklesInline /> Preview

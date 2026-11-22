@@ -32,8 +32,8 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
-import { apiUrl, get, getToken, patch, post } from "@/lib/api";
-import type { UserProfile, UserStats } from "@/lib/types";
+import { apiUrl, del, get, getToken, patch, post } from "@/lib/api";
+import type { TelegramLinkStatus, UserProfile, UserStats } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import Modal from "@/components/Modal";
@@ -161,7 +161,9 @@ export default function MePage() {
   /* The Stats tab renders its skeleton whenever `stats` is null, so a failed
      request used to shimmer there for as long as the tab stayed open. */
   const [statsFailed, setStatsFailed] = useState(false);
-  const [telegram, setTelegram] = useState("");
+  const [tgLink, setTgLink] = useState<TelegramLinkStatus | null>(null);
+  const [tgWaiting, setTgWaiting] = useState(false);
+  const [tgBusy, setTgBusy] = useState(false);
   const { toast, setToast } = useToast();
   const [saving, setSaving] = useState(false);
 
@@ -190,6 +192,14 @@ export default function MePage() {
     if (!loading && !token) router.push("/auth?next=/me");
   }, [loading, token, router]);
 
+  // The bot's "Connect Telegram" button lands here; open the settings tab so
+  // the card is visible instead of hidden behind the library tab.
+  useEffect(() => {
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("connect") === "telegram") {
+      setTab("settings");
+    }
+  }, []);
+
   const loadStats = useCallback(() => {
     setStatsFailed(false);
     get<UserStats>("/users/me/stats")
@@ -197,9 +207,48 @@ export default function MePage() {
       .catch(() => setStatsFailed(true));
   }, []);
 
+  const loadTelegram = useCallback(async () => {
+    try {
+      setTgLink(await get<TelegramLinkStatus>("/telegram/link"));
+    } catch {
+      /* the card stays in its loading state; the rest of the page works */
+    }
+  }, []);
+
   useEffect(() => {
     if (token && tab === "stats" && !stats && !statsFailed) loadStats();
   }, [token, tab, stats, statsFailed, loadStats]);
+
+  // The connect card reads the numeric link state, then polls for a short
+  // while after the button is tapped: the deep link opens Telegram, the bot
+  // binds the account, and the page flips to "Connected" without a reload.
+  useEffect(() => {
+    if (token) void loadTelegram();
+  }, [token, loadTelegram]);
+
+  useEffect(() => {
+    if (!tgWaiting || !token) return;
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      if (Date.now() - started > 3 * 60 * 1000) {
+        setTgWaiting(false);
+        window.clearInterval(id);
+        return;
+      }
+      void get<TelegramLinkStatus>("/telegram/link")
+        .then((next) => {
+          setTgLink(next);
+          if (next.linked) {
+            setTgWaiting(false);
+            window.clearInterval(id);
+            setToast("Telegram connected — bot downloads are unlocked");
+            void refresh();
+          }
+        })
+        .catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [tgWaiting, token, refresh, setToast]);
 
   useEffect(() => {
     if (!token || tab !== "subscription") return;
@@ -307,13 +356,23 @@ export default function MePage() {
     void saveSettings({ privacy: { ...(user.privacy ?? {}), [key]: value } });
   };
 
-  const linkTelegram = async () => {
+  const connectTelegram = () => {
+    if (!tgLink) return;
+    window.open(tgLink.link, "_blank", "noopener,noreferrer");
+    setTgWaiting(true);
+  };
+
+  const disconnectTelegram = async () => {
+    setTgBusy(true);
     try {
-      await post("/auth/link-telegram", { telegramUsername: telegram });
-      setToast("Telegram linked — bot downloads will sync here");
+      await del("/telegram/link");
+      setTgLink((prev) => (prev ? { ...prev, linked: false, telegramId: null, username: null } : prev));
+      setToast("Telegram disconnected — bot downloads are paused for that account");
       await refresh();
     } catch (e: any) {
       setToast(e.message);
+    } finally {
+      setTgBusy(false);
     }
   };
 
@@ -956,24 +1015,44 @@ export default function MePage() {
           </div>
 
           {/* telegram */}
-          <div className="rail">
+          <div className="rail" id="telegram">
             <div className="section-head"><h2>Telegram delivery</h2></div>
             <div className="dark-panel dark-panel--pad">
-              <p className="muted" style={{ fontSize: 12, margin: "0 0 10px" }}>Link your Telegram to track your bot downloads here.</p>
-              <div className="actions">
-                <input
-                  className="form-input"
-                  style={{ flex: 1, margin: 0 }}
-                  value={telegram}
-                  onChange={(e) => setTelegram(e.target.value)}
-                  placeholder={user.telegramUsername ? `@${user.telegramUsername}` : "@username or t.me link"}
-                />
-                <button className="btn primary" onClick={linkTelegram}>
-                  {user.telegramUsername ? "Update" : "Continue"}
-                </button>
-              </div>
-              {user.telegramUsername && (
-                <div style={{ marginTop: 10, fontSize: 12, color: "var(--success-ink)" }}>✓ Linked to @{user.telegramUsername}</div>
+              <p className="muted" style={{ fontSize: 12, margin: "0 0 10px" }}>
+                Bot downloads — free and Premium — go only to a connected account. One tap links this login to your
+                Telegram and unlocks the bot.
+              </p>
+              {tgLink?.linked ? (
+                <>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 13, color: "var(--success-ink)", fontWeight: 600 }}>
+                      <Check size={13} style={{ display: "inline", verticalAlign: -2, marginRight: 4 }} />
+                      Connected{tgLink.username ? ` as @${tgLink.username}` : ""}
+                    </span>
+                    <button
+                      className="btn ghost"
+                      style={{ padding: "7px 12px", fontSize: 11 }}
+                      onClick={disconnectTelegram}
+                      disabled={tgBusy}
+                    >
+                      {tgBusy ? "Disconnecting…" : "Disconnect"}
+                    </button>
+                  </div>
+                  <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
+                    Disconnecting stops bot downloads for that Telegram account. You can connect again any time.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <button className="btn primary" onClick={connectTelegram} disabled={!tgLink || tgWaiting}>
+                    {tgWaiting ? "Waiting for Telegram…" : "Connect Telegram"}
+                  </button>
+                  <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
+                    {tgWaiting
+                      ? "Tap Start in Telegram and you will be returned here already connected."
+                      : `Opens @${tgLink?.botUsername ?? "syncourse_bot"}. No username typing, no codes.`}
+                  </p>
+                </>
               )}
             </div>
           </div>

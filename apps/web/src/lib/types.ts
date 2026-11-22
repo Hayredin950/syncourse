@@ -837,6 +837,8 @@ export interface UserProfile {
   isStaff: boolean;
   planType: "free" | "premium";
   planExpiresAt: string | null;
+  /** True only when a numeric Telegram id is bound by the signed bot link. */
+  telegramLinked?: boolean;
   telegramUsername: string | null;
   memberSince: string;
   hasGoogle: boolean;
@@ -846,6 +848,15 @@ export interface UserProfile {
   privacy: Record<string, string> | null;
   stats: { downloaded: number; saved: number; liked: number; lists: number; reviews: number };
   sessions: { id: string; device: string | null; ip: string | null; active: boolean; createdAt: string }[];
+}
+
+export interface TelegramLinkStatus {
+  linked: boolean;
+  telegramId: string | null;
+  username: string | null;
+  botUsername: string;
+  link: string;
+  expiresInMinutes: number;
 }
 
 export interface UserStats {

@@ -1152,7 +1152,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `<code>/start</code> — welcome & quick actions\n` +
       `<code>/courses</code> — browse the catalog (tap a title to download) 📚\n` +
       `<code>/courselist</code> — pick a course from buttons 🎴\n` +
-      `<code>/search</code> — find a course by keyword 🔍\n` +
+      `<code>/search</code> — find a course or resource by keyword 🔍\n` +
       `<code>/course-detail</code> — course details card 🎴\n` +
       `<code>/download</code> — get a course file ⚡\n\n` +
       `<i>💡 <b>Two ways to use everything:</b> send the command with no args for an <b>interactive</b> walkthrough, or type it all in one line:</i>\n` +
@@ -1288,7 +1288,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       orderBy: [{ createdAt: 'desc' }, { title: 'asc' }],
       skip: safePage * TelegramService.CATALOG_PAGE,
       take: TelegramService.CATALOG_PAGE,
-      select: { id: true, title: true, slug: true, ratingAvg: true, ratingCount: true, ...LECTURER_SELECT },
+      select: { id: true, title: true, slug: true, ratingAvg: true, ratingCount: true, isPremium: true, ...LECTURER_SELECT },
     });
     const linkByCourse = await this.fileSummaryByCourse(courses.map((c) => c.id));
     const deepLinkBase = `https://t.me/${BOT_USERNAME}?start=dl_`;
@@ -1308,6 +1308,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           (l
             ? `   📦 ${l.count > 1 ? `${l.count} files · ${fmtSize(l.sizeMb)}` : `${esc(l.firstName ?? 'file')}${l.sizeMb ? ` · ${fmtSize(l.sizeMb)}` : ''}`} · ${stars}`
             : `   📭 <i>no file yet</i> · ${stars}`) +
+          (c.isPremium ? ' · 🔒 Premium' : '') +
           (lecturerLine(c) ? ` · 👨‍🏫 ${esc(lecturerLine(c))}` : '')
         );
       })
@@ -1375,8 +1376,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const totalMb = files.reduce((n, f) => n + (f.fileSizeMb ?? 0), 0);
     const moduleCount = new Set(files.map((f) => f.moduleTitle).filter(Boolean)).size;
     const catNames = course.categories.map((cc) => esc(cc.category.name)).join(', ') || '—';
-    const price =
-      course.price != null
+    const price = course.isPremium
+      ? `🔒 <b>Premium</b>${course.price != null ? ` · $${course.price}` : ''}`
+      : course.price != null
         ? `💵 <b>$${course.price}</b>${course.originalPrice && course.originalPrice > course.price ? ` <s>$${course.originalPrice}</s>` : ''}`
         : '💵 <b>Free</b>';
     const type = TYPE_LABELS[course.contentType] ?? '📘 Course';
@@ -1887,7 +1889,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       userId,
       `${this.brandHeader('Search')}\n\n` +
         `🔍 What would you like to <b>search</b> for?\n` +
-        `Type a keyword, e.g. <i>machine learning</i> — or just send <code>/courses</code> to browse.`,
+        `Type a keyword, e.g. <i>machine learning</i> — courses and resources both come back. Or just send <code>/courses</code> to browse.`,
       undefined,
       threadId,
     );
@@ -3702,6 +3704,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       },
     });
     if (!course) return this.sendText(chatId, `Course “${slug}” not found. Try /courses.`);
+    // Link first, then entitlement. An unlinked reader is told the one thing
+    // that unlocks everything, instead of being sold Premium they cannot use.
+    if (!(await this.ensureLinked(chatId, threadId))) return;
     // Gate before the picker, not after: showing the module list first and then
     // refusing the file is a bait-and-switch. deliverFiles re-checks as the
     // single choke point for every direct callback (dlp/dlm/dlall/linked file).
@@ -3901,6 +3906,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!media?.telegramFileId && !media?.vaultFileId) {
       return this.sendText(chatId, 'That file is no longer attached — open the resource again.', threadId);
     }
+    if (!(await this.ensureLinked(chatId, threadId))) return;
     if (media.resource.isPremium && !(await this.canDownloadPremium(chatId))) {
       return this.denyPremiumDownload(chatId, media.resource.title, threadId);
     }
@@ -4000,10 +4006,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     threadId?: number | null,
     moduleTitle?: string | null,
   ) {
-    // The one place every delivery passes through. Premium courses stay locked
-    // until the Telegram account linked to this chat has an active plan; group
-    // chat ids are negative and match no user, so they fail closed rather than
-    // dumping paid files into a shared room.
+    // The one place every delivery passes through. An unlinked Telegram user
+    // gets the connect prompt; a group chat (negative id) has no identity to
+    // bind and is left to its operator.
+    if (!(await this.ensureLinked(chatId, threadId))) return;
+    // Premium courses stay locked until the Telegram account linked to this
+    // chat has an active plan; group chat ids are negative and match no user,
+    // so they fail closed rather than dumping paid files into a shared room.
     if (course.isPremium && !(await this.canDownloadPremium(chatId))) {
       return this.denyPremiumDownload(chatId, course.title, threadId);
     }
@@ -4544,6 +4553,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       ratingCount: true,
       price: true,
       originalPrice: true,
+      isPremium: true,
       contentType: true,
       thumbnailUrl: true,
       bannerUrl: true,
@@ -4616,7 +4626,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return matches.map((m) => `• <code>${esc(m.slug)}</code> — ${esc(m.title)}`).join('\n');
   }
 
-  /** /search <keyword> — find courses by title keyword across the catalog. */
+  /** /search <keyword> — find courses and resources by keyword. */
   private async searchCourses(
     chatId: number,
     arg: string,
@@ -4634,15 +4644,48 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         threadId,
       );
     }
-    const matches = await this.prisma.course.findMany({
-      where: {
-        deletedAt: null,
-        AND: words.map((w) => ({ title: { contains: w, mode: 'insensitive' } })),
-      },
-      select: { id: true, title: true, slug: true, ratingAvg: true, ...LECTURER_SELECT },
-      take: 10,
-    });
-    if (matches.length === 0) {
+    const [matches, resources] = await Promise.all([
+      this.prisma.course.findMany({
+        where: {
+          deletedAt: null,
+          AND: words.map((w) => ({ title: { contains: w, mode: 'insensitive' } })),
+        },
+        select: { id: true, title: true, slug: true, ratingAvg: true, isPremium: true, ...LECTURER_SELECT },
+        take: 8,
+      }),
+      this.prisma.resource.findMany({
+        where: {
+          deletedAt: null,
+          AND: words.map((w) => ({
+            OR: [
+              { title: { contains: w, mode: 'insensitive' } },
+              { summary: { contains: w, mode: 'insensitive' } },
+              { tags: { some: { tag: { contains: w, mode: 'insensitive' } } } },
+            ],
+          })),
+        },
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          type: true,
+          isPremium: true,
+          media: {
+            where: {
+              OR: [
+                { telegramFileId: { not: null } },
+                { vaultFileId: { not: null } },
+              ],
+            },
+            orderBy: { orderIndex: 'asc' },
+            take: 2,
+            select: { id: true, fileName: true, fileSizeMb: true },
+          },
+        },
+        take: 6,
+      }),
+    ]);
+    if (matches.length === 0 && resources.length === 0) {
       const html =
         `${this.brandHeader('Search')}\n\n` +
         `🔍 No results for <code>${esc(arg)}</code>.\n\n` +
@@ -4651,22 +4694,43 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       else await this.sendRich(chatId, html, threadId);
       return;
     }
+
     const linkByCourse = await this.fileSummaryByCourse(matches.map((m) => m.id));
-    const deepLinkBase = `https://t.me/${BOT_USERNAME}?start=dl_`;
-    const rows = matches
+    const deepLinkBase = `https://t.me/${BOT_USERNAME}?start=`;
+    const courseRows = matches
       .map((c, i) => {
         const l = linkByCourse.get(c.id);
         const title = l
-          ? `<a href="${deepLinkBase}${c.slug}">${esc(c.title)}</a>`
+          ? `<a href="${deepLinkBase}dl_${c.slug}">${esc(c.title)}</a>`
           : `<b>${esc(c.title)}</b>`;
         return (
           `${i + 1}. ${title}\n` +
           `   🔑 <code>${esc(c.slug)}</code>${l ? ` · 📦 ${l.count > 1 ? `${l.count} files · ${fmtSize(l.sizeMb)}` : `${esc(l.firstName ?? 'file')}${l.sizeMb ? ` · ${fmtSize(l.sizeMb)}` : ''}`}` : ' · 📭 no file yet'}` +
           (lecturerLine(c) ? ` · 👨‍🏫 ${esc(lecturerLine(c))}` : '') +
-          ` · ⭐ ${c.ratingAvg.toFixed(1)}`
+          ` · ⭐ ${c.ratingAvg.toFixed(1)}` +
+          (c.isPremium ? ' · 🔒 Premium' : '')
         );
       })
       .join('\n\n');
+
+    const resourceRows = resources
+      .map((r, i) => {
+        const files = r.media
+          .map((m) => `<a href="${deepLinkBase}dlm_${m.id}">${esc(m.fileName ?? 'file')}</a>${m.fileSizeMb ? ` · ${fmtSize(m.fileSizeMb)}` : ''}`)
+          .join('\n   ');
+        return (
+          `${i + 1}. <b>${esc(r.title)}</b>${r.isPremium ? ' ⭐' : ''}\n` +
+          `   📄 <code>${esc(r.slug)}</code> · ${esc(r.type.replace(/-/g, ' '))}` +
+          (files ? `\n   ${files}` : ' · 📭 no file yet')
+        );
+      })
+      .join('\n\n');
+
+    const sections = [
+      courseRows ? `<b>Courses</b>\n\n${courseRows}` : '',
+      resourceRows ? `<b>Resources</b>\n\n${resourceRows}` : '',
+    ].filter(Boolean);
+
     const kb: KbButton[][] = [
       [{ text: '🏠 Home', callback_data: 'home' }, { text: '❓ Help', callback_data: 'help' }],
     ];
@@ -4674,7 +4738,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const nav = await this.navRowFor(userId);
       if (nav.length) kb.push(nav);
     }
-    const html = `${this.brandHeader('Search Results')}\n\n${rows}\n\n${DIV}\n<i>🔍 Results for “${esc(arg)}”</i>`;
+    const html = `${this.brandHeader('Search Results')}\n\n${sections.join(`\n\n${DIV}\n\n`)}\n\n${DIV}\n<i>🔍 Results for “${esc(arg)}”</i>`;
     if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
     else await this.sendRich(chatId, html, threadId, kb);
   }
@@ -4878,6 +4942,69 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return null;
   }
 
+  /** The Syncourse account bound to this Telegram user, or null. */
+  private async linkedUser(chatId: number) {
+    if (chatId <= 0) return null;
+    return this.prisma.user
+      .findUnique({
+        where: { telegramId: BigInt(chatId) },
+        select: { id: true, username: true, name: true, email: true },
+      })
+      .catch(() => null);
+  }
+
+  /**
+   * Bot downloads are for linked accounts only — free and Premium alike.
+   *
+   * A username is not proof of ownership, so the gate reads the numeric id the
+   * web/mobile connect flow wrote after the HMAC-signed deep link was opened.
+   * Group chats have no personal identity to bind, so they are left alone; the
+   * personal DM is where a download can be traced to one account.
+   */
+  private async ensureLinked(chatId: number, threadId?: number | null): Promise<boolean> {
+    if (chatId <= 0) return true;
+    if (await this.linkedUser(chatId)) return true;
+    await this.sendRich(
+      chatId,
+      `${this.brandHeader('Connect Account')}\n\n` +
+        `🔗 <b>Link your Syncourse account first.</b>\n` +
+        `${DIV}\n` +
+        `Bot downloads go only to a linked account — free and Premium alike — so a forwarded post cannot pull the library.\n\n` +
+        `Open your account page and tap <b>Connect Telegram</b>. One tap, and Telegram brings you back here already linked.`,
+      threadId,
+      [[{ text: '🔗 Connect Telegram', url: `${APP_URL}/me?connect=telegram` }]],
+    );
+    return false;
+  }
+
+  /** State for the account page. `linked` means a numeric id, not a username. */
+  async linkStatus(appUserId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: appUserId },
+      select: { telegramId: true, telegramUsername: true },
+    });
+    return {
+      linked: user?.telegramId != null,
+      telegramId: user?.telegramId != null ? String(user.telegramId) : null,
+      username: user?.telegramId != null ? (user.telegramUsername ?? null) : null,
+      botUsername: BOT_USERNAME,
+      link: this.pairingLink(appUserId),
+      expiresInMinutes: Math.round(TelegramService.PAIR_WINDOW_MS / 60_000),
+    };
+  }
+
+  /**
+   * Remove the numeric link. The old Telegram account immediately loses bot
+   * downloads, because every gate reads `telegramId`.
+   */
+  async unlinkAccount(appUserId: string) {
+    await this.prisma.user.update({
+      where: { id: appUserId },
+      data: { telegramId: null, telegramUsername: null },
+    });
+    return { linked: false };
+  }
+
   /** `/start pair_…` — bind this Telegram account to the Syncourse account. */
   private async pairFromStart(
     chatId: number,
@@ -4905,13 +5032,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const tgId = BigInt(from.id);
     // telegramId is unique — release it from any other account before claiming
     // it, so re-pairing to a different login just works instead of erroring.
+    // Clearing the username too means the old account stops *looking* linked.
     await this.prisma.user.updateMany({
       where: { telegramId: tgId, id: { not: user.id } },
-      data: { telegramId: null },
+      data: { telegramId: null, telegramUsername: null },
     });
     await this.prisma.user.update({
       where: { id: user.id },
-      data: { telegramId: tgId, telegramUsername: from.username ?? undefined },
+      data: { telegramId: tgId, telegramUsername: from.username ?? null },
     });
     await this.logActivity(from.id, chatId, 'pair', `paired ${user.email}`);
     return this.sendRich(
@@ -4922,7 +5050,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         (user.isStaff
           ? `🛠 You have <b>admin</b> rights here — <code>/link</code>, <code>/import</code>, <code>/newcourse</code>, <code>/broadcast</code> and <code>/stats</code> are all open to you.\n` +
             `The web admin can now attach channel files on your behalf: forward a ZIP to me and it appears there.\n\n`
-          : `🔔 You'll get lesson reminders and announcements here.\n\n`) +
+          : `🔓 Bot downloads are now unlocked for this account — free and Premium.\n` +
+            `⭐ A Premium plan unlocks the paid packs; the rest of the library is open.\n\n`) +
         `<a href="${APP_URL}">Open Syncourse →</a>`,
       threadId,
     );

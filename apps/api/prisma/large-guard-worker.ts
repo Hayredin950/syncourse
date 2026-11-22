@@ -66,6 +66,7 @@ import {
   stripContent,
 } from '../src/telegram/content-guard';
 import { scanZipPath, stripZipPath } from './lib/zip-guard';
+import { assertAutomationAccount } from './lib/automation-account';
 import { classifyObvious } from '../src/telegram/content-guard-bulk';
 
 const prisma = new PrismaClient();
@@ -255,11 +256,29 @@ async function connect(): Promise<TelegramClient> {
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = process.env.TELEGRAM_API_HASH;
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const userSession = (process.env.TELEGRAM_USER_SESSION ?? '').trim();
 
   if (!Number.isFinite(apiId) || apiId <= 0) {
     throw new Error('TELEGRAM_API_ID is missing — add it to apps/api/.env and the Actions secrets');
   }
   if (!apiHash) throw new Error('TELEGRAM_API_HASH is missing');
+
+  // A saved user session is only used for files the bot cannot fetch. It must
+  // be the dedicated automation account; the id is checked before any file is
+  // touched so the owner's main account can never be used by mistake.
+  if (userSession) {
+    const userClient = new TelegramClient(new StringSession(userSession), apiId, apiHash, {
+      connectionRetries: 5,
+      useWSS: process.env.TELEGRAM_USE_WSS === 'true',
+      autoReconnect: true,
+      requestRetries: 5,
+      floodSleepThreshold: 120,
+    });
+    await userClient.connect();
+    assertAutomationAccount((await userClient.getMe()) as { id?: unknown } | null);
+    return userClient;
+  }
+
   if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN is missing');
 
   const client = new TelegramClient(new StringSession(''), apiId, apiHash, {

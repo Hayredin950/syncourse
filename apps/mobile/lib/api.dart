@@ -120,6 +120,15 @@ class Api {
   static Future<void> linkTelegram(String username) =>
       post('/auth/link-telegram', {'telegramUsername': username});
 
+  /// The signed one-tap link that binds this account to a Telegram user.
+  static Future<Map<String, dynamic>> telegramLink() async {
+    final d = await get('/telegram/link');
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  /// Remove the numeric link. The old Telegram account loses bot downloads.
+  static Future<void> unlinkTelegram() => delete('/telegram/link');
+
   static Future<void> unlinkGoogle() => post('/users/me/unlink-google');
 
   /// Raw bytes for an authenticated file (receipt and certificate PDFs), which

@@ -50,6 +50,7 @@ import {
   trimToBudget,
 } from './lib/text-extract';
 import { writeLinkChunks } from './lib/chunk-store';
+import { assertAutomationAccount } from './lib/automation-account';
 
 const prisma = new PrismaClient();
 
@@ -147,11 +148,28 @@ async function connect(): Promise<TelegramClient> {
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = process.env.TELEGRAM_API_HASH;
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const userSession = (process.env.TELEGRAM_USER_SESSION ?? '').trim();
 
   if (!Number.isFinite(apiId) || apiId <= 0) {
     throw new Error('TELEGRAM_API_ID is missing — add it to apps/api/.env and the Actions secrets');
   }
   if (!apiHash) throw new Error('TELEGRAM_API_HASH is missing');
+
+  // Same rule as the guard worker: a personal session is only for the
+  // dedicated automation account, verified before the first download.
+  if (userSession) {
+    const userClient = new TelegramClient(new StringSession(userSession), apiId, apiHash, {
+      connectionRetries: 5,
+      useWSS: true,
+      autoReconnect: true,
+      requestRetries: 5,
+      floodSleepThreshold: 120,
+    });
+    await userClient.connect();
+    assertAutomationAccount((await userClient.getMe()) as { id?: unknown } | null);
+    return userClient;
+  }
+
   if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN is missing');
 
   // An empty StringSession logs in fresh each run. Bot authorisations are not
