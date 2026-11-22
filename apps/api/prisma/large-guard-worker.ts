@@ -1024,6 +1024,22 @@ async function uploadSplitPack(
     }
 
     await prisma.$transaction(async (tx) => {
+      // Splitting one part turns it into several, so the parts after it in the
+      // same module must move down by the number of extra parts. Renumbering
+      // from 1 (as an earlier version did) collides with the module's real
+      // parts and scrambles the delivery order.
+      const extra = uploaded.length - 1;
+      if (extra > 0) {
+        await tx.telegramCourseLink.updateMany({
+          where: {
+            courseId: base.courseId,
+            moduleOrder: base.moduleOrder,
+            partIndex: { gt: base.partIndex },
+          },
+          data: { partIndex: { increment: extra } },
+        });
+      }
+
       for (const [index, item] of uploaded.entries()) {
         const data = {
           fileName: item.name,
@@ -1042,7 +1058,8 @@ async function uploadSplitPack(
           reviewAlertedAt: null,
           scanRemoveEntries: null,
           scanReviewAction: null,
-          partIndex: index + 1,
+          // Keep the original position instead of restarting at 1.
+          partIndex: base.partIndex + index,
         };
         if (index === 0) {
           await tx.telegramCourseLink.update({ where: { id: base.id }, data });
