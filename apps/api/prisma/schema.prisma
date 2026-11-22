@@ -800,6 +800,9 @@ model TelegramCourseLink {
   scanStatus      String         @default("pending")
   scanFindings    String?
   scannedAt       DateTime?
+  /// Set when a reader asks for an archive that has not been cleaned yet, so
+  /// the worker picks it before the rest of the backlog.
+  scanPriorityAt  DateTime?
   createdById     String?
   createdAt       DateTime       @default(now())
   /// Indexer state, so a long backfill is resumable and observable:
@@ -816,6 +819,7 @@ model TelegramCourseLink {
   @@index([sectionId])
   @@index([indexStatus])
   @@index([scanStatus])
+  @@index([scanStatus, scanPriorityAt])
 }
 
 // Persisted "last file this Telegram user sent/forwarded to the bot" so

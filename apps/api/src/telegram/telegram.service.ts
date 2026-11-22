@@ -3889,6 +3889,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const media = await this.prisma.resourceMedia.findUnique({
       where: { id: mediaId },
       select: {
+        id: true,
+        scanStatus: true,
         telegramFileId: true,
         vaultFileId: true,
         fileName: true,
@@ -3910,9 +3912,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `${DIV}\n` +
       `More at <a href="${APP_URL}/resources/${media.resource.slug}">syncourse.pages.dev</a>`;
 
-    const sent = await this.sendOneFile(
+    const outcome = await this.sendOneFile(
       chatId,
       {
+        id: media.id,
+        scanStatus: media.scanStatus,
         // Prefer the vault copy so a deleted source message cannot break it.
         fileId: media.vaultFileId ?? media.telegramFileId,
         vaultFileId: null,
@@ -3921,8 +3925,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       } as unknown as TelegramFileRow,
       caption,
       threadId,
+      'resource',
     );
-    if (!sent) {
+    if (outcome === 'preparing') {
+      return this.sendText(
+        chatId,
+        'This file is being checked for the uploader\'s ads before it goes out. Try again in a few minutes.',
+        threadId,
+      );
+    }
+    if (outcome !== 'sent') {
       return this.sendText(
         chatId,
         'Could not send that file. The bot may have lost access to the source chat — please contact support.',
@@ -4011,6 +4023,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ? `🔒 Licensed to <b>@${esc(reader.username)}</b> · personal use only\n`
         : '';
     let sent = 0;
+    let preparing = 0;
     for (const [i, f] of files.entries()) {
       // Label from the stored part number, not the loop index: sending part 2 on
       // its own must still say "part 2", and it has to match what the website
@@ -4025,12 +4038,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         license +
         `${DIV}\n` +
         `More at <a href="${APP_URL}/courses/${course.slug}">syncourse.pages.dev</a>`;
-      const ok = await this.sendOneFile(chatId, f, caption, threadId);
-      if (ok) sent++;
+      const outcome = await this.sendOneFile(chatId, f, caption, threadId);
+      if (outcome === 'sent') sent++;
+      else if (outcome === 'preparing') preparing++;
       else this.logger.error(`delivery failed for ${f.fileName} (course ${course.slug})`);
       if (i < files.length - 1) await sleep(1200);
     }
     if (sent === 0) {
+      if (preparing > 0) {
+        return this.sendRich(
+          chatId,
+          `${this.brandHeader('One moment')}\n\n` +
+            `This pack is being checked for the uploader's ads before it goes out. ` +
+            `I've moved it to the front of the queue — please try again in a few minutes.`,
+          threadId,
+          [[{ text: '📚 All courses', callback_data: 'courses' }]],
+        );
+      }
       return this.sendText(
         chatId,
         'Could not send the file. The bot may have lost access to the source chat — please contact support.',
@@ -4044,12 +4068,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.downloadEvent
       .create({ data: { courseId: course.id, userId: reader?.id ?? null, method: 'bot' } })
       .catch(() => undefined);
-    const missing = files.length - sent;
+    const missing = files.length - sent - preparing;
     await this.sendRich(
       chatId,
       `${this.brandHeader('Enjoy!')}\n\n` +
         `✅ <b>${sent}</b>${files.length > 1 ? ` of ${files.length}` : ''} file${sent === 1 ? '' : 's'} delivered — ` +
         `<b>“${esc(course.title)}”</b>${moduleTitle ? ` · ${esc(moduleTitle)}` : ''}.\n` +
+        (preparing > 0
+          ? `🧹 ${preparing} archive${preparing === 1 ? '' : 's'} still being checked for the uploader's ads — try again in a few minutes.\n`
+          : '') +
         (missing > 0 ? `⚠️ ${missing} could not be sent — try that module again.\n` : '') +
         `Want more? Browse the full catalog below. 👇`,
       threadId,
@@ -4060,13 +4087,30 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  /** Send one attached file, honouring Telegram's 429 back-off. Returns success. */
+  /** Send one attached file, honouring Telegram's 429 back-off. */
   private async sendOneFile(
     chatId: number,
     f: TelegramFileRow,
     caption: string,
     threadId?: number | null,
-  ): Promise<boolean> {
+    source: 'course' | 'resource' = 'course',
+  ): Promise<'sent' | 'failed' | 'preparing'> {
+    // A paid pack must never go out with another channel's ads still inside it.
+    // Archives the guard has not finished are held back and moved to the front
+    // of the cleaning queue; the reader is told to try again shortly.
+    const unsettled = ['pending', 'processing', 'flagged', 'failed'];
+    if (
+      f.fileName?.toLowerCase().endsWith('.zip') &&
+      unsettled.includes(f.scanStatus ?? '')
+    ) {
+      if (f.id && source === 'course') {
+        await this.prisma.telegramCourseLink
+          .update({ where: { id: f.id }, data: { scanPriorityAt: new Date() } })
+          .catch(() => undefined);
+      }
+      return 'preparing';
+    }
+
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         let res: Response;
@@ -4100,7 +4144,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const json = (await res.json()) as { ok: boolean; description?: string; parameters?: { retry_after?: number } };
         if (json.ok) {
           if (!fileId) await this.sendText(chatId, caption, threadId);
-          return true;
+          return 'sent';
         }
         const wait = json.parameters?.retry_after;
         if (wait) {
@@ -4109,13 +4153,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           continue;
         }
         this.logger.error(`send failed for ${f.fileName}: ${json.description}`);
-        return false;
+        return 'failed';
       } catch (err) {
         this.logger.error(`send threw for ${f.fileName}: ${(err as Error).message}`);
         await sleep(1000);
       }
     }
-    return false;
+    return 'failed';
   }
 
   /**

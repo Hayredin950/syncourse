@@ -591,6 +591,68 @@ type LinkRow = Prisma.TelegramCourseLinkGetPayload<{
   include: { course: { select: { id: true; slug: true } } };
 }>;
 
+/** A claim older than this is treated as abandoned by a crashed runner. */
+const CLAIM_STALE_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * Put back rows a killed runner left in `processing`. Without this, a cancelled
+ * job would silently remove its files from the queue for good.
+ */
+async function reclaimStale(): Promise<number> {
+  const cutoff = new Date(Date.now() - CLAIM_STALE_MS);
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    UPDATE "TelegramCourseLink"
+    SET "scanStatus" = 'pending', "scannedAt" = NULL
+    WHERE "scanStatus" = 'processing'
+      AND ("scannedAt" IS NULL OR "scannedAt" < ${cutoff})
+    RETURNING "id"
+  `;
+  return rows.length;
+}
+
+/**
+ * Atomically take the next `take` files. `FOR UPDATE SKIP LOCKED` lets several
+ * runners work the same queue without ever downloading the same archive twice.
+ */
+async function claimBatch(args: Args, take: number, freshOnly: boolean): Promise<LinkRow[]> {
+  if (take <= 0) return [];
+  const freshSince = new Date(Date.now() - FRESH_MS);
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    UPDATE "TelegramCourseLink" AS l
+    SET "scanStatus" = 'processing', "scannedAt" = now()
+    WHERE l."id" IN (
+      SELECT c."id"
+      FROM "TelegramCourseLink" c
+      ${args.course ? Prisma.sql`JOIN "Course" co ON co."id" = c."courseId"` : Prisma.empty}
+      WHERE c."scanStatus" IN ('pending', 'too-large', 'failed')
+        AND c."fileSizeMb" >= ${args.minMb}
+        AND c."fileSizeMb" <= ${args.maxMb}
+        ${args.course ? Prisma.sql`AND co."slug" = ${args.course}` : Prisma.empty}
+        ${
+          freshOnly
+            ? Prisma.sql`AND c."createdAt" >= ${freshSince}`
+            : Prisma.sql`AND c."createdAt" < ${freshSince}`
+        }
+      ORDER BY ${
+        freshOnly
+          ? Prisma.sql`c."createdAt" DESC`
+          : Prisma.sql`c."scanPriorityAt" DESC NULLS LAST, c."fileSizeMb" ASC, c."createdAt" ASC`
+      }
+      LIMIT ${take}
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING l."id"
+  `;
+  if (!rows.length) return [];
+  const ids = rows.map((row) => row.id);
+  const links = await prisma.telegramCourseLink.findMany({
+    where: { id: { in: ids } },
+    include: { course: { select: { id: true, slug: true } } },
+  });
+  const position = new Map(ids.map((id, index) => [id, index]));
+  return links.sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+}
+
 function allowed(): string[] {
   const configured = (process.env.TELEGRAM_GUARD_ALLOWED || '')
     .split(',')
@@ -806,6 +868,9 @@ async function main() {
   }
 
   if (!args.dryRun) {
+    const reclaimed = await reclaimStale();
+    if (reclaimed) console.log(`reclaimed ${reclaimed} stale claim(s)`);
+
     const classified = await classifyObvious(prisma);
     if (classified) console.log(`classified ${classified} media/unsupported row(s) without downloading`);
 
@@ -833,25 +898,36 @@ async function main() {
   }
 
   // Fresh uploads first so nothing new waits behind the 400 GB backlog, then
-  // the oldest/smallest backlog files fill whatever room is left in the batch.
-  const fresh = await prisma.telegramCourseLink.findMany(
-    whereFor(args, args.limit, true),
-  );
-  const freshIds = new Set(fresh.map((row) => row.id));
-  const remaining = args.limit - fresh.length;
-  const backlog =
-    remaining > 0
-      ? (await prisma.telegramCourseLink.findMany(whereFor(args, remaining * 5))).filter(
-          (row) => !freshIds.has(row.id),
-        )
-      : [];
-  const candidates = [...fresh, ...backlog];
-  const batch = candidates.slice(0, args.limit);
+  // files a reader just asked for, then the oldest/smallest backlog. Claims
+  // are atomic, so a matrix of jobs can share the queue safely.
+  let batch: LinkRow[];
+  let freshCount = 0;
+  if (args.force) {
+    batch = await prisma.telegramCourseLink.findMany(whereFor(args, args.limit, false));
+  } else if (args.dryRun) {
+    const fresh = await prisma.telegramCourseLink.findMany(whereFor(args, args.limit, true));
+    const freshIds = new Set(fresh.map((row) => row.id));
+    const remaining = args.limit - fresh.length;
+    const backlog =
+      remaining > 0
+        ? (await prisma.telegramCourseLink.findMany(whereFor(args, remaining * 5))).filter(
+            (row) => !freshIds.has(row.id),
+          )
+        : [];
+    freshCount = Math.min(fresh.length, args.limit);
+    batch = [...fresh, ...backlog].slice(0, args.limit);
+  } else {
+    const fresh = await claimBatch(args, args.limit, true);
+    const backlog = await claimBatch(args, args.limit - fresh.length, false);
+    freshCount = fresh.length;
+    batch = [...fresh, ...backlog];
+  }
 
   console.log(
-    `${candidates.length} pending file(s) between ${args.minMb} and ${args.maxMb} MB; ` +
+    `${batch.length} file(s) between ${args.minMb} and ${args.maxMb} MB ` +
+      `${args.dryRun ? 'selected' : 'claimed'}; ` +
       `processing ${batch.length}` +
-      (fresh.length ? ` (${Math.min(fresh.length, batch.length)} fresh)` : '') +
+      (freshCount ? ` (${freshCount} fresh)` : '') +
       (args.dryRun ? ' — dry run' : ''),
   );
 

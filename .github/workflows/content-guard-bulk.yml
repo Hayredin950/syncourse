@@ -1,0 +1,101 @@
+name: content-guard-bulk
+
+# Drain the large-archive backlog with several workers at once.
+#
+# The single-worker job moves roughly 3-5 MB/s, so 400 GB would take days.
+# Telegram rate-limits per request, not per file, so the queue is split into
+# size bands and each band gets its own runner. Claims are atomic
+# (`FOR UPDATE SKIP LOCKED`), so no archive is ever downloaded twice.
+#
+# Public repo → Actions minutes are free. Bandwidth comes from Telegram.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Files per band in this run'
+        required: false
+        default: '2'
+      workers:
+        description: 'Concurrent chunk reads per file (1-16)'
+        required: false
+        default: '6'
+
+concurrency:
+  group: content-guard-bulk-${{ matrix.band }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { band: '19-25', min: 19, max: 25 }
+          - { band: '25-50', min: 25, max: 50 }
+          - { band: '50-100', min: 50, max: 100 }
+          - { band: '100-200', min: 100, max: 200 }
+          - { band: '200-300', min: 200, max: 300 }
+          - { band: '300-400', min: 300, max: 400 }
+          - { band: '400-500', min: 400, max: 500 }
+          - { band: '500-1900', min: 500, max: 1900 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the secrets are present
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          missing=0
+          for name in DATABASE_URL TELEGRAM_BOT_TOKEN TELEGRAM_API_ID TELEGRAM_API_HASH; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Scan this band
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_VAULT_CHAT_ID: ${{ secrets.TELEGRAM_VAULT_CHAT_ID }}
+          TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
+          TELEGRAM_GUARD_ALLOWED: ${{ secrets.TELEGRAM_GUARD_ALLOWED }}
+          TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
+          TELEGRAM_USE_WSS: 'false'
+          TELEGRAM_DOWNLOAD_WORKERS: ${{ inputs.workers || '6' }}
+          LIMIT: ${{ inputs.limit || '2' }}
+          MIN_MB: ${{ matrix.min }}
+          MAX_MB: ${{ matrix.max }}
+        run: |
+          npx tsx apps/api/prisma/large-guard-worker.ts \
+            --limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB" --clean
+
+      - name: Free disk after the run
+        if: always()
+        run: |
+          df -h /
+          rm -f /tmp/syncourse-* 2>/dev/null || true
