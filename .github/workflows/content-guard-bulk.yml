@@ -10,8 +10,11 @@ name: content-guard-bulk
 # Public repo → Actions minutes are free. Bandwidth comes from Telegram.
 
 on:
+  # Hourly with a per-band concurrency group: a run that is still going holds
+  # the slot, and the next hourly run starts as soon as it finishes, so the
+  # queue drains continuously instead of for ten minutes an hour.
   schedule:
-    - cron: '23 */3 * * *'
+    - cron: '23 * * * *'
   workflow_dispatch:
     inputs:
       limit:
