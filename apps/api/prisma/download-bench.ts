@@ -59,9 +59,10 @@ async function main() {
     fileReference: doc.fileReference,
     thumbSize: '',
   });
-  const sender = await client.getSender(doc.dcId);
-
   const get = async (offset: number) => {
+    // Borrow per request: an exported sender is disconnected 30 s after the
+    // last borrow, which is why a cached one ends the run with TIMEOUT.
+    const sender = await client.getSender(doc.dcId);
     const result = await client.invokeWithSender(
       new Api.upload.GetFile({
         location,

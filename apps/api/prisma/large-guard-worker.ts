@@ -281,7 +281,6 @@ async function downloadToFile(
     fileReference: doc.fileReference,
     thumbSize: '',
   });
-  const sender = await client.getSender(doc.dcId);
   const total = Math.ceil(size / DOWNLOAD_CHUNK);
   let next = 0;
   let received = 0;
@@ -298,6 +297,10 @@ async function downloadToFile(
         let bytes: Buffer | null = null;
         for (let attempt = 1; attempt <= 5; attempt++) {
           try {
+            // Borrow the sender per request. `getSender` disconnects an
+            // exported (other-DC) sender 30 s after it was last borrowed, so a
+            // cached one dies mid-download on anything above ~100 MB.
+            const sender = await client.getSender(doc.dcId);
             const result = await client.invokeWithSender(
               new Api.upload.GetFile({
                 location,
