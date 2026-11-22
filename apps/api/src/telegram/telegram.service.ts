@@ -1182,6 +1182,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           `<b>One line:</b> <code>/newcourse Title | Instructor | Category | type | price | image-url</code>\n` +
           `<b>No-typing ingestion:</b> post the course in the group, then its ZIPs. Photo captions work as roles — <code>cover</code>, <code>lecturer</code>, <code>org: Udemy</code> — and optional lines <code>category:</code>, <code>level:</code>, <code>price:</code>, <code>tags:</code> refine the draft. A complete post publishes itself; anything missing waits under <code>/drafts</code> with tap-to-fix fields.\n` +
           `<b>Resources:</b> post <code>resource: Title</code>, then the body and files. Approved from <code>/drafts</code> → published under Resources.\n` +
+          `<b>Uploads:</b> one ZIP per course is best. Split packs (<code>.zip.001</code>, <code>.002</code>) are joined, cleaned and re-split automatically; RAR/7z are held for manual review.\n` +
           `<code>/link &lt;slug&gt;</code> — attach a file to a course (reply to the ZIP, or forward it first)\n` +
           `<code>/import &lt;channel&gt; &lt;from&gt;-&lt;to&gt; &lt;slug&gt;</code> — attach a whole course at once 📦\n` +
           `<i>e.g. <code>/import @machine_learning_courses 4-38 complete-machine-learning</code></i>\n` +

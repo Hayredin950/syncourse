@@ -167,7 +167,9 @@ export default function AdminTelegramPage() {
                 </p>
                 <p className="page-desc" style={{ margin: 0 }}>
                   Attaching and importing files works from any course page. Forward a ZIP to the bot and it shows up
-                  there as a waiting file.
+                  there as a waiting file. One ZIP per course is best: split packs (<code>.zip.001</code>,{" "}
+                  <code>.002</code>) are joined, cleaned and re-split automatically, while RAR/7z are held for manual
+                  review.
                 </p>
                 <div className="admin-inline" style={{ marginTop: 12 }}>
                   <a
@@ -198,7 +200,7 @@ export default function AdminTelegramPage() {
                   <Send size={13} /> Connect Telegram
                 </a>
                 <p className="admin-field__hint" style={{ marginTop: 8 }}>
-                  Opens the bot with a one-tap Start. The link is signed and expires in about 15 minutes — refresh
+                  Opens the bot with a one-tap Start. The link is single-use and expires in about 10 minutes — refresh
                   this page for a fresh one.
                 </p>
               </>
