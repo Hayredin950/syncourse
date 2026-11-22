@@ -5019,7 +5019,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         chatId,
         `${this.brandHeader('Connect Account')}\n\n` +
           `⌛ That connect link has expired.\n\n` +
-          `Open <a href="${APP_URL}/admin/telegram">the Telegram page</a> in Syncourse and tap <b>Connect Telegram</b> again — links are good for about 15 minutes.`,
+          `Open <a href="${APP_URL}/me?connect=telegram">your account page</a> in Syncourse and tap <b>Connect Telegram</b> again — links are good for about 10 minutes.`,
         threadId,
       );
     }
