@@ -11,13 +11,13 @@ name: content-guard-bulk
 
 on:
   schedule:
-    - cron: '23 * * * *'
+    - cron: '23 */3 * * *'
   workflow_dispatch:
     inputs:
       limit:
         description: 'Files per band in this run'
         required: false
-        default: '2'
+        default: '10'
       workers:
         description: 'Concurrent chunk reads per file (1-16)'
         required: false
@@ -86,7 +86,7 @@ jobs:
           TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
           TELEGRAM_USE_WSS: 'false'
           TELEGRAM_DOWNLOAD_WORKERS: ${{ inputs.workers || '4' }}
-          LIMIT: ${{ inputs.limit || '2' }}
+          LIMIT: ${{ inputs.limit || '10' }}
           MIN_MB: ${{ matrix.min }}
           MAX_MB: ${{ matrix.max }}
         run: |

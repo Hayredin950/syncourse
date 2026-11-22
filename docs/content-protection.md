@@ -165,6 +165,30 @@ first, so the quick wins land early; the handful of 1–2.6 GB archives come
 last. A 2.6 GB file is beyond the bot MTProto limit and stays `too-large`
 rather than being silently skipped.
 
+### Draining the backlog in parallel
+
+One worker moves roughly 3–5 MB/s, so 410 GB would take days. The bulk workflow
+(`content-guard-bulk.yml`) splits the queue into eight size bands and runs one
+runner per band. Each runner reads four 512 KB chunks at a time over plain TCP,
+which measured about 2.5× faster than the library's sequential WSS download.
+
+Claims are atomic (`FOR UPDATE SKIP LOCKED`), so two runners can never download
+the same archive. A runner marks its files `processing`; a claim older than an
+hour is returned to `pending`, so a cancelled job does not strand its files.
+Every network call has a deadline and a whole file is abandoned after 45
+minutes — a dropped MTProto response would otherwise hang until the job
+timeout.
+
+If a reader asks for an archive that has not been cleaned yet, delivery holds
+it back, stamps `scanPriorityAt`, and asks them to try again shortly. The next
+claim in that band takes priority rows first. This is the only place a paid
+delivery is delayed: clean, cleaned, media-only and beyond-MTProto files go out
+immediately.
+
+GitHub Actions minutes are free on this public repository, so the parallel
+runners cost nothing. A VPS is not required; it would only help if the work
+needed to run continuously without GitHub's schedule.
+
 ## 6. When a leak is found
 
 1. Identify the account from the `@username` on the delivered caption and the
