@@ -113,6 +113,8 @@ interface Args {
   course?: string;
   /** One-off: join a `.001`/`.002` split ZIP, clean it, and re-split it. */
   joinSplit: boolean;
+  /** One-off: re-upload old split archives under a shared, reassemblable base. */
+  renameSplit: boolean;
   splitFirst: string;
   splitSecond: string;
   partMb: number;
@@ -142,6 +144,7 @@ function parseArgs(argv: string[]): Args {
     maxMb: HARD_MAX_MB,
     inMemoryMb: DEFAULT_IN_MEMORY_MB,
     joinSplit: false,
+    renameSplit: false,
     splitFirst: '13. Designing Databases.zip.001',
     splitSecond: '13. Designing Databases.zip.002',
     partMb: 1900,
@@ -156,6 +159,7 @@ function parseArgs(argv: string[]): Args {
       case '--clean': args.clean = true; break;
       case '--force': args.force = true; break;
       case '--join-split': args.joinSplit = true; break;
+      case '--rename-split': args.renameSplit = true; break;
       case '--user-session': args.userSession = true; break;
       case '--split-first': args.splitFirst = argv[++i]; break;
       case '--split-second': args.splitSecond = argv[++i]; break;
@@ -1012,9 +1016,9 @@ async function uploadSplitPack(
 
     const baseTitle = name.replace(/\.[^.]+$/, '') || name;
     const uploaded: Array<{ name: string; sizeMb: number; ref: StoredRef }> = [];
-    for (const [index, part] of parts.entries()) {
+    for (const part of parts) {
       const ext = part.split('.').pop() ?? 'zip';
-      const partName = `${baseTitle} (part ${index + 1} of ${parts.length}).${ext}`;
+      const partName = splitVolumeName(baseTitle, base.partIndex, ext);
       const path = join(work, part);
       const sizeMb = (await stat(path)).size / 1024 / 1024;
       console.log(`↑ ${partName} (${sizeMb.toFixed(0)} MB)`);
@@ -1253,6 +1257,21 @@ function splitPartOrder(name: string): number {
   return match ? Number(match[1]) : 0;
 }
 
+/**
+ * Name one volume of a split archive.
+ *
+ * A spanning ZIP only reassembles when `archive.z01` and `archive.zip` share
+ * the base `archive`; 7-Zip, WinRAR and macOS derive the volume names from the
+ * `.zip` filename. Naming the volumes "part 1 of 2" and "part 2 of 2" gives
+ * them different bases, so the `.zip` looks for a `.z01` that does not exist.
+ * The label therefore identifies the *archive* (its module position), and the
+ * extension identifies the volume. Two archives with the same original
+ * filename still get distinct names because their part numbers differ.
+ */
+function splitVolumeName(baseTitle: string, partNumber: number, ext: string): string {
+  return `${baseTitle} (part ${partNumber}).${ext}`;
+}
+
 async function downloadRow(
   client: TelegramClient,
   row: LinkRow,
@@ -1398,7 +1417,7 @@ async function joinSplitZip(args: Args): Promise<void> {
     }> = [];
     for (const [index, part] of parts.entries()) {
       const ext = part.split('.').pop() ?? 'zip';
-      const name = `${baseTitle} (part ${index + 1} of ${parts.length}).${ext}`;
+      const name = splitVolumeName(baseTitle, base.partIndex, ext);
       const path = join(work, part);
       const sizeMb = (await stat(path)).size / 1024 / 1024;
       console.log(`↑ ${name} (${sizeMb.toFixed(0)} MB)`);
@@ -1492,6 +1511,138 @@ async function joinSplitZip(args: Args): Promise<void> {
   }
 }
 
+/** Split volumes made by older runs: `<base> (part 1 of 2).z01` etc. */
+const OLD_SPLIT_NAME = /^(.*?) \(part \d+ of \d+\)\.(z\d+|zip)$/i;
+
+/**
+ * One-off repair: give the volumes of an existing split archive a shared base.
+ *
+ * Older runs named the two volumes "part 1 of 2" and "part 2 of 2", so the
+ * `.zip` looked for a `.z01` with a different base and nothing could be
+ * extracted. Each archive is downloaded from the vault and re-uploaded as
+ * `<base> (part <N>).<ext>`, where N is the archive's position in the module.
+ * Both volumes of an archive share that base; the extension names the volume.
+ */
+async function renameSplitPacks(): Promise<void> {
+  const vault = await resolveVault();
+  if (!vault) throw new Error('no vault chat is reachable');
+
+  const rows = await prisma.telegramCourseLink.findMany({
+    where: { fileName: { contains: '(part ' } },
+    include: { course: { select: { id: true, slug: true } } },
+    orderBy: [
+      { courseId: 'asc' },
+      { moduleOrder: 'asc' },
+      { partIndex: 'asc' },
+      { createdAt: 'asc' },
+    ],
+  });
+  const split = rows.filter((row) => OLD_SPLIT_NAME.test(row.fileName ?? ''));
+  if (!split.length) {
+    console.log('no split archives need renaming');
+    return;
+  }
+
+  // Group consecutive volumes per course: a `.z01`/`.z02`/… starts an archive
+  // and the following `.zip` closes it.
+  const groups: LinkRow[][] = [];
+  let pending: LinkRow[] = [];
+  let courseId = '';
+  for (const row of split) {
+    if (row.courseId !== courseId) {
+      if (pending.length) groups.push(pending);
+      pending = [];
+      courseId = row.courseId;
+    }
+    if (/\.z\d+$/i.test(row.fileName ?? '')) {
+      if (pending.length) groups.push(pending);
+      pending = [row];
+    } else if (pending.length) {
+      pending.push(row);
+      if (/\.zip$/i.test(row.fileName ?? '')) {
+        groups.push(pending);
+        pending = [];
+      }
+    }
+  }
+  if (pending.length) groups.push(pending);
+
+  console.log(`${groups.length} split archive(s) across ${split.length} row(s)`);
+  const client = await connectBot();
+  try {
+    for (const group of groups) {
+      const first = group[0];
+      const label = `${first.course.slug} · ${first.fileName}`;
+      if (!first.vaultMessageId || !first.vaultChatId) {
+        console.warn(`– ${label}: no vault copy, skipped`);
+        continue;
+      }
+      const baseTitle = (first.fileName ?? '').replace(OLD_SPLIT_NAME, '$1');
+      const partNumber = first.partIndex;
+      // A title that still carries the split suffix is replaced with the clean
+      // base; a human module title is left alone.
+      const moduleTitle =
+        first.moduleTitle && !/\.(zip|z\d+)(\.\d+)?$/i.test(first.moduleTitle)
+          ? first.moduleTitle
+          : baseTitle;
+
+      for (const row of group) {
+        const match = (row.fileName ?? '').match(OLD_SPLIT_NAME);
+        if (!match) continue;
+        const newName = splitVolumeName(baseTitle, partNumber, match[2]);
+        if (newName === row.fileName && row.vaultMessageId) {
+          console.log(`– ${newName}: already named correctly`);
+          continue;
+        }
+        const dest = join(tmpdir(), `syncourse-rename-${row.id}-${Date.now()}`);
+        const oldChat = row.vaultChatId ?? row.chatId;
+        const oldMessage = row.vaultMessageId ?? row.fileMessageId;
+        try {
+          const size = await downloadRow(client, row, dest);
+          console.log(`↓ ${row.fileName} (${(size / 1024 / 1024).toFixed(0)} MB)`);
+          const ref = await uploadCleaned(client, vault, dest, newName);
+          if (!ref) {
+            console.warn(`✗ ${newName}: upload failed, keeping the old copy`);
+            continue;
+          }
+          await prisma.telegramCourseLink.update({
+            where: { id: row.id },
+            data: {
+              fileName: newName,
+              moduleTitle,
+              moduleOrder: first.moduleOrder,
+              chatId: BigInt(ref.chatId),
+              fileMessageId: BigInt(ref.messageId),
+              fileId: ref.fileId,
+              vaultChatId: BigInt(ref.chatId),
+              vaultMessageId: BigInt(ref.messageId),
+              vaultFileId: ref.fileId,
+              vaultedAt: new Date(),
+            },
+          });
+          // The old copy is now unreferenced. Delete it so the vault does not
+          // hold the same gigabytes twice.
+          if (row.vaultMessageId) {
+            const entity = await entityFor(client, Number(oldChat));
+            await client
+              .deleteMessages(entity, [Number(oldMessage)], { revoke: true })
+              .catch((err) =>
+                console.warn(`  could not delete the old copy: ${(err as Error).message}`),
+              );
+          }
+          console.log(`↑ ${newName}`);
+        } catch (err) {
+          console.warn(`✗ ${row.fileName}: ${(err as Error).message}`);
+        } finally {
+          await rm(dest, { force: true }).catch(() => undefined);
+        }
+      }
+    }
+  } finally {
+    await client.destroy().catch(() => undefined);
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
 
@@ -1509,6 +1660,11 @@ async function main() {
     } finally {
       await client.destroy().catch(() => undefined);
     }
+    return;
+  }
+
+  if (args.renameSplit) {
+    await renameSplitPacks();
     return;
   }
 

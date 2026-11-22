@@ -43,6 +43,10 @@ on:
         description: 'Use the dedicated account session for files above the bot ceiling'
         type: boolean
         default: false
+      rename_split:
+        description: 'Re-upload old split archives so their volumes share a base name'
+        type: boolean
+        default: false
       course:
         description: 'Optional course slug to restrict the run'
         required: false
@@ -135,6 +139,7 @@ jobs:
           STATS: ${{ inputs.stats }}
           PROBE: ${{ inputs.probe }}
           USER_SESSION: ${{ inputs.user_session }}
+          RENAME_SPLIT: ${{ inputs.rename_split }}
         run: |
           # The form's 1900 default is the bot ceiling, not a deliberate bound:
           # when the dedicated session is chosen, lift it to the user ceiling.
@@ -146,6 +151,7 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ "$STATS" = "true" ]; then args+=(--stats); fi
           if [ "$PROBE" = "true" ]; then args+=(--probe); fi
+          if [ "$RENAME_SPLIT" = "true" ]; then args+=(--rename-split); fi
           npx tsx apps/api/prisma/large-guard-worker.ts "${args[@]}"
 
       - name: Free disk after the run
