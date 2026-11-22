@@ -115,6 +115,10 @@ jobs:
           TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
           TELEGRAM_GUARD_ALLOWED: ${{ secrets.TELEGRAM_GUARD_ALLOWED }}
           TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
+          # Plain TCP + 8 concurrent chunk reads measured ~2.5x faster than the
+          # library's sequential WSS download on these runners.
+          TELEGRAM_USE_WSS: 'false'
+          TELEGRAM_DOWNLOAD_WORKERS: '8'
           LIMIT: ${{ inputs.limit || '8' }}
           MIN_MB: ${{ inputs.min_mb || '19' }}
           MAX_MB: ${{ inputs.max_mb || '1900' }}

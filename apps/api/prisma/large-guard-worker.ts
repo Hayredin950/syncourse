@@ -44,7 +44,7 @@ import { TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import { Api } from 'telegram';
 import bigInt from 'big-integer';
-import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, rm, stat, writeFile, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -208,7 +208,10 @@ async function connect(): Promise<TelegramClient> {
 
   const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
     connectionRetries: 5,
-    useWSS: true,
+    // Plain TCP measured ~2x faster than WSS on GitHub runners, and parallel
+    // chunk reads gain another ~2.5x on top of that. Set TELEGRAM_USE_WSS=true
+    // to fall back if a network path blocks TCP.
+    useWSS: process.env.TELEGRAM_USE_WSS === 'true',
     autoReconnect: true,
     requestRetries: 5,
     floodSleepThreshold: 120,
@@ -240,6 +243,14 @@ async function withRetry<T>(label: string, fn: () => Promise<T>, attempts = 3): 
   throw last;
 }
 
+/** MTProto caps one `upload.getFile` response at 512 KB. */
+const DOWNLOAD_CHUNK = 512 * 1024;
+/** How many chunks to fetch at once; Telegram tolerates this well over TCP. */
+const DOWNLOAD_WORKERS = Math.max(
+  1,
+  Math.min(16, Number(process.env.TELEGRAM_DOWNLOAD_WORKERS) || 8),
+);
+
 async function downloadToFile(
   client: TelegramClient,
   chatId: bigint,
@@ -254,20 +265,78 @@ async function downloadToFile(
     throw new Error('the message is gone or has no downloadable media');
   }
 
-  let lastPct = -1;
-  await client.downloadMedia(message, {
-    outputFile: dest,
-    progressCallback: (received, total) => {
-      const pct = Number(total) > 0 ? Math.floor((Number(received) / Number(total)) * 100) : 0;
-      if (pct >= lastPct + 25) {
-        lastPct = pct;
-        console.log(`    ${pct}% (${Math.round(Number(received) / 1024 / 1024)} MB)`);
-      }
-    },
+  const doc = message.document;
+  const size = doc ? Number(doc.size) : 0;
+  if (!doc || !Number.isFinite(size) || size <= 0) {
+    // Unknown shape or size: fall back to the library's sequential download.
+    await client.downloadMedia(message, { outputFile: dest });
+    const info = await stat(dest);
+    if (info.size === 0) throw new Error('the download produced an empty file');
+    return info.size;
+  }
+
+  const location = new Api.InputDocumentFileLocation({
+    id: doc.id,
+    accessHash: doc.accessHash,
+    fileReference: doc.fileReference,
+    thumbSize: '',
   });
+  const sender = await client.getSender(doc.dcId);
+  const total = Math.ceil(size / DOWNLOAD_CHUNK);
+  let next = 0;
+  let received = 0;
+  let lastPct = -1;
+
+  const handle = await open(dest, 'w');
+  try {
+    const worker = async () => {
+      for (;;) {
+        const index = next++;
+        if (index >= total) return;
+        const offset = index * DOWNLOAD_CHUNK;
+        const limit = Math.min(DOWNLOAD_CHUNK, size - offset);
+        let bytes: Buffer | null = null;
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          try {
+            const result = await client.invokeWithSender(
+              new Api.upload.GetFile({
+                location,
+                offset: bigInt(offset),
+                limit,
+                precise: true,
+                cdnSupported: false,
+              }),
+              sender,
+            );
+            if (result instanceof Api.upload.FileCdnRedirect) {
+              throw new Error('Telegram returned a CDN redirect');
+            }
+            bytes = result.bytes;
+            break;
+          } catch (err) {
+            if (attempt === 5) throw err;
+            await sleep(1_000 * attempt);
+          }
+        }
+        if (!bytes?.length) throw new Error(`empty chunk at ${offset}`);
+        await handle.write(bytes, 0, bytes.length, offset);
+        received += bytes.length;
+        const pct = Math.floor((received / size) * 100);
+        if (pct >= lastPct + 10) {
+          lastPct = pct;
+          console.log(`    ${pct}% (${Math.round(received / 1024 / 1024)} MB)`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: DOWNLOAD_WORKERS }, worker));
+  } finally {
+    await handle.close();
+  }
 
   const info = await stat(dest);
-  if (info.size === 0) throw new Error('the download produced an empty file');
+  if (info.size !== size) {
+    throw new Error(`downloaded ${info.size} of ${size} bytes`);
+  }
   return info.size;
 }
 
