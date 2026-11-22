@@ -41,6 +41,10 @@ on:
         description: 'Re-process files already marked indexed'
         type: boolean
         default: false
+      user_session:
+        description: 'Use the dedicated account session for files above the bot ceiling'
+        type: boolean
+        default: false
 
 concurrency:
   group: index-large-files
@@ -91,11 +95,15 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          # Optional dedicated account for files above the bot ceiling; the
+          # worker refuses any id other than 8935285901.
+          TELEGRAM_USER_SESSION: ${{ secrets.TELEGRAM_USER_SESSION }}
           LIMIT: ${{ inputs.limit }}
           COURSE: ${{ inputs.course }}
           DRY_RUN: ${{ inputs.dry_run }}
           PROBE: ${{ inputs.probe }}
           FORCE: ${{ inputs.force }}
+          USER_SESSION: ${{ inputs.user_session }}
         run: |
           args=()
           if [ "$PROBE" = "true" ]; then
@@ -105,6 +113,7 @@ jobs:
             if [ -n "$COURSE" ]; then args+=(--course "$COURSE"); fi
             if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           fi
+          if [ "$USER_SESSION" = "true" ]; then args+=(--user-session); fi
           if [ "$FORCE" = "true" ]; then args+=(--force); fi
           npx tsx apps/api/prisma/large-file-worker.ts "${args[@]}"
 

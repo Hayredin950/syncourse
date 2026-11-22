@@ -36,9 +36,13 @@ on:
         required: false
         default: '19'
       max_mb:
-        description: 'Upper size bound (default 1900; MTProto caps bots near 2 GB)'
+        description: 'Upper size bound (default 1900; raise to 3900 with user_session)'
         required: false
         default: '1900'
+      user_session:
+        description: 'Use the dedicated account session for files above the bot ceiling'
+        type: boolean
+        default: false
       course:
         description: 'Optional course slug to restrict the run'
         required: false
@@ -115,6 +119,9 @@ jobs:
           TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
           TELEGRAM_GUARD_ALLOWED: ${{ secrets.TELEGRAM_GUARD_ALLOWED }}
           TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
+          # Optional: a dedicated user session for files above the bot's ~2 GB
+          # ceiling. The worker refuses any account other than 8935285901.
+          TELEGRAM_USER_SESSION: ${{ secrets.TELEGRAM_USER_SESSION }}
           # Plain TCP + 8 concurrent chunk reads measured ~2.5x faster than the
           # library's sequential WSS download on these runners.
           TELEGRAM_USE_WSS: 'false'
@@ -127,8 +134,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           STATS: ${{ inputs.stats }}
           PROBE: ${{ inputs.probe }}
+          USER_SESSION: ${{ inputs.user_session }}
         run: |
           args=(--limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB")
+          if [ "$USER_SESSION" = "true" ]; then args+=(--user-session); fi
           if [ -n "$COURSE" ]; then args+=(--course "$COURSE"); fi
           if [ "$CLEAN" = "true" ]; then args+=(--clean); fi
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi

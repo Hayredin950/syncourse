@@ -58,6 +58,8 @@ const DEFAULT_LIMIT = 5;
 const DEFAULT_MIN_MB = 19;
 /** MTProto lets bots download up to 2 GB; 1900 MB leaves room for the header. */
 const DEFAULT_MAX_MB = 1900;
+/** A user account can fetch one file up to 4 GB; leave headroom for the header. */
+const USER_MAX_MB = 3900;
 
 interface Args {
   dryRun: boolean;
@@ -68,6 +70,13 @@ interface Args {
   minMb: number;
   maxMb: number;
   course?: string;
+  /** Opt in to the dedicated user session for files above the bot ceiling. */
+  userSession: boolean;
+}
+
+/** Whether a dedicated account session is configured for this run. */
+function hasUserSession(): boolean {
+  return (process.env.TELEGRAM_USER_SESSION ?? '').trim().length > 0;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -79,22 +88,30 @@ function parseArgs(argv: string[]): Args {
     limit: DEFAULT_LIMIT,
     minMb: DEFAULT_MIN_MB,
     maxMb: DEFAULT_MAX_MB,
+    userSession: false,
   };
+  let maxSet = false;
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       case '--dry-run': args.dryRun = true; break;
       case '--stats': args.stats = true; break;
       case '--probe': args.probe = true; break;
       case '--force': args.force = true; break;
+      case '--user-session': args.userSession = true; break;
       case '--limit': args.limit = Number(argv[++i]); break;
       case '--min-mb': args.minMb = Number(argv[++i]); break;
-      case '--max-mb': args.maxMb = Number(argv[++i]); break;
+      case '--max-mb': args.maxMb = Number(argv[++i]); maxSet = true; break;
       case '--course': args.course = argv[++i]; break;
       default:
         if (argv[i].startsWith('--')) throw new Error(`Unknown flag: ${argv[i]}`);
     }
   }
   if (!Number.isFinite(args.limit) || args.limit < 1) args.limit = DEFAULT_LIMIT;
+  // The wider ceiling is only reachable with an explicit opt-in, so a mistyped
+  // --max-mb cannot queue a file the chosen login cannot fetch.
+  if (!maxSet && args.userSession && hasUserSession()) args.maxMb = USER_MAX_MB;
+  const ceiling = args.userSession && hasUserSession() ? USER_MAX_MB : DEFAULT_MAX_MB;
+  if (!Number.isFinite(args.maxMb) || args.maxMb > ceiling) args.maxMb = ceiling;
   return args;
 }
 
@@ -144,7 +161,7 @@ async function printStats(args: Args) {
 // Telegram
 // ---------------------------------------------------------------
 
-async function connect(): Promise<TelegramClient> {
+async function connect(preferUserSession = false): Promise<TelegramClient> {
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = process.env.TELEGRAM_API_HASH;
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -155,9 +172,17 @@ async function connect(): Promise<TelegramClient> {
   }
   if (!apiHash) throw new Error('TELEGRAM_API_HASH is missing');
 
+  // The saved session is opt-in, so an ordinary indexing run keeps using the
+  // bot even after the dedicated account exists.
+  if (preferUserSession && !userSession) {
+    console.warn(
+      '--user-session was passed but TELEGRAM_USER_SESSION is not set; ' +
+        'falling back to the bot, so files above the bot ceiling stay held.',
+    );
+  }
   // Same rule as the guard worker: a personal session is only for the
   // dedicated automation account, verified before the first download.
-  if (userSession) {
+  if (preferUserSession && userSession) {
     const userClient = new TelegramClient(new StringSession(userSession), apiId, apiHash, {
       connectionRetries: 5,
       useWSS: true,
@@ -342,7 +367,7 @@ async function main() {
   // Prove the two credentials before a long job: a wrong api id or hash would
   // otherwise only surface after the runner has installed everything.
   if (args.probe) {
-    const client = await connect();
+    const client = await connect(args.userSession);
     try {
       const me = await client.getMe();
       const username = 'username' in me && me.username ? `@${me.username}` : `id ${me.id}`;
@@ -375,7 +400,7 @@ async function main() {
     return;
   }
 
-  const client = await connect();
+  const client = await connect(args.userSession);
   const tally = { indexed: 0, skipped: 0, failed: 0 };
   try {
     for (const [i, link] of batch.entries()) {

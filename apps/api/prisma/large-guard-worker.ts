@@ -76,6 +76,12 @@ const DEFAULT_LIMIT = 3;
 const DEFAULT_MIN_MB = 19;
 /** MTProto lets bots download up to 2 GB; 1900 MB leaves room for the header. */
 const HARD_MAX_MB = 1900;
+/**
+ * A user account can fetch a single file up to 4 GB. Only the dedicated
+ * automation session may use this ceiling, and only when `--user-session` is
+ * passed, so the bot stays the default for everything else.
+ */
+const USER_MAX_MB = 3900;
 const DEFAULT_IN_MEMORY_MB = 512;
 /** Bot API `sendDocument` accepts 50 MB; leave a little headroom. */
 const BOT_UPLOAD_MAX = 49 * 1024 * 1024;
@@ -110,6 +116,18 @@ interface Args {
   splitFirst: string;
   splitSecond: string;
   partMb: number;
+  /** Opt in to the dedicated user session for files above the bot ceiling. */
+  userSession: boolean;
+}
+
+/** Whether a dedicated account session is configured for this run. */
+function hasUserSession(): boolean {
+  return (process.env.TELEGRAM_USER_SESSION ?? '').trim().length > 0;
+}
+
+/** Highest file size this run may download, given the chosen login. */
+function downloadLimitMb(args: Args): number {
+  return args.userSession && hasUserSession() ? USER_MAX_MB : HARD_MAX_MB;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -127,7 +145,9 @@ function parseArgs(argv: string[]): Args {
     splitFirst: '13. Designing Databases.zip.001',
     splitSecond: '13. Designing Databases.zip.002',
     partMb: 1900,
+    userSession: false,
   };
+  let maxSet = false;
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       case '--dry-run': args.dryRun = true; break;
@@ -136,20 +156,26 @@ function parseArgs(argv: string[]): Args {
       case '--clean': args.clean = true; break;
       case '--force': args.force = true; break;
       case '--join-split': args.joinSplit = true; break;
+      case '--user-session': args.userSession = true; break;
       case '--split-first': args.splitFirst = argv[++i]; break;
       case '--split-second': args.splitSecond = argv[++i]; break;
       case '--part-mb': args.partMb = Number(argv[++i]); break;
       case '--limit': args.limit = Number(argv[++i]); break;
       case '--course': args.course = argv[++i]; break;
       case '--min-mb': args.minMb = Number(argv[++i]); break;
-      case '--max-mb': args.maxMb = Number(argv[++i]); break;
+      case '--max-mb': args.maxMb = Number(argv[++i]); maxSet = true; break;
       case '--in-memory-mb': args.inMemoryMb = Number(argv[++i]); break;
       default:
         if (argv[i].startsWith('--')) throw new Error(`Unknown flag: ${argv[i]}`);
     }
   }
   if (!Number.isFinite(args.limit) || args.limit < 1) args.limit = DEFAULT_LIMIT;
-  if (!Number.isFinite(args.maxMb) || args.maxMb > HARD_MAX_MB) args.maxMb = HARD_MAX_MB;
+  // The wider ceiling is only reachable when the caller explicitly opts into
+  // the user session; otherwise a mistyped --max-mb silently becomes a
+  // download the bot cannot complete.
+  const ceiling = args.userSession && hasUserSession() ? USER_MAX_MB : HARD_MAX_MB;
+  if (!maxSet && args.userSession && hasUserSession()) args.maxMb = USER_MAX_MB;
+  if (!Number.isFinite(args.maxMb) || args.maxMb > ceiling) args.maxMb = ceiling;
   if (!Number.isFinite(args.inMemoryMb) || args.inMemoryMb < 1) {
     args.inMemoryMb = DEFAULT_IN_MEMORY_MB;
   }
@@ -252,7 +278,7 @@ async function printStats() {
 // Telegram (MTProto)
 // ---------------------------------------------------------------
 
-async function connect(): Promise<TelegramClient> {
+async function connect(preferUserSession = false): Promise<TelegramClient> {
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = process.env.TELEGRAM_API_HASH;
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -263,10 +289,18 @@ async function connect(): Promise<TelegramClient> {
   }
   if (!apiHash) throw new Error('TELEGRAM_API_HASH is missing');
 
-  // A saved user session is only used for files the bot cannot fetch. It must
-  // be the dedicated automation account; the id is checked before any file is
-  // touched so the owner's main account can never be used by mistake.
-  if (userSession) {
+  // The saved session is opt-in and reserved for files the bot cannot fetch.
+  // Without `--user-session` the bot stays in charge, even when the secret is
+  // present, so normal scanning never burns the dedicated account's quota.
+  if (preferUserSession && !userSession) {
+    console.warn(
+      '--user-session was passed but TELEGRAM_USER_SESSION is not set; ' +
+        'falling back to the bot, so files above the bot ceiling stay held.',
+    );
+  }
+  // It must be the dedicated automation account; the id is checked before any
+  // file is touched so the owner's main account can never be used by mistake.
+  if (preferUserSession && userSession) {
     const userClient = new TelegramClient(new StringSession(userSession), apiId, apiHash, {
       connectionRetries: 5,
       useWSS: process.env.TELEGRAM_USE_WSS === 'true',
@@ -959,12 +993,13 @@ async function processLink(
     console.log(`– ${label}: unsupported format`);
     return 'unsupported';
   }
-  if ((link.fileSizeMb ?? 0) > HARD_MAX_MB) {
+  const limitMb = downloadLimitMb(args);
+  if ((link.fileSizeMb ?? 0) > limitMb) {
     const findings: GuardFinding[] = [
       {
         kind: 'promo',
         entry: name,
-        detail: `larger than the ${HARD_MAX_MB} MB MTProto limit`,
+        detail: `larger than the ${limitMb} MB MTProto limit`,
       },
     ];
     await record(link.id, 'too-large', findings);
@@ -991,12 +1026,12 @@ async function processLink(
     const sizeMb = bytes / 1024 / 1024;
     console.log(`  downloaded ${sizeMb.toFixed(0)} MB`);
 
-    if (sizeMb > HARD_MAX_MB) {
+    if (sizeMb > limitMb) {
       const findings: GuardFinding[] = [
         {
           kind: 'promo',
           entry: name,
-          detail: `larger than the ${HARD_MAX_MB} MB MTProto limit`,
+          detail: `larger than the ${limitMb} MB MTProto limit`,
         },
       ];
       await record(link.id, 'too-large', findings);
@@ -1313,7 +1348,7 @@ async function main() {
   }
 
   if (args.probe) {
-    const client = await connect();
+    const client = await connect(args.userSession);
     try {
       const me = await client.getMe();
       const username = 'username' in me && me.username ? `@${me.username}` : `id ${me.id}`;
@@ -1336,13 +1371,13 @@ async function main() {
     const classified = await classifyObvious(prisma);
     if (classified) console.log(`classified ${classified} media/unsupported row(s) without downloading`);
 
-    // Anything past the bot MTProto ceiling cannot be opened by this worker.
-    // Say so once, with the right reason, instead of leaving the API's
-    // "Bot API limit" note on it forever.
+    // Anything past this run's ceiling cannot be opened. Say so once, with the
+    // right reason, instead of leaving the API's "Bot API limit" note forever.
+    const limitMb = downloadLimitMb(args);
     const beyond = await prisma.telegramCourseLink.findMany({
       where: {
         scanStatus: { in: ['pending', 'too-large', 'failed'] },
-        fileSizeMb: { gt: HARD_MAX_MB },
+        fileSizeMb: { gt: limitMb },
       },
       select: { id: true, fileName: true },
       take: 100,
@@ -1352,7 +1387,7 @@ async function main() {
         {
           kind: 'promo',
           entry: row.fileName ?? '(file)',
-          detail: `larger than the ${HARD_MAX_MB} MB MTProto limit`,
+          detail: `larger than the ${limitMb} MB MTProto limit`,
         },
       ]);
     }
@@ -1414,7 +1449,7 @@ async function main() {
     );
   }
 
-  const client = await connect();
+  const client = await connect(args.userSession);
   const tally: Record<string, number> = {};
   try {
     for (const [i, link] of batch.entries()) {

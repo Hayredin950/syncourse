@@ -87,6 +87,7 @@ jobs:
           TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
           TELEGRAM_GUARD_ALLOWED: ${{ secrets.TELEGRAM_GUARD_ALLOWED }}
           TELEGRAM_BOT_USERNAME: ${{ secrets.TELEGRAM_BOT_USERNAME }}
+          TELEGRAM_USER_SESSION: ${{ secrets.TELEGRAM_USER_SESSION }}
           TELEGRAM_USE_WSS: 'false'
           TELEGRAM_DOWNLOAD_WORKERS: ${{ inputs.workers || '4' }}
           LIMIT: ${{ inputs.limit || '10' }}
