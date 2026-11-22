@@ -5040,7 +5040,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * personal DM is where a download can be traced to one account.
    */
   private async ensureLinked(chatId: number, threadId?: number | null): Promise<boolean> {
-    if (chatId <= 0) return true;
+    // A group has no numeric Telegram id to bind, so it can never prove who is
+    // asking. Files are DM-only: that is what makes every download traceable
+    // and keeps a shared room from pulling the library anonymously.
+    if (chatId <= 0) {
+      await this.sendRich(
+        chatId,
+        `${this.brandHeader('Download in DM')}\n\n` +
+          `🔒 Files are delivered in a private chat, where a download can be tied to one account.\n\n` +
+          `Open @${BOT_USERNAME} and tap <b>Start</b> to download.`,
+        threadId,
+      );
+      return false;
+    }
     if (await this.linkedUser(chatId)) return true;
     await this.sendRich(
       chatId,
