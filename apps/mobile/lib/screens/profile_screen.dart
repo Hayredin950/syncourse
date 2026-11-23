@@ -12,7 +12,6 @@ import '../theme.dart';
 import '../widgets/ui.dart';
 
 const _webApp = 'https://syncourse.pages.dev';
-const _supportEmail = 'support@syncourse.app';
 
 const _months = [
   'Jan',
@@ -59,6 +58,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   List<Map<String, dynamic>>? _certs;
   List<Map<String, dynamic>>? _receipts;
   Map<String, dynamic>? _perks;
+  String? _supportEmail;
 
   @override
   void initState() {
@@ -71,6 +71,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _loading = true;
       _error = null;
     });
+    // Support contacts come from the server so the operator can change them
+    // without shipping a new app build. Failure is silent: the support card
+    // simply hides its action until the next load.
+    try {
+      final settings = await Api.supportSettings();
+      final email = (settings['email'] as String?)?.trim();
+      if (mounted && email != null && email.isNotEmpty) {
+        setState(() => _supportEmail = email);
+      }
+    } catch (_) {
+      // Keep whatever the previous load found.
+    }
     final token = await Api.loadToken();
     _signedIn = token != null;
     if (!_signedIn) {
@@ -1146,6 +1158,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _settingsTab(UserProfile p) {
     final settings = p.settings ?? const <String, dynamic>{};
     final privacy = p.privacy ?? const <String, dynamic>{};
+    final supportEmail =
+        (_perks?['supportEmail'] as String?)?.trim().isNotEmpty == true
+            ? (_perks!['supportEmail'] as String).trim()
+            : (_supportEmail ?? '');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1176,7 +1192,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 TextButton(
-                  onPressed: () => _open('mailto:$_supportEmail'),
+                  onPressed: supportEmail.isEmpty
+                      ? null
+                      : () => _open('mailto:$supportEmail'),
                   child: const Text('Message'),
                 ),
               ],

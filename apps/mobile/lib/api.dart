@@ -111,6 +111,13 @@ class Api {
 
   static Future<void> logout() => setToken(null);
 
+  /// Public support contacts, edited by the operator in the admin console.
+  /// The app must never ship its own copy of the address.
+  static Future<Map<String, dynamic>> supportSettings() async {
+    final d = await get('/support/settings');
+    return d as Map<String, dynamic>;
+  }
+
   static Future<UserProfile> me() async {
     final d = await get('/users/me');
     return UserProfile.fromJson(d);
