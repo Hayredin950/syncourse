@@ -1,11 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/ui.dart';
+
+const _telegramPromptKey = 'syncourse:telegramPromptDismissedAt';
+const _telegramRemindAfter = Duration(days: 3);
 
 /// The phone home screen, rebuilt from `apps/web/src/app/page.tsx`: the
 /// category strip, the featured hero carousel, and the same rails in the same
@@ -25,6 +30,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<Map<String, dynamic>?>? _forYou;
   bool _signedIn = false;
   String _trendTab = 'popular';
+  bool _telegramPromptChecked = false;
 
   @override
   void initState() {
@@ -41,12 +47,78 @@ class _HomeScreenState extends State<HomeScreen> {
     _forYou = Api.loadToken().then((token) async {
       if (token == null) return null;
       _signedIn = true;
+      unawaited(_maybePromptTelegram());
       try {
         return await Api.forYou(limit: 12);
       } catch (_) {
         return null;
       }
     });
+  }
+
+  /// First-login Telegram nudge, mirroring the web prompt.
+  ///
+  /// Bot downloads need the numeric id, so a reader who never connects only
+  /// finds out when a file refuses to send. Ask once, remember "Not now" for a
+  /// few days, and never stack two dialogs if the home screen reloads.
+  Future<void> _maybePromptTelegram() async {
+    if (_telegramPromptChecked || !mounted) return;
+    _telegramPromptChecked = true;
+    Map<String, dynamic> status;
+    try {
+      status = await Api.telegramLink();
+    } catch (_) {
+      // Offline or signed out: try again on the next visit.
+      _telegramPromptChecked = false;
+      return;
+    }
+    if (status['linked'] == true) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final last = prefs.getInt(_telegramPromptKey) ?? 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (last > 0 && now - last < _telegramRemindAfter.inMilliseconds) return;
+    if (!mounted) return;
+
+    final connect = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Connect Telegram'),
+        content: const Text(
+          'Link this account once to download courses in the bot. '
+          'Free and Premium files both arrive there, so there is nothing to '
+          'set up again on another device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Connect'),
+          ),
+        ],
+      ),
+    );
+    if (connect != true) {
+      await prefs.setInt(_telegramPromptKey, now);
+      return;
+    }
+    try {
+      final minted = await Api.telegramLinkToken();
+      final link = minted['link'] as String?;
+      final uri = link == null ? null : Uri.tryParse(link);
+      if (uri != null) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not create a connect link — try again')),
+        );
+      }
+    }
   }
 
   Future<void> _reload() async {
