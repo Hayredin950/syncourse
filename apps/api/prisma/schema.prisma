@@ -380,6 +380,12 @@ model User {
   isStaff          Boolean   @default(false)
   planType         String    @default("free") // free | premium
   planExpiresAt    DateTime?
+  /// Set once the reader finishes or skips the welcome flow. Null means "show
+  /// onboarding", so a brand-new account sees it exactly once.
+  onboardedAt      DateTime?
+  /// Chosen interests (topic slugs). Used to seed the home shelves, never as a
+  /// hard filter: a reader can still browse everything.
+  interests        String[]  @default([])
   telegramId       BigInt?   @unique
   telegramUsername String?
   googleId         String?   @unique
@@ -603,6 +609,46 @@ model Notification {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, read])
+}
+
+/// A shipped change, written by staff and shown on /updates and in the app's
+/// "What's new" card. Drafts stay hidden until `published` is set.
+model ReleaseNote {
+  id          String    @id @default(cuid())
+  version     String
+  title       String
+  body        String
+  published   Boolean   @default(true)
+  publishedAt DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([published, publishedAt])
+}
+
+/// A house promotion or an in-house ad slot. No third-party network: the same
+/// row powers both, `kind` only changes how it is labelled. `placement` keeps a
+/// homepage banner from appearing on the resources shelf.
+model Promotion {
+  id             String    @id @default(cuid())
+  kind           String    @default("promo") // promo | ad
+  title          String
+  body           String?
+  imageUrl       String?
+  linkUrl        String?
+  ctaLabel       String?
+  placement      String    @default("home") // home | browse | resources | my-learning
+  active         Boolean   @default(true)
+  startsAt       DateTime?
+  endsAt         DateTime?
+  /// Minimum hours between two impressions in one browser. 0 = every visit.
+  frequencyHours Int       @default(0)
+  views          Int       @default(0)
+  clicks         Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([active, placement])
 }
 
 // ---------------------------------------------------------------

@@ -176,6 +176,8 @@ function MyLibrary() {
   const [view, setView] = useState<"grid" | "list">("grid");
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("all");
+  const [plan, setPlan] = useState<"all" | "premium" | "free">("all");
+  const [sort, setSort] = useState<"newest" | "rating" | "a-z" | "premium">("newest");
 
   const load = useCallback(() => {
     setFailed(false);
@@ -200,20 +202,31 @@ function MyLibrary() {
   );
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return rows.filter((c) => {
+    const next = rows.filter((c) => {
       if (level !== "all" && c.level !== level) return false;
+      if (plan === "premium" && !c.isPremium) return false;
+      if (plan === "free" && c.isPremium) return false;
       if (!needle) return true;
       return (
         c.title.toLowerCase().includes(needle) ||
         (c.description ?? "").toLowerCase().includes(needle)
       );
     });
-  }, [rows, query, level]);
+    const stamp = (c: LibraryCourse) =>
+      new Date(c.downloadedAt ?? c.savedAt ?? c.likedAt ?? 0).getTime();
+    return [...next].sort((a, b) => {
+      if (sort === "a-z") return a.title.localeCompare(b.title);
+      if (sort === "rating") return b.ratingAvg - a.ratingAvg;
+      if (sort === "premium") return Number(b.isPremium) - Number(a.isPremium);
+      return stamp(b) - stamp(a);
+    });
+  }, [rows, query, level, plan, sort]);
 
-  const filtersOn = query.trim() !== "" || level !== "all";
+  const filtersOn = query.trim() !== "" || level !== "all" || plan !== "all";
   const clearFilters = () => {
     setQuery("");
     setLevel("all");
+    setPlan("all");
   };
 
   const switchTab = (next: Tab) => {
@@ -296,6 +309,32 @@ function MyLibrary() {
                 </button>
               ))}
             </div>
+            <div className="pills" role="group" aria-label="Filter by plan">
+              {(["all", "free", "premium"] as const).map((p) => (
+                <button
+                  key={p}
+                  className={`badge ${plan === p ? "primary" : ""}`}
+                  onClick={() => setPlan(p)}
+                  aria-pressed={plan === p}
+                >
+                  {p === "all" ? "All plans" : p === "premium" ? "Premium" : "Free"}
+                </button>
+              ))}
+            </div>
+            <label className="mono" style={{ fontSize: 11, display: "flex", gap: 6, alignItems: "center" }}>
+              Sort
+              <select
+                className="badge"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as typeof sort)}
+                aria-label="Sort your library"
+              >
+                <option value="newest">Newest</option>
+                <option value="rating">Top rated</option>
+                <option value="a-z">A–Z</option>
+                <option value="premium">Premium first</option>
+              </select>
+            </label>
             <div className="pills" role="group" aria-label="Layout">
               <button
                 className={`badge ${view === "grid" ? "primary" : ""}`}

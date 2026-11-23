@@ -17,6 +17,8 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
   late Future<MyLearning> _learning;
   int _tab = 0;
   bool _initialised = false;
+  String _sort = 'newest';
+  bool _premiumOnly = false;
 
   @override
   void initState() {
@@ -92,7 +94,17 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                 items: data.downloaded
               ),
             ];
-            final items = lists[_tab].items;
+            final all = lists[_tab].items;
+            final items = all.where((i) => !_premiumOnly || i.isPremium).toList();
+            if (_sort == 'a-z') {
+              items.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+            } else if (_sort == 'premium') {
+              items.sort((a, b) => (b.isPremium ? 1 : 0) - (a.isPremium ? 1 : 0));
+            } else {
+              DateTime at(MyLearningItem i) =>
+                  i.downloadedAt ?? i.savedAt ?? i.likedAt ?? i.addedAt ?? DateTime(1970);
+              items.sort((a, b) => at(b).compareTo(at(a)));
+            }
             return Column(
               children: [
                 SyncourseHeader(showBack: true, title: 'My library'),
@@ -170,6 +182,44 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: _sort,
+                            isDense: true,
+                            dropdownColor: AppColors.surfaceRaised,
+                            style: const TextStyle(
+                                fontSize: 12, color: AppColors.ink2),
+                            items: const [
+                              DropdownMenuItem(value: 'newest', child: Text('Newest first')),
+                              DropdownMenuItem(value: 'a-z', child: Text('A–Z')),
+                              DropdownMenuItem(value: 'premium', child: Text('Premium first')),
+                            ],
+                            onChanged: (v) => setState(() => _sort = v ?? 'newest'),
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => setState(() => _premiumOnly = !_premiumOnly),
+                        icon: Icon(
+                          _premiumOnly
+                              ? Icons.workspace_premium
+                              : Icons.workspace_premium_outlined,
+                          size: 15,
+                        ),
+                        label: Text(
+                          _premiumOnly ? 'Premium only' : 'All plans',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
                 Expanded(
                   child: items.isEmpty
                       ? StatusView(

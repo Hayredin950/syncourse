@@ -506,6 +506,24 @@ export class AdminController {
     return this.admin.createCourse(user.id, dto);
   }
 
+  /** Staff-only. Send one "New on Syncourse" bell notification to every reader. */
+  @Post('courses/:slug/announce')
+  announce(@CurrentUser() user: AuthUser, @Param('slug') slug: string) {
+    return this.admin.announceCourse(user.id, slug);
+  }
+
+  /** Staff-only. Post and pin the channel's "How this channel works" guide. */
+  @Post('channel/welcome')
+  channelWelcome(@CurrentUser() user: AuthUser) {
+    return this.admin.publishChannelWelcome(user.id);
+  }
+
+  /** Staff-only. Post a settled pack to the public channel. */
+  @Post('courses/:slug/channel')
+  publishToChannel(@CurrentUser() user: AuthUser, @Param('slug') slug: string) {
+    return this.admin.publishCourseToChannel(user.id, slug);
+  }
+
   @Patch('courses/:slug')
   update(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Body() dto: AdminCourseDto) {
     return this.admin.updateCourse(user.id, slug, dto);

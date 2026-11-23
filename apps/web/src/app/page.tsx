@@ -21,6 +21,7 @@ import { CoverImage } from "@/components/CoverImage";
 import { LecturerCard, PublisherCard } from "@/components/EntityCard";
 import { HomeCollections } from "@/components/HomeCollections";
 import { HomeResources } from "@/components/HomeResources";
+import PromoBanner from "@/components/PromoBanner";
 import { MobileHeader } from "@/components/Nav";
 import { Rail } from "@/components/Rail";
 import { Menu } from "@/components/Menu";
@@ -231,6 +232,7 @@ export default function HomePage() {
       </div>
 
       {/* Featured hero carousel */}
+      <PromoBanner placement="home" />
       {featured && (
         <div
           className="hero"

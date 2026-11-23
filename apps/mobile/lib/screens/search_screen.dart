@@ -22,6 +22,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Timer? _debounce;
   String _kind = 'all';
   String _query = '';
+  String _sort = 'relevance';
   SearchResult? _data;
   bool _loading = false;
   String? _error;
@@ -255,12 +256,46 @@ class _SearchScreenState extends State<SearchScreen> {
         message: 'Try a broader word, or ask the assistant in a sentence.',
       );
     }
+    final courses = [...data.courses];
+    if (_sort == 'rating') {
+      courses.sort((a, b) => b.ratingAvg.compareTo(a.ratingAvg));
+    } else if (_sort == 'downloads') {
+      courses.sort((a, b) => b.downloadCount.compareTo(a.downloadCount));
+    } else if (_sort == 'a-z') {
+      courses.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    } else if (_sort == 'newest') {
+      courses.sort((a, b) => (b.publishedAt ?? '').compareTo(a.publishedAt ?? ''));
+    }
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 126),
       children: [
-        if (data.courses.isNotEmpty) ...[
-          _ResultLabel('Courses', data.courses.length),
-          for (final c in data.courses) ...[
+        if (courses.length > 1)
+          Row(
+            children: [
+              const Text('Sort',
+                  style: TextStyle(fontSize: 11, color: AppColors.dim)),
+              const SizedBox(width: 8),
+              DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _sort,
+                  isDense: true,
+                  dropdownColor: AppColors.surfaceRaised,
+                  style: const TextStyle(fontSize: 12, color: AppColors.ink2),
+                  items: const [
+                    DropdownMenuItem(value: 'relevance', child: Text('Best match')),
+                    DropdownMenuItem(value: 'rating', child: Text('Top rated')),
+                    DropdownMenuItem(value: 'downloads', child: Text('Most downloaded')),
+                    DropdownMenuItem(value: 'newest', child: Text('Newest')),
+                    DropdownMenuItem(value: 'a-z', child: Text('A–Z')),
+                  ],
+                  onChanged: (v) => setState(() => _sort = v ?? 'relevance'),
+                ),
+              ),
+            ],
+          ),
+        if (courses.isNotEmpty) ...[
+          _ResultLabel('Courses', courses.length),
+          for (final c in courses) ...[
             CourseRowTile(course: c),
             const DividerLine(indent: 0, endIndent: 0),
           ],

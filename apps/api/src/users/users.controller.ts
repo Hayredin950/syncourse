@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
-import { IsOptional, IsString } from 'class-validator';
+import { IsArray, IsOptional, IsString } from 'class-validator';
 
 class UpdateProfileDto {
   @IsOptional()
@@ -30,6 +30,13 @@ class UpdateProfileDto {
   privacy?: Record<string, string>;
 }
 
+class CompleteOnboardingDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  interests?: string[];
+}
+
 class ChangePasswordDto {
   @IsOptional()
   @IsString()
@@ -51,6 +58,12 @@ export class UsersController {
   @Patch('me')
   update(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
     return this.users.updateProfile(user.id, dto);
+  }
+
+  /** Finish or skip the welcome flow; safe to call more than once. */
+  @Post('me/onboarding')
+  onboarding(@CurrentUser() user: AuthUser, @Body() dto: CompleteOnboardingDto) {
+    return this.users.completeOnboarding(user.id, Array.isArray(dto.interests) ? dto.interests : []);
   }
 
   @Get('me/stats')

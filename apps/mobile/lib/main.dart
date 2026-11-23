@@ -20,7 +20,9 @@ import 'screens/lesson_screen.dart';
 import 'screens/list_detail_screen.dart';
 import 'screens/lists_screen.dart';
 import 'screens/my_learning_screen.dart';
+import 'screens/notifications_screen.dart';
 import 'screens/offline_screen.dart';
+import 'screens/onboarding_screen.dart';
 import 'screens/path_screens.dart';
 import 'screens/premium_screen.dart';
 import 'screens/profile_screen.dart';
@@ -48,6 +50,7 @@ class _SynCourseAppState extends State<SynCourseApp> {
   StreamSubscription<Uri>? _links;
   int _tab = 0;
   UserProfile? _user;
+  bool _onboardingShown = false;
 
   @override
   void initState() {
@@ -65,7 +68,17 @@ class _SynCourseAppState extends State<SynCourseApp> {
   Future<void> _loadMe() async {
     try {
       final me = await Api.me();
-      if (mounted) setState(() => _user = me);
+      if (!mounted) return;
+      setState(() => _user = me);
+      // A brand-new account sees the welcome flow once. It is pushed after the
+      // first frame so the navigator and the shell both exist.
+      if (me.onboardedAt == null && !_onboardingShown) {
+        _onboardingShown = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          await _navigator.currentState?.pushNamed('/onboarding');
+          if (mounted) _loadMe();
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _user = null);
     }
@@ -199,6 +212,8 @@ class _SynCourseAppState extends State<SynCourseApp> {
         '/lecturers': (_) => const LecturersScreen(),
         '/organizations': (_) => const OrganizationsScreen(),
         '/download': (_) => const DownloadScreen(),
+        '/notifications': (_) => const NotificationsScreen(),
+        '/onboarding': (_) => const OnboardingScreen(),
       },
       onGenerateRoute: (settings) {
         final name = settings.name ?? '';

@@ -319,6 +319,51 @@ export class AdminService {
     return { id: course.id, slug: course.slug, title: course.title };
   }
 
+  /**
+   * Tell every verified reader about a course.
+   *
+   * This is a deliberate action rather than a side effect of `createCourse`:
+   * the ingest workflow can create dozens of courses in one run, and a bell
+   * with forty "new course" rows is noise, not a notification.
+   */
+  async announceCourse(userId: string, slug: string) {
+    await this.assertStaff(userId);
+    const course = await this.prisma.course.findUnique({
+      where: { slug },
+      select: { id: true, title: true, slug: true, isPremium: true, deletedAt: true },
+    });
+    if (!course || course.deletedAt) throw new NotFoundException('Course not found');
+    const users = await this.prisma.user.findMany({
+      where: { isVerified: true },
+      select: { id: true },
+      take: 5000,
+    });
+    if (users.length) {
+      await this.prisma.notification.createMany({
+        data: users.map((u) => ({
+          userId: u.id,
+          type: 'new_course',
+          title: 'New on Syncourse',
+          body: `${course.title}${course.isPremium ? ' · Premium' : ''}`,
+          deepLink: `/courses/${course.slug}`,
+        })),
+      });
+    }
+    return { notified: users.length, slug: course.slug };
+  }
+
+  /** Staff-only. Post and pin the channel's "How this channel works" guide. */
+  async publishChannelWelcome(userId: string) {
+    await this.assertStaff(userId);
+    return this.telegram.publishChannelWelcome();
+  }
+
+  /** Staff-only. Post the cleaned pack to the public channel in the house template. */
+  async publishCourseToChannel(userId: string, slug: string) {
+    await this.assertStaff(userId);
+    return this.telegram.publishCourseToChannel(slug);
+  }
+
   /** Update a course: metadata + optional section/lesson replacement. */
   async updateCourse(userId: string, slug: string, dto: AdminCourseInput) {
     await this.assertStaff(userId);
@@ -2341,6 +2386,21 @@ export class AdminService {
     const delivered = ticket.telegramId
       ? await this.telegram.sendSupportReply(Number(ticket.telegramId), ticket.id, message)
       : false;
+    // A signed-in reader who wrote from the web gets the answer in the bell too,
+    // not only in a Telegram DM they may not have linked.
+    if (ticket.userId) {
+      await this.prisma.notification
+        .create({
+          data: {
+            userId: ticket.userId,
+            type: 'support_reply',
+            title: 'Support replied',
+            body: message.length > 240 ? `${message.slice(0, 237)}…` : message,
+            deepLink: '/support',
+          },
+        })
+        .catch(() => undefined);
+    }
     return { ok: true, delivered, ticketId: ticket.id };
   }
 

@@ -843,6 +843,8 @@ export interface UserProfile {
   /** True only when a numeric Telegram id is bound by the signed bot link. */
   telegramLinked?: boolean;
   telegramUsername: string | null;
+  onboardedAt?: string | null;
+  interests?: string[];
   memberSince: string;
   hasGoogle: boolean;
   hasPassword: boolean;
@@ -990,4 +992,44 @@ export interface AdminTelegramAttachResult {
   created: boolean;
   fileName: string | null;
   fileSizeMb: number | null;
+}
+
+export interface ReleaseNote {
+  id: string;
+  version: string;
+  title: string;
+  body: string;
+  published: boolean;
+  publishedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Promotion {
+  id: string;
+  kind: "promo" | "ad";
+  title: string;
+  body: string | null;
+  imageUrl: string | null;
+  linkUrl: string | null;
+  ctaLabel: string | null;
+  placement: string;
+  active: boolean;
+  startsAt: string | null;
+  endsAt: string | null;
+  frequencyHours: number;
+  views: number;
+  clicks: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  deepLink: string | null;
+  read: boolean;
+  createdAt: string;
 }

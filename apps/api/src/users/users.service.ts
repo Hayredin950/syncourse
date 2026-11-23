@@ -76,6 +76,8 @@ export class UsersService {
       planExpiresAt: user.planExpiresAt,
       telegramLinked: user.telegramId != null,
       telegramUsername: user.telegramId != null ? user.telegramUsername : null,
+      onboardedAt: user.onboardedAt,
+      interests: user.interests,
       settings: user.settings as Record<string, unknown> | null,
       privacy: user.privacy as Record<string, string> | null,
       hasGoogle: !!user.googleId,
@@ -138,6 +140,21 @@ export class UsersService {
       settings: user.settings as Record<string, unknown> | null,
       privacy: user.privacy as Record<string, string> | null,
     };
+  }
+
+  /**
+   * Finish the welcome flow. Interests are stored as topic slugs and are used
+   * only to seed the home shelves; skipping still sets `onboardedAt` so the
+   * flow does not reappear on every visit.
+   */
+  async completeOnboarding(userId: string, interests: string[]) {
+    const clean = [...new Set(interests.map((i) => i.trim().toLowerCase()).filter(Boolean))].slice(0, 12);
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: { onboardedAt: new Date(), interests: clean },
+      select: { onboardedAt: true, interests: true },
+    });
+    return { onboardedAt: user.onboardedAt, interests: user.interests };
   }
 
   /** Full phonofilm-style stats dashboard for the profile Stats tab. */

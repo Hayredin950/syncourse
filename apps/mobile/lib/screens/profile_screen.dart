@@ -596,6 +596,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onTap: () => Navigator.pushNamed(context, '/my-learning'),
           ),
           _Row(
+            icon: Icons.notifications_none,
+            title: 'Notifications',
+            subtitle: 'Replies, new courses and Premium reminders',
+            onTap: () => Navigator.pushNamed(context, '/notifications'),
+          ),
+          _Row(
             icon: Icons.workspace_premium_outlined,
             title: 'Certificates',
             subtitle: 'View, download or verify a certificate',

@@ -247,7 +247,9 @@ export class CollectionsService {
         ? [{ savesCount: 'desc' as const }]
         : filters.sort === 'newest'
           ? [{ createdAt: 'desc' as const }]
-          : [{ updatedAt: 'desc' as const }];
+          : filters.sort === 'most-items'
+            ? [{ items: { _count: 'desc' as const } }]
+            : [{ updatedAt: 'desc' as const }];
     // Same guards as the course/resource browsers: `?limit=abc` must not become
     // NaN, and a negative offset is not a skip.
     const limit = Number.isFinite(filters.limit)

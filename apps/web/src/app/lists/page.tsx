@@ -27,7 +27,7 @@ export default function ListsPage() {
   const [failed, setFailed] = useState(false);
   const [myLists, setMyLists] = useState<CollectionSummary[]>([]);
   const [q, setQ] = useState("");
-  const [sort, setSort] = useState("top");
+  const [sort, setSort] = useState("updated");
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<CollectionSummary | null>(null);
   /** The list the confirm dialog is asking about. */
@@ -114,9 +114,15 @@ export default function ListsPage() {
           onChange={(e) => setQ(e.target.value)}
         />
         <div className="pills">
-          {(["top", "most-saved", "newest"] as const).map((s) => (
+          {(["updated", "most-saved", "newest", "most-items"] as const).map((s) => (
             <button key={s} className={`badge ${sort === s ? "primary" : ""}`} onClick={() => setSort(s)}>
-              {s === "top" ? "All topics" : s === "most-saved" ? "Top saved" : "Newest"}
+              {s === "updated"
+                ? "Recently edited"
+                : s === "most-saved"
+                  ? "Top saved"
+                  : s === "newest"
+                    ? "Newest"
+                    : "Largest"}
             </button>
           ))}
         </div>

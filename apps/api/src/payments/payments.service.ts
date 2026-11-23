@@ -937,6 +937,19 @@ export class PaymentsService {
     });
 
     if (activated) {
+      // In-app notification is part of the receipt: the reader may close the
+      // tab before the e-mail arrives, and Premium is already live.
+      await this.prisma.notification
+        .create({
+          data: {
+            userId,
+            type: 'payment_approved',
+            title: 'Premium is active',
+            body: `Your ${plan?.name ?? sub.planName} pass is active. Premium downloads are unlocked.`,
+            deepLink: '/premium',
+          },
+        })
+        .catch(() => undefined);
       // Best-effort receipt — skipped until BREVO_API_KEY is configured
       const user = await this.prisma.user.findUnique({ where: { id: userId } });
       if (user) {

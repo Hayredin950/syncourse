@@ -123,6 +123,32 @@ class Api {
     return UserProfile.fromJson(d);
   }
 
+  /// Finish or skip the welcome flow. Safe to call more than once.
+  static Future<void> completeOnboarding(List<String> interests) =>
+      post('/users/me/onboarding', {'interests': interests});
+
+  /// Bell feed: unread count plus the newest rows.
+  static Future<Map<String, dynamic>> notifications() async {
+    final d = await get('/notifications');
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  static Future<void> markNotificationsRead([String? id]) =>
+      post(id == null ? '/notifications/read' : '/notifications/read/$id');
+
+  /// Public "What's new" feed.
+  static Future<List<Map<String, dynamic>>> updates() async {
+    final d = await get('/updates');
+    final rows = (d as Map)['updates'] as List? ?? [];
+    return rows.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  /// Active house banners for one placement.
+  static Future<List<Map<String, dynamic>>> promotions(String placement) async {
+    final d = await get('/promotions?placement=$placement');
+    return (d as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
   /// Link state for this account. Poll this; it never mints a token.
   static Future<Map<String, dynamic>> telegramLink() async {
     final d = await get('/telegram/link');

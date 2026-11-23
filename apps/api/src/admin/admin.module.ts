@@ -12,6 +12,6 @@ import { SupportModule } from '../support/support.module';
   imports: [CloudinaryModule, TelegramModule, SupportModule],
   controllers: [AdminController],
   providers: [AdminService, AdminAuditInterceptor],
-  exports: [AdminService],
+  exports: [AdminService, AdminAuditInterceptor],
 })
 export class AdminModule {}

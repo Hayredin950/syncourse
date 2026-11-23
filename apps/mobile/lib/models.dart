@@ -375,6 +375,8 @@ class UserProfile {
   final String? planExpiresAt, telegramUsername;
   final bool telegramLinked;
   final DateTime memberSince;
+  final DateTime? onboardedAt;
+  final List<String> interests;
   final Map<String, int> stats;
   final bool isStaff, isVerified, hasGoogle, hasPassword;
   final Map<String, dynamic>? pendingPayment;
@@ -394,6 +396,8 @@ class UserProfile {
         telegramLinked = j['telegramLinked'] == true,
         memberSince = DateTime.tryParse(j['memberSince'] as String? ?? '') ??
             DateTime.now(),
+        onboardedAt = DateTime.tryParse(j['onboardedAt'] as String? ?? ''),
+        interests = ((j['interests'] as List?) ?? []).map((e) => '$e').toList(),
         stats = ((j['stats'] as Map<String, dynamic>?) ?? {})
             .map((k, v) => MapEntry(k, (v as num).toInt())),
         isStaff = j['isStaff'] as bool? ?? false,

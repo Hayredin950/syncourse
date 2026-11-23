@@ -32,6 +32,7 @@ export default function TelegramConnectPrompt() {
 
   const eligible =
     Boolean(token && user) &&
+    Boolean(user?.onboardedAt) &&
     !user?.telegramLinked &&
     !user?.telegramUsername &&
     !pathname?.startsWith("/auth") &&

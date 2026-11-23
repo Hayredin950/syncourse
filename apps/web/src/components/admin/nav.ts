@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutDashboard,
   LifeBuoy,
+  Megaphone,
   Scale,
   ScrollText,
   Send,
@@ -120,6 +121,18 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         keywords: "bot files link import unlink broadcast channel zip connect pair download",
       },
       { href: "/admin/activity", label: "Activity log", icon: ScrollText, keywords: "audit history events trail" },
+      {
+        href: "/admin/updates",
+        label: "Release notes",
+        icon: Megaphone,
+        keywords: "whats new updates changelog version release notes shipped",
+      },
+      {
+        href: "/admin/promotions",
+        label: "Promotions & ads",
+        icon: Megaphone,
+        keywords: "banner house ad promo campaign schedule frequency placement",
+      },
       {
         href: "/admin/audit",
         label: "Admin audit",

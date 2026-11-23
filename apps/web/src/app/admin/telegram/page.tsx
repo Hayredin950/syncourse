@@ -38,11 +38,28 @@ export default function AdminTelegramPage() {
   const toast = useAdminToast();
   const [data, setData] = useState<AdminTelegramConsole | null>(null);
   const [error, setError] = useState("");
+  const [postingGuide, setPostingGuide] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState("");
   const [scanResult, setScanResult] = useState("");
   const [guard, setGuard] = useState<AdminGuardSummary | null>(null);
   const [guardNote, setGuardNote] = useState("");
+
+  const postChannelGuide = async () => {
+    setPostingGuide(true);
+    try {
+      const res = await post<{ posted: boolean; pinned: boolean; reason?: string }>("/admin/channel/welcome");
+      if (res.posted) {
+        toast.success(res.pinned ? "Channel guide posted and pinned" : "Channel guide posted (pin it manually)");
+      } else {
+        toast.error(res.reason ?? "Telegram did not accept the post");
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not post the channel guide");
+    } finally {
+      setPostingGuide(false);
+    }
+  };
 
   const load = useCallback(() => {
     // Clearing first matters for the retry button: the error branch renders on a
@@ -136,6 +153,14 @@ export default function AdminTelegramPage() {
         <div className="admin-page-head__actions">
           <button type="button" className="admin-btn admin-btn--ghost" onClick={load}>
             <RefreshCw size={13} /> Refresh
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn--primary"
+            onClick={() => void postChannelGuide()}
+            disabled={postingGuide}
+          >
+            <Megaphone size={13} /> {postingGuide ? "Posting…" : "Post channel guide"}
           </button>
         </div>
       </div>

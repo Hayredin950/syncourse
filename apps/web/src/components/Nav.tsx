@@ -26,6 +26,7 @@ import { useAuth } from "@/lib/auth";
 import { get } from "@/lib/api";
 import { Wordmark } from "@/components/Wordmark";
 import { APP_WEB_URL } from "@/lib/apps";
+import NotificationBell from "@/components/NotificationBell";
 
 /** The slice of /search the type-ahead needs; cards and bodies stay on the page. */
 interface QuickResults {
@@ -307,6 +308,7 @@ export function TopNav() {
         </div>
 
         <nav className="nav-links" aria-label="Primary">
+          <NotificationBell />
           <Link
             href="/assistant"
             aria-label="Ask the study assistant"
@@ -394,6 +396,9 @@ export function TopNav() {
                   <Link href="/premium" className="me-dropdown__item" onClick={closeMe}>
                     <Crown size={16} strokeWidth={1.8} /> Subscription
                   </Link>
+                  <Link href="/updates" className="me-dropdown__item" onClick={closeMe}>
+                    <Sparkles size={16} strokeWidth={1.8} /> What&apos;s new
+                  </Link>
                   <div className="me-dropdown__sep" />
                   <button
                     type="button"
@@ -449,6 +454,7 @@ export function MobileHeader({ title }: { title?: string }) {
         {title && title !== "Syncourse" ? <span className="mobile-page-title">{title}</span> : <Wordmark small />}
       </Link>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <NotificationBell compact />
         <Link href="/assistant" className="icon-btn icon-btn--ask" aria-label="Ask the study assistant" title="Ask the study assistant">
           <Sparkles size={19} strokeWidth={1.8} />
         </Link>
@@ -533,7 +539,8 @@ export function Footer() {
         <div className="mono">SUPPORT</div>
         <div>
           <Link href="/support">Contact support</Link> · <Link href="/legal/terms">Terms</Link> ·{" "}
-          <Link href="/legal/privacy">Privacy</Link> · <Link href="/legal/refund">Refunds</Link>
+          <Link href="/legal/privacy">Privacy</Link> · <Link href="/legal/refund">Refunds</Link> ·{" "}
+          <Link href="/updates">What&apos;s new</Link>
         </div>
       </div>
     </footer>

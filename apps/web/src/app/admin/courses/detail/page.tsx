@@ -12,10 +12,12 @@ import {
   ExternalLink,
   FileText,
   Layers,
+  Megaphone,
   Pencil,
+  Send,
   Star,
 } from "lucide-react";
-import { del, get } from "@/lib/api";
+import { del, get, post } from "@/lib/api";
 import type { AdminCourseDetail, AdminCourseRow, AdminReviewRow } from "@/lib/types";
 import { formatDate, plural } from "@/lib/format";
 import { relativeTime } from "@/lib/metrics";
@@ -50,6 +52,7 @@ function CourseDetail() {
   const [reviews, setReviews] = useState<AdminReviewRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [publishing, setPublishing] = useState<"announce" | "channel" | null>(null);
 
   const load = useCallback(() => {
     if (!slug) return;
@@ -73,6 +76,33 @@ function CourseDetail() {
     () => (course?.sections ?? []).reduce((a, s) => a + s.lessons.length, 0),
     [course],
   );
+
+  const announce = async () => {
+    if (!slug) return;
+    setPublishing("announce");
+    try {
+      const res = await post<{ notified: number }>(`/admin/courses/${slug}/announce`);
+      toast.success(`Sent to ${res.notified.toLocaleString("en-US")} reader${res.notified === 1 ? "" : "s"}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not send that notification");
+    } finally {
+      setPublishing(null);
+    }
+  };
+
+  const publishToChannel = async () => {
+    if (!slug) return;
+    setPublishing("channel");
+    try {
+      const res = await post<{ posted: boolean; reason?: string }>(`/admin/courses/${slug}/channel`);
+      if (res.posted) toast.success("Posted to the channel");
+      else toast.error(res.reason ?? "Telegram did not accept the post");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not post to the channel");
+    } finally {
+      setPublishing(null);
+    }
+  };
 
   const remove = async () => {
     if (!slug) return;
@@ -165,6 +195,22 @@ function CourseDetail() {
           </div>
         </div>
         <div className="admin-page-head__actions">
+          <button
+            type="button"
+            className="admin-btn admin-btn--ghost"
+            onClick={() => void announce()}
+            disabled={publishing !== null}
+          >
+            <Megaphone size={13} /> Announce
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn--ghost"
+            onClick={() => void publishToChannel()}
+            disabled={publishing !== null}
+          >
+            <Send size={13} /> {publishing === "channel" ? "Posting…" : "Post to channel"}
+          </button>
           <Link href={`/courses/${course.slug}`} className="admin-btn admin-btn--ghost">
             <ExternalLink size={13} /> View on site
           </Link>

@@ -28,6 +28,8 @@ import { TelegramModule } from './telegram/telegram.module';
 import { TelegramIngestModule } from './telegram-ingest/telegram-ingest.module';
 import { ProgressModule } from './progress/progress.module';
 import { SupportModule } from './support/support.module';
+import { UpdatesModule } from './updates/updates.module';
+import { PromotionsModule } from './promotions/promotions.module';
 
 @Module({
   imports: [
@@ -57,6 +59,8 @@ import { SupportModule } from './support/support.module';
     TelegramIngestModule,
     ProgressModule,
     SupportModule,
+    UpdatesModule,
+    PromotionsModule,
   ],
   controllers: [AppController],
   providers: [

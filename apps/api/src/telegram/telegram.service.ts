@@ -788,7 +788,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     switch (command) {
       case '/start': {
         const payload = arg.replace(/^@\w+\s*/, '');
-        if (payload.startsWith('dlf_')) {
+        if (payload.startsWith('view_')) {
+          // A channel post's "Open in bot" button lands here: the reader sees
+          // the same card the channel advertised, with download buttons.
+          await this.sendCourseCard(chatId, payload.slice(5), threadId, undefined, fromId);
+        } else if (payload.startsWith('dlf_')) {
           await this.sendLinkedFile(chatId, payload.slice(4), 'file', threadId);
         } else if (payload.startsWith('dlmod_')) {
           await this.sendLinkedFile(chatId, payload.slice(6), 'module', threadId);
@@ -1871,6 +1875,163 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
     else await this.sendRich(chatId, html, threadId, kb);
+  }
+
+  /**
+   * Post one course to the public channel in the house template.
+   *
+   * A channel post is a promise that the pack is ready: every linked file must
+   * be settled first. `pending`, `flagged`, `failed`, `too-large` and
+   * `unsupported` are refused here, so the channel never advertises a download
+   * the bot will hold back.
+   */
+  async publishCourseToChannel(
+    slug: string,
+  ): Promise<{ posted: boolean; reason?: string; messageId?: number }> {
+    const course = await this.prisma.course.findUnique({
+      where: { slug },
+      include: {
+        telegramFiles: true,
+        tags: true,
+        categories: { include: { category: true } },
+        level: true,
+        lecturers: { include: { lecturer: true }, orderBy: { orderIndex: 'asc' } },
+      },
+    });
+    if (!course || course.deletedAt) return { posted: false, reason: 'Course not found' };
+    if (course.telegramFiles.length === 0) {
+      return { posted: false, reason: 'No files are linked to this course yet' };
+    }
+    const settled = new Set(['clean', 'cleaned', 'media-only']);
+    const held = course.telegramFiles.filter((f) => !settled.has(f.scanStatus));
+    if (held.length) {
+      return {
+        posted: false,
+        reason: `${held.length} file(s) are not settled yet (${[...new Set(held.map((f) => f.scanStatus))].join(', ')})`,
+      };
+    }
+
+    const rating =
+      course.ratingCount > 0
+        ? `⭐ <b>${course.ratingAvg.toFixed(1)}</b> / 5 · ${course.ratingCount.toLocaleString('en-US')} rating${course.ratingCount === 1 ? '' : 's'}`
+        : '⭐ <i>Not yet rated</i>';
+    const price = course.isPremium
+      ? `👑 <b>Premium</b>${course.price != null ? ` · ${course.price.toLocaleString('en-US')} ETB` : ''}`
+      : course.price != null
+        ? `💵 <b>${course.price.toLocaleString('en-US')} ETB</b>${
+            course.originalPrice && course.originalPrice > course.price
+              ? ` · <s>${course.originalPrice.toLocaleString('en-US')} ETB</s>`
+              : ''
+          }`
+        : '💵 <b>Free</b>';
+    const hashtags = [
+      ...course.categories.map((cc) => cc.category.name),
+      ...course.tags.map((t) => t.tag),
+      'Syncourse',
+    ]
+      .map((tag) => `#${tag.replace(/[^A-Za-z0-9]+/g, '')}`)
+      .filter((tag) => tag.length > 1)
+      .slice(0, 6)
+      .join(' ');
+    const lecturer = course.lecturers.map((l) => l.lecturer.name).join(', ');
+    const caption =
+      `${DIV}\n` +
+      `🎓 <b>${esc(course.title)}</b>\n` +
+      `${DIV}\n\n` +
+      `${esc(course.description.slice(0, 280).replace(/\s+/g, ' ').trim())}\n\n` +
+      `${rating}\n` +
+      `${price}\n` +
+      (lecturer ? `👨‍🏫 ${esc(lecturer)}\n` : '') +
+      `${DIV}\n` +
+      `📥 Open the bot to see the modules and download the files.\n\n` +
+      `${esc(hashtags)}`;
+
+    const bot = `https://t.me/${BOT_USERNAME}`;
+    const kb: KbButton[][] = [
+      [
+        { text: '📥 Open in bot', url: `${bot}?start=view_${course.slug}` },
+        { text: '⬇️ Download', url: `${bot}?start=dl_${course.slug}` },
+      ],
+      [{ text: '🌐 Browse the catalogue', url: `${APP_URL}/browse` }],
+    ];
+    const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const image = course.thumbnailUrl ?? course.bannerUrl;
+    if (image) {
+      const mid = await this.sendPhoto(chat, image, caption, kb);
+      if (mid) return { posted: true, messageId: mid };
+      // A t.me or private URL may not be fetchable by Telegram; the text post
+      // below is still a complete announcement.
+    }
+    const messageId = await this.sendChannelText(chat, caption, kb);
+    return messageId
+      ? { posted: true, messageId }
+      : { posted: false, reason: 'Telegram rejected the post' };
+  }
+
+  /**
+   * Post (and pin) the channel's "How this channel works" explainer.
+   *
+   * The avatar and cover are uploaded once from Telegram's own UI; the Bot API
+   * has no URL-based photo setter. This post is the part a bot can automate.
+   */
+  async publishChannelWelcome(): Promise<{ posted: boolean; pinned: boolean; reason?: string }> {
+    const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const html =
+      `${DIV}\n` +
+      `🎓 <b>How this channel works</b>\n` +
+      `${DIV}\n\n` +
+      `Every post is one course or resource. Tap <b>Open in bot</b> to see its modules, rating and price, then download the files in a direct chat.\n\n` +
+      `• Files are delivered by the bot, never posted here.\n` +
+      `• Premium packs are marked 👑 and need a pass.\n` +
+      `• Ask for anything with /search in the bot.\n` +
+      `• Leaked packs are removed; please report them.\n\n` +
+      `${DIV}\n` +
+      `📣 Channel · @syncourse1\n` +
+      `💬 Community · @syncourse_chat`;
+    const kb: KbButton[][] = [
+      [
+        { text: '📥 Open the bot', url: `https://t.me/${BOT_USERNAME}` },
+        { text: '🌐 Browse', url: `${APP_URL}/browse` },
+      ],
+    ];
+    const messageId = await this.sendChannelText(chat, html, kb);
+    if (!messageId) return { posted: false, pinned: false, reason: 'Telegram rejected the post' };
+    try {
+      const res = await this.api('pinChatMessage', {
+        chat_id: chat,
+        message_id: messageId,
+        disable_notification: true,
+      });
+      const json = (await res.json()) as { ok: boolean; description?: string };
+      return { posted: true, pinned: json.ok, reason: json.ok ? undefined : json.description };
+    } catch (err) {
+      return { posted: true, pinned: false, reason: (err as Error).message };
+    }
+  }
+
+  /** Channel posts have no thread and no per-user navigation row. */
+  private async sendChannelText(chat: string, html: string, keyboard: KbButton[][]): Promise<number | null> {
+    if (!this.enabled) return null;
+    try {
+      const body: Record<string, unknown> = {
+        chat_id: chat,
+        text: html,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      };
+      const safeKb = this.safeKeyboard(keyboard);
+      if (safeKb) body.reply_markup = { inline_keyboard: safeKb };
+      const res = await this.api('sendMessage', body);
+      const json = (await res.json()) as { ok: boolean; description?: string; result?: { message_id?: number } };
+      if (!json.ok) {
+        this.logger.warn(`Channel post rejected (${chat}): ${json.description ?? 'unknown'}`);
+        return null;
+      }
+      return json.result?.message_id ?? null;
+    } catch (err) {
+      this.logger.error(`Channel post failed: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   /** Route wizard button presses (category / level / type / confirm / cancel). */
@@ -5998,7 +6159,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   /** Send a photo with an HTML caption + inline keyboard (course cards).
    *  Returns the message id, or null on failure (caller falls back to text). */
   private async sendPhoto(
-    chatId: number,
+    chatId: number | string,
     photoUrl: string,
     caption: string,
     keyboard?: KbButton[][],
