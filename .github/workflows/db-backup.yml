@@ -1,0 +1,58 @@
+name: db-backup
+
+# A weekly logical dump, kept as a private Actions artifact for seven days.
+#
+# The repository is private, so the artifact is private too, and this stays
+# inside the free tier. It is a safety net, not a second database: restore it
+# into a scratch Neon branch first, never straight over production.
+#
+# Neon runs PostgreSQL 18, so the dump runs in a matching client image instead
+# of the runner's older pg_dump (which refuses to connect to a newer server).
+
+on:
+  schedule:
+    - cron: '30 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the secret is present
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Missing repository secret: DATABASE_URL"
+            exit 1
+          fi
+
+      - name: Dump with a PostgreSQL 18 client
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          mkdir -p backup
+          docker run --rm \
+            -v "$PWD/backup:/backup" \
+            -w /backup \
+            -e DATABASE_URL \
+            postgres:18-alpine \
+            sh -c 'pg_dump --no-owner --no-privileges --format=custom "$DATABASE_URL" -f syncourse.dump'
+          ls -lh backup
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: backup/
+          retention-days: 7
+          if-no-files-found: error

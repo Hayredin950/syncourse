@@ -1,0 +1,18 @@
+# Secret scan configuration.
+#
+# CI runs `gitleaks detect --no-git`, so it only sees the checkout: no local
+# .env files and no build output. These allowlists keep a developer's machine
+# from failing the same scan (and cover the generated folders if a build ran
+# before the scan).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Local secrets and generated files never belong in the repository"
+paths = [
+  '''(?i)(^|/)\.env(\.|$)''',
+  '''(?i)apps/web/(\.next|out)/''',
+  '''(?i)(^|/)node_modules/''',
+  '''(?i)(^|/)dist/''',
+  '''(?i)\.tsbuildinfo$''',
+]

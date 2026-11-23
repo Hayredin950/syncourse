@@ -689,6 +689,42 @@ export class AdminService {
   // ================= Admin console: dashboard + moderation =================
 
   /** Platform overview numbers for the Dashboard. */
+  /**
+   * The console's own audit trail. A derived "activity" feed shows what users
+   * did; this shows what staff changed, including the redacted payload and the
+   * outcome. `q` matches the actor or the route so "who deleted a course" is a
+   * single search.
+   */
+  async auditLog(userId: string, options: { take?: number; q?: string } = {}) {
+    await this.assertStaff(userId);
+    const take = Math.min(200, Math.max(1, Math.trunc(options.take ?? 80)));
+    const q = options.q?.trim();
+    const rows = await this.prisma.adminAuditLog.findMany({
+      where: q
+        ? {
+            OR: [
+              { actor: { contains: q, mode: 'insensitive' } },
+              { path: { contains: q, mode: 'insensitive' } },
+            ],
+          }
+        : undefined,
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      actor: row.actor,
+      method: row.method,
+      path: row.path,
+      status: row.status,
+      ip: row.ip,
+      summary: row.summary,
+      result: row.result,
+      createdAt: row.createdAt,
+    }));
+  }
+
   async stats(userId: string) {
     await this.assertStaff(userId);
     const now = new Date();

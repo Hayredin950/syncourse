@@ -19,7 +19,8 @@ import AdminEmpty from "@/components/admin/AdminEmpty";
  * reviews and payments are the 100 most recent, which the footer says out loud.
  *
  * This is a derived feed, not an audit trail: it shows things users did, not
- * things staff did. A real audit log needs a table on the API side.
+ * things staff did. Staff changes live in `AdminAuditLog` and are shown on
+ * /admin/audit.
  */
 type Kind = "user" | "course" | "review" | "payment";
 
@@ -143,6 +144,11 @@ export default function AdminActivity() {
           <h1>Activity log</h1>
           <p className="page-desc">
             Signups, new courses, reviews and payment submissions on one timeline, newest first.
+            Looking for staff changes?{" "}
+            <Link href="/admin/audit" className="admin-cell-link" style={{ fontWeight: 600 }}>
+              Open the admin audit
+            </Link>
+            .
           </p>
         </div>
       </div>

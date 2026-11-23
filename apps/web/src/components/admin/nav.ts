@@ -14,6 +14,7 @@ import {
   ScrollText,
   Send,
   Settings,
+  ShieldCheck,
   Star,
   Tag,
   Users,
@@ -119,6 +120,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         keywords: "bot files link import unlink broadcast channel zip connect pair download",
       },
       { href: "/admin/activity", label: "Activity log", icon: ScrollText, keywords: "audit history events trail" },
+      {
+        href: "/admin/audit",
+        label: "Admin audit",
+        icon: ShieldCheck,
+        keywords: "staff changes security who deleted edited before after log trail",
+      },
       {
         href: "/admin/legal",
         label: "Legal",

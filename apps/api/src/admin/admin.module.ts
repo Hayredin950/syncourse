@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin.controller';
+import { AdminAuditInterceptor } from './admin-audit.interceptor';
 import { AdminService } from './admin.service';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { TelegramModule } from '../telegram/telegram.module';
@@ -10,7 +11,7 @@ import { SupportModule } from '../support/support.module';
   // console, so the bot's commands and the web share one implementation.
   imports: [CloudinaryModule, TelegramModule, SupportModule],
   controllers: [AdminController],
-  providers: [AdminService],
+  providers: [AdminService, AdminAuditInterceptor],
   exports: [AdminService],
 })
 export class AdminModule {}

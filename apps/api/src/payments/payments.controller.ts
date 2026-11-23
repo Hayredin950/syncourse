@@ -1,11 +1,21 @@
 import { Body, Controller, Get, Headers, Param, Post, Query, Req, Res, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { PaymentsService } from './payments.service';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { Public } from '../common/public.decorator';
 import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+
+/**
+ * Payment endpoints are expensive (a gateway call, a receipt PDF, a DB claim)
+ * and are the first place an attacker probes. Twelve attempts a minute per IP
+ * leaves room for a retry after a network hiccup without allowing a script.
+ * Gift codes get a tighter budget because guessing is the whole attack.
+ */
+const LIMIT_PAYMENT = { default: { limit: 12, ttl: 60_000 } };
+const LIMIT_REDEEM = { default: { limit: 6, ttl: 60_000 } };
 
 class CheckoutDto {
   @IsString()
@@ -66,16 +76,19 @@ export class PaymentsController {
     return this.payments.plans();
   }
 
+  @Throttle(LIMIT_PAYMENT)
   @Post('checkout')
   checkout(@CurrentUser() user: AuthUser, @Body() dto: CheckoutDto) {
     return this.payments.checkout(user.id, dto.planId, dto.method, dto.currency ?? 'ETB');
   }
 
+  @Throttle(LIMIT_PAYMENT)
   @Post('subscriptions/:id/reference')
   submitReference(@Param('id') id: string, @CurrentUser() user: AuthUser, @Body() dto: ReferenceDto) {
     return this.payments.submitReference(user.id, id, dto.reference);
   }
 
+  @Throttle(LIMIT_PAYMENT)
   @Post('subscriptions/:id/verify')
   verify(
     @Param('id') id: string,
@@ -121,6 +134,7 @@ export class PaymentsController {
     return this.payments.perks(user.id);
   }
 
+  @Throttle(LIMIT_REDEEM)
   @Post('redeem')
   redeem(@CurrentUser() user: AuthUser, @Body() dto: RedeemDto) {
     return this.payments.redeem(user.id, dto.code);
@@ -135,12 +149,14 @@ export class PaymentsController {
     return this.payments.tikurConfig();
   }
 
+  @Throttle(LIMIT_PAYMENT)
   @Post('tikur/checkout')
   tikurCheckout(@CurrentUser() user: AuthUser, @Body() dto: TikurCheckoutDto) {
     return this.payments.tikurCheckout(user.id, dto.planId);
   }
 
   /** Submit the receipt; the gateway decides and Premium follows immediately. */
+  @Throttle(LIMIT_PAYMENT)
   @Post('tikur/verify')
   tikurVerify(@CurrentUser() user: AuthUser, @Body() dto: TikurVerifyDto) {
     return this.payments.tikurVerify(user.id, dto.subscriptionId, dto.transactionLink, dto.bank);

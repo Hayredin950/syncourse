@@ -7,10 +7,12 @@ import {
   Patch,
   Post,
   Query,
+  UseInterceptors,
 } from '@nestjs/common';
 import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, ValidateNested, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AdminService, type AdminBatchField, type AdminBatchMode, type AdminBatchSnapshot } from './admin.service';
+import { AdminAuditInterceptor } from './admin-audit.interceptor';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 
@@ -465,12 +467,23 @@ class BatchApplyDto {
 }
 
 @Controller('admin')
+@UseInterceptors(AdminAuditInterceptor)
 export class AdminController {
   constructor(private readonly admin: AdminService) {}
 
   @Get('stats')
   stats(@CurrentUser() user: AuthUser) {
     return this.admin.stats(user.id);
+  }
+
+  /** The console's own audit trail — who changed what, newest first. */
+  @Get('audit')
+  audit(
+    @CurrentUser() user: AuthUser,
+    @Query('take') take?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.admin.auditLog(user.id, { take: take ? Number(take) : undefined, q });
   }
 
   @Get('activity')

@@ -63,16 +63,31 @@ export interface TelegramUpdate {
     reply_to_message?: {
       message_id: number;
       message_thread_id?: number;
+      text?: string;
+      caption?: string;
       document?: { file_id: string; file_name?: string; file_size?: number; mime_type?: string };
       video?: { file_id: string; file_name?: string; file_size?: number };
       audio?: { file_id: string; file_name?: string; file_size?: number };
     };
+    /** Present when the message was forwarded; `channel` is what the watcher flags. */
+    forward_origin?: { type: 'user' | 'chat' | 'channel' | 'hidden_user' };
   };
   callback_query?: {
     id: string;
     from: { id: number; username?: string; first_name?: string };
     data?: string;
     message?: { message_id: number; chat: { id: number; type: string } };
+  };
+  /**
+   * A request to join the linked group while "Approve members" is on. Handling
+   * it here means the bot can welcome the reader and alert the operator instead
+   * of leaving the request sitting in Telegram's UI.
+   */
+  chat_join_request?: {
+    chat: { id: number; title?: string; username?: string };
+    from: { id: number; username?: string; first_name?: string; is_bot?: boolean };
+    date: number;
+    invite_link?: { invite_link?: string };
   };
 }
 
@@ -506,7 +521,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     try {
       const body: Record<string, unknown> = {
         url,
-        allowed_updates: ['message', 'callback_query'],
+        allowed_updates: ['message', 'callback_query', 'chat_join_request'],
       };
       const secret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
       if (secret) body.secret_token = secret;
@@ -589,7 +604,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         this.lastPollAt = new Date();
         const res = await fetch(
           `https://api.telegram.org/bot${this.token}/getUpdates?timeout=25&offset=${offset}&allowed_updates=${encodeURIComponent(
-            JSON.stringify(['message', 'callback_query']),
+            JSON.stringify(['message', 'callback_query', 'chat_join_request']),
           )}`,
         );
         const data = (await res.json()) as { ok: boolean; result?: TelegramUpdate[]; description?: string };
@@ -644,6 +659,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async handleUpdate(update: TelegramUpdate) {
     if (update.callback_query) {
       await this.handleCallback(update.callback_query);
+      return;
+    }
+    if (update.chat_join_request) {
+      await this.handleJoinRequest(update.chat_join_request);
       return;
     }
     const msg = update.message;
@@ -785,6 +804,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           await this.pushNav(fromId, { key: 'home' });
           await this.sendWelcome(chatId, threadId, undefined, fromId);
         }
+        break;
+      }
+      case '/report': {
+        if (msg.chat.type === 'private') {
+          await this.sendText(
+            chatId,
+            'Use /report in the community group, replying to the message you want a moderator to see.',
+            threadId,
+          );
+          break;
+        }
+        const replied = msg.reply_to_message;
+        const who = msg.from?.username ? `@${msg.from.username}` : msg.from?.first_name ?? String(fromId);
+        const about = replied
+          ? `message ${replied.message_id}: ${(replied.text ?? replied.caption ?? 'a file').slice(0, 300)}`
+          : 'no message was replied to';
+        await this.alertAdmins(
+          `🚩 Report in ${msg.chat.title ?? 'the group'}\n\nFrom ${who} (id ${fromId})\nAbout ${about}`,
+        );
+        await this.sendText(chatId, 'Report sent to the moderators. Thank you.', threadId);
         break;
       }
       case '/help':
@@ -943,6 +982,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           else await this.startBroadcastWizard(chatId, fromId, threadId);
         } else {
           await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        }
+        break;
+      case '/lockgroup':
+      case '/unlockgroup':
+        if (!(await this.isAdmin(fromId))) {
+          await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        } else if (msg.chat.type !== 'group' && msg.chat.type !== 'supergroup') {
+          await this.sendText(chatId, 'Use this command inside the community group.', threadId);
+        } else {
+          await this.sendText(chatId, await this.setGroupLock(chatId, command === '/lockgroup'), threadId);
         }
         break;
       case '/stats':
@@ -1282,7 +1331,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `<code>/search</code> — find a course or resource by keyword 🔍\n` +
       `<code>/course-detail</code> — course details card 🎴\n` +
       `<code>/download</code> — get a course file ⚡\n` +
-      `<code>/support</code> — ask the team a question 🆘\n\n` +
+      `<code>/support</code> — ask the team a question 🆘\n` +
+      `<code>/report</code> — in the group, reply to a bad message to flag it 🚩\n\n` +
       `<i>💡 <b>Two ways to use everything:</b> send the command with no args for an <b>interactive</b> walkthrough, or type it all in one line:</i>\n` +
       `<code>/course-detail Complete Machine Learning</code>\n` +
       `<code>/search machine learning</code>\n` +
@@ -1303,6 +1353,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           `<code>/drafts</code> — review courses auto-drafted from the group 📥\n` +
           `<code>/approve &lt;id&gt;</code> / <code>/discard &lt;id&gt;</code> — publish or drop a draft\n` +
           `<code>/broadcast &lt;text&gt;</code> — message all linked users 📢\n` +
+          `<code>/lockgroup</code> / <code>/unlockgroup</code> — stop or allow member files &amp; invite links in the group 🔒\n` +
           `<code>/tickets</code> — the support queue 🆘\n` +
           `<code>/reply &lt;id&gt; &lt;text&gt;</code> — answer a ticket\n` +
           `<code>/stats</code> — platform dashboard 📊\n\n`
@@ -3234,8 +3285,138 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * review card in that topic. The card is the only output of the watcher;
    * files join the draft silently so a 20-part course does not fill the chat.
    */
+  /**
+   * Restrict what ordinary members can post in the group.
+   *
+   * Telegram enforces this itself, so a member cannot upload a pack even if the
+   * bot is offline. Admins are exempt from default permissions, which keeps the
+   * ingest workflow working. `locked=false` restores the usual chat.
+   */
+  private async setGroupLock(chatId: number, locked: boolean): Promise<string> {
+    const media = !locked;
+    try {
+      const res = await this.api('setChatPermissions', {
+        chat_id: chatId,
+        permissions: {
+          can_send_messages: true,
+          can_send_audios: media,
+          can_send_documents: media,
+          can_send_photos: media,
+          can_send_videos: media,
+          can_send_video_notes: media,
+          can_send_voice_notes: media,
+          can_send_polls: media,
+          can_send_other_messages: media,
+          can_add_web_page_previews: media,
+          can_change_info: false,
+          can_invite_users: !locked,
+          can_pin_messages: false,
+        },
+      });
+      const json = (await res.json()) as { ok: boolean; description?: string };
+      if (!json.ok) return `Telegram refused: ${json.description ?? 'unknown error'}`;
+      return locked
+        ? 'Group locked: members can talk, but cannot post files, media, polls, invite links or pins.'
+        : 'Group unlocked: members can post media and invite links again.';
+    } catch (err) {
+      return `Could not change permissions: ${(err as Error).message}`;
+    }
+  }
+
+  /** Tell every configured operator about something that needs a human. */
+  private async alertAdmins(text: string) {
+    const ids = (process.env.TELEGRAM_ADMIN_IDS || '')
+      .split(',')
+      .map((value) => Number(value.trim()))
+      .filter((value) => Number.isFinite(value) && value > 0);
+    for (const id of ids) await this.sendText(id, text);
+  }
+
+  /**
+   * A new request to join the community group.
+   *
+   * The bot approves it, sends the rules in a DM when the reader has started
+   * the bot, and tells the operator. Approving automatically is deliberate: a
+   * request queue nobody watches is a dead end, and the real leak controls are
+   * the file/link moderation below, not a manual click.
+   */
+  private async handleJoinRequest(request: NonNullable<TelegramUpdate['chat_join_request']>) {
+    const name = request.from.username
+      ? `@${request.from.username}`
+      : request.from.first_name || String(request.from.id);
+    try {
+      await this.api('approveChatJoinRequest', {
+        chat_id: request.chat.id,
+        user_id: request.from.id,
+      });
+    } catch (err) {
+      this.logger.warn(`approveChatJoinRequest failed: ${(err as Error).message}`);
+    }
+    await this.sendText(
+      request.from.id,
+      `Welcome to ${request.chat.title ?? 'the Syncourse community'}.\n\n` +
+        'House rules:\n' +
+        '• Courses and files are delivered by this bot in a direct chat — never post a pack in the group.\n' +
+        '• Invite links and ads for other channels are removed automatically.\n' +
+        '• Reply to a message with /report to bring a moderator in.\n\n' +
+        'Ask for any course with /search or /courses.',
+    );
+    await this.alertAdmins(
+      `New group member\n\n${name} (id ${request.from.id}) joined ${request.chat.title ?? 'the group'}.`,
+    );
+  }
+
+  /**
+   * Keep the community group a discussion space, not a second catalogue.
+   *
+   * Admins still post packs to build drafts; everyone else may chat, but a file
+   * or an invite link is removed and reported. Ordinary URLs are only reported,
+   * because sharing an article is not the same as leaking a paid pack. Returns
+   * true when the message was handled (deleted or reported) and must not also
+   * feed the draft watcher.
+   */
+  private async moderateGroupMessage(msg: NonNullable<TelegramUpdate['message']>): Promise<boolean> {
+    const group = msg.chat.type === 'group' || msg.chat.type === 'supergroup';
+    if (!group) return false;
+    const fromId = msg.from?.id;
+    if (!fromId || msg.from?.is_bot) return false;
+    if (await this.isAdmin(fromId)) return false;
+
+    const text = `${msg.text ?? ''}\n${msg.caption ?? ''}`.trim();
+    const doc = msg.document ?? msg.video ?? msg.audio;
+    const invite = /(?:https?:\/\/)?(?:t(?:elegram)?\.me\/(?:\+|joinchat\/)|t\.me\/[A-Za-z0-9_]{4,})/i.test(text);
+    const knownAd = /@(?:udempie|the_coding_space)\b/i.test(text);
+    const forwardedFromChannel = msg.forward_origin?.type === 'channel';
+    const who = msg.from?.username ? `@${msg.from.username}` : msg.from?.first_name ?? String(fromId);
+    const where = msg.chat.title ?? 'the group';
+
+    if (doc || invite || knownAd) {
+      await this.deleteMessage(msg.chat.id, msg.message_id);
+      const why = doc
+        ? 'Files are delivered by the bot in a direct chat, not posted here.'
+        : knownAd
+          ? 'Ads for that channel are not allowed here.'
+          : 'Invite links are not allowed here.';
+      await this.sendText(msg.chat.id, `${who} — ${why} Ask @${BOT_USERNAME} for any course.`, msg.message_thread_id ?? null);
+      await this.alertAdmins(
+        `Group moderation\n\n${who} (id ${fromId}) posted ${
+          doc ? `a file (${doc.file_name ?? 'unnamed'})` : 'a blocked link or ad'
+        } in ${where}.\nDeleted message ${msg.message_id}.`,
+      );
+      return true;
+    }
+
+    if (forwardedFromChannel || /https?:\/\//i.test(text)) {
+      await this.alertAdmins(
+        `Group link watch\n\n${who} (id ${fromId}) shared a link in ${where}:\n${text.slice(0, 400) || '(forwarded post)'}`,
+      );
+    }
+    return false;
+  }
+
   private async observeGroupMessage(msg: NonNullable<TelegramUpdate['message']>) {
     if (msg.forum_topic_created) return;
+    if (await this.moderateGroupMessage(msg)) return;
     const doc = msg.document ?? msg.video ?? msg.audio;
     const photo = msg.photo && msg.photo.length > 0 ? msg.photo[msg.photo.length - 1] : undefined;
     let result;

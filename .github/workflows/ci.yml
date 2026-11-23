@@ -33,6 +33,20 @@ jobs:
       - name: Typecheck Expo app
         run: npx tsc --noEmit -p apps/mobile-expo/tsconfig.json
 
+      # Production dependencies only: a dev-only advisory must not block a
+      # release, and the two shipped apps are what an attacker can reach.
+      - name: Dependency audit
+        run: |
+          npm audit --omit=dev --audit-level=high -w apps/api
+          npm audit --omit=dev --audit-level=high -w apps/web
+
+      # Scans the checkout, not the developer's .env or a previous build.
+      - name: Secret scan
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz \
+            | tar -xz -C /tmp gitleaks
+          /tmp/gitleaks detect --no-git --redact --config .gitleaks.toml
+
       - name: Unit checks
         run: |
           npm run test:plans -w apps/api
@@ -40,6 +54,9 @@ jobs:
           npm run test:guard -w apps/api
           npm run test:payments -w apps/api
           npm run test:parser -w apps/api
+          npm run test:assistant-unit -w apps/api
+          npm run test:premium-expiry -w apps/api
+          npm run test:admin-audit -w apps/api
 
       - name: Build packages, API and web
         run: npm run build

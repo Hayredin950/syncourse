@@ -1,4 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Post } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { SupportService } from './support.service';
 import { Public } from '../common/public.decorator';
@@ -30,6 +31,9 @@ class CreateSupportTicketDto {
  * The public half of support: the contact card every surface renders, and a
  * form that opens a ticket. Reading settings and writing a ticket are public;
  * the inbox and the editor live behind the staff guard in AdminController.
+ *
+ * Five tickets a minute per IP is generous for a person with a problem and
+ * stingy for a script filling the inbox.
  */
 @Controller('support')
 export class SupportController {
@@ -51,6 +55,7 @@ export class SupportController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('tickets')
   async create(@Body() dto: CreateSupportTicketDto, @CurrentUser() user?: AuthUser) {
     const contactEmail = dto.email?.trim() || user?.email || null;
