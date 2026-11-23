@@ -32,6 +32,15 @@ interface FakeSub {
 class FakeDb {
   users = new Map<string, FakeUser>();
   subs = new Map<string, FakeSub>();
+  /** Premium activation writes one in-app receipt; the test asserts on it. */
+  notifications: Record<string, unknown>[] = [];
+
+  notification = {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      this.notifications.push(data);
+      return { id: `note-${this.notifications.length}`, ...data };
+    },
+  };
 
   user = {
     findUnique: async ({ where }: { where: { id: string } }) => this.users.get(where.id) ?? null,
@@ -138,6 +147,10 @@ test('staff approval grants the plan exactly once', async () => {
   assert.equal(reader?.planType, 'premium');
   assert.ok(reader?.planExpiresAt);
   assert.ok(Math.abs(daysAhead(reader.planExpiresAt) - 30) < 0.01);
+  // Premium is already live, so the bell entry is part of the receipt.
+  assert.equal(db.notifications.length, 1);
+  assert.equal(db.notifications[0]?.type, 'payment_approved');
+  assert.equal(db.notifications[0]?.userId, 'reader');
 
   // A second click must not award another month.
   await assert.rejects(
@@ -145,6 +158,8 @@ test('staff approval grants the plan exactly once', async () => {
     (e) => status(e) === 400,
   );
   assert.ok(Math.abs(daysAhead(db.users.get('reader')!.planExpiresAt!) - 30) < 0.01);
+  // A rejected second click must not send a second "Premium is active".
+  assert.equal(db.notifications.length, 1);
 });
 
 test('a replayed webhook acknowledges but does not extend the plan', async () => {

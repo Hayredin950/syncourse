@@ -1326,18 +1326,30 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private async sendHelp(chatId: number, threadId?: number | null, isAdmin = false, editMessageId?: number, userId?: number) {
     const html =
-      `${this.brandHeader('Command Center')}\n\n` +
-      `<b>👤 For everyone</b>\n` +
+      `${this.brandHeader('Help')}\n\n` +
+      // Grouped by what someone is trying to do, not by command name: a reader
+      // who wants a file should not have to know it is called /course-detail.
+      `<b>📚 Find something to learn</b>\n` +
       `${DIV}\n` +
-      `<code>/start</code> — welcome & quick actions\n` +
-      `<code>/courses</code> — browse the catalog (tap a title to download) 📚\n` +
-      `<code>/courselist</code> — pick a course from buttons 🎴\n` +
-      `<code>/search</code> — find a course or resource by keyword 🔍\n` +
-      `<code>/course-detail</code> — course details card 🎴\n` +
-      `<code>/download</code> — get a course file ⚡\n` +
-      `<code>/support</code> — ask the team a question 🆘\n` +
-      `<code>/report</code> — in the group, reply to a bad message to flag it 🚩\n\n` +
-      `<i>💡 <b>Two ways to use everything:</b> send the command with no args for an <b>interactive</b> walkthrough, or type it all in one line:</i>\n` +
+      `<code>/courses</code> — browse everything, newest first\n` +
+      `<code>/courselist</code> — same catalog as tap-friendly cards\n` +
+      `<code>/search</code> — search courses and resources by keyword\n` +
+      `<code>/course-detail</code> — one course's rating, price and files\n\n` +
+      `<b>⬇️ Get the files</b>\n` +
+      `${DIV}\n` +
+      `Tap <b>📥 Download</b> on any course card, or send <code>/download</code>.\n` +
+      `Multi-part packs list each part; <b>Send everything</b> grabs the lot.\n` +
+      `👑 Premium packs show a lock until your plan is active and Telegram is connected.\n\n` +
+      `<b>🆘 Get help</b>\n` +
+      `${DIV}\n` +
+      `<code>/support</code> — message the team; replies arrive in this chat\n` +
+      `<code>/done</code> — close the current conversation when it is solved\n` +
+      `In the group, reply to a bad message with <code>/report</code> to flag it.\n\n` +
+      `<b>⚙️ Your account</b>\n` +
+      `${DIV}\n` +
+      `<code>/start</code> — welcome screen and quick actions\n` +
+      `Connect Telegram from <a href="${APP_URL}/account">your account page</a> to link Premium and downloads.\n\n` +
+      `<i>💡 Commands work two ways: send them bare for a step-by-step walkthrough, or in one line:</i>\n` +
       `<code>/course-detail Complete Machine Learning</code>\n` +
       `<code>/search machine learning</code>\n` +
       `<code>/download Complete Machine Learning</code>\n\n` +
@@ -1691,6 +1703,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const safePage = Math.min(Math.max(page, 0), pages - 1);
     const kb = await this.pickerButtonsFor(safePage);
     kb.push([
+      { text: '🔍 Search', callback_data: 'search' },
       { text: '📚 Catalog', callback_data: 'courses' },
       { text: '🏠 Home', callback_data: 'home' },
     ]);
@@ -1766,11 +1779,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     navRow.push({ text: `📄 ${safePage + 1}/${pages}`, callback_data: 'noop' });
     if (safePage < pages - 1) navRow.push({ text: 'Next ▶️', callback_data: `pg:${safePage + 1}` });
     kb.push(navRow);
+    // Search sits on every list, so a reader never has to type /search.
     kb.push([
+      { text: '🔍 Search', callback_data: 'search' },
       { text: '🏠 Home', callback_data: 'home' },
       { text: '❓ Help', callback_data: 'help' },
-      { text: '🌐 Web app', url: APP_URL },
     ]);
+    kb.push([{ text: '🌐 Web app', url: APP_URL }]);
     if (userId) {
       const nav = await this.navRowFor(userId);
       if (nav.length) kb.push(nav);
@@ -1821,10 +1836,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const totalMb = files.reduce((n, f) => n + (f.fileSizeMb ?? 0), 0);
     const moduleCount = new Set(files.map((f) => f.moduleTitle).filter(Boolean)).size;
     const catNames = course.categories.map((cc) => esc(cc.category.name)).join(', ') || '—';
+    /* The lock has to be readable before the button is tapped. A Premium reader
+       with an active plan sees "unlocked"; everyone else sees the price and
+       where to unlock it, so the download tap is never a surprise. */
+    const premiumAccess = course.isPremium ? await this.canDownloadPremium(chatId) : true;
     const price = course.isPremium
-      ? `🔒 <b>Premium</b>${course.price != null ? ` · $${course.price}` : ''}`
+      ? premiumAccess
+        ? `👑 <b>Premium</b> · ✅ your plan covers this`
+        : `👑 <b>Premium</b>${course.price != null ? ` · ${course.price.toLocaleString('en-US')} ETB` : ''} · 🔒 unlock on the web`
       : course.price != null
-        ? `💵 <b>$${course.price}</b>${course.originalPrice && course.originalPrice > course.price ? ` <s>$${course.originalPrice}</s>` : ''}`
+        ? `💵 <b>${course.price.toLocaleString('en-US')} ETB</b>${course.originalPrice && course.originalPrice > course.price ? ` · <s>${course.originalPrice.toLocaleString('en-US')} ETB</s>` : ''}`
         : '💵 <b>Free</b>';
     const type = TYPE_LABELS[course.contentType] ?? '📘 Course';
     // Courses added through /newcourse are delivered as one ZIP — they have no
@@ -1839,7 +1860,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `${type} · ${course.level ? esc(course.level.name) : 'All levels'}\n` +
       `👨‍🏫 ${esc(lecturerLine(course)) || '—'}\n` +
       `🏷️ ${catNames}\n` +
-      `${stars}${lessons}\n` +
+      `${stars}${lessons}${course.downloadCount > 0 ? ` · ⬇️ ${course.downloadCount.toLocaleString('en-US')}` : ''}\n` +
       `${price}\n` +
       (files.length > 1
         ? `📦 <b>${files.length} files ready</b> · ${fmtSize(totalMb)}${moduleCount > 1 ? ` · ${moduleCount} modules` : ''}`
@@ -1850,7 +1871,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       (course.description ? `${esc(course.description.slice(0, 220))}\n\n` : '') +
       `🔗 <a href="${APP_URL}/courses/${course.slug}">View on the web →</a>`;
     const kb: KbButton[][] = [];
-    if (link) kb.push([{ text: '📥 Download now', callback_data: `dl:${course.id}` }]);
+    if (course.isPremium && !premiumAccess) {
+      kb.push([{ text: '👑 Unlock Premium', url: `${APP_URL}/premium` }]);
+    } else if (link) {
+      kb.push([{ text: '📥 Download now', callback_data: `dl:${course.id}` }]);
+    }
     kb.push([
       { text: '📚 All courses', callback_data: 'courses' },
       { text: '🏠 Home', callback_data: 'home' },
@@ -5346,6 +5371,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       contentType: true,
       thumbnailUrl: true,
       bannerUrl: true,
+      downloadCount: true,
       ...LECTURER_SELECT,
       level: { select: { name: true } },
       categories: { include: { category: { select: { name: true } } } },
