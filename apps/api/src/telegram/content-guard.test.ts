@@ -199,6 +199,25 @@ test('removes the known Cisco and UdemyPie ad sheets even without a promo phrase
   assert.deepEqual(names, ['01 Welcome.mp4', 'lesson.md', 'week-notes.txt']);
 });
 
+test('removes a branding-only LinkedIn Learning icon even with no .url shortcut', () => {
+  const buf = zip({
+    'LinkedIn_Learning.jpg': 'jpeg bytes',
+    '003 TensorFlow Certificate.html':
+      '<html><body>Take the <a href="https://www.tensorflow.org/certificate">exam</a>.</body></html>',
+  });
+  const report = analyzeContent('15 Where To Go From Here.zip', buf, {
+    allowed: ['syncourse'],
+  });
+  assert.equal(report.status, 'flagged');
+  assert.ok(report.removable.includes('LinkedIn_Learning.jpg'));
+  assert.ok(!report.removable.includes('003 TensorFlow Certificate.html'));
+
+  const cleaned = stripContent(buf, report.removable);
+  assert.ok(cleaned);
+  const names = new AdmZip(cleaned!).getEntries().map((e) => e.entryName);
+  assert.deepEqual(names, ['003 TensorFlow Certificate.html']);
+});
+
 test('a corrupt archive is reported, never silently clean', () => {
   const report = analyzeContent('broken.zip', Buffer.from('not a zip at all'), {
     allowed: ['syncourse'],

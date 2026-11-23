@@ -51,6 +51,10 @@ on:
         description: 'Re-open only the packs sitting in the "needs review" queue'
         type: boolean
         default: false
+      reclean:
+        description: 'Re-open packs already marked clean/cleaned with the current rules'
+        type: boolean
+        default: false
       course:
         description: 'Optional course slug to restrict the run'
         required: false
@@ -145,6 +149,7 @@ jobs:
           USER_SESSION: ${{ inputs.user_session }}
           RENAME_SPLIT: ${{ inputs.rename_split }}
           REVIEW_NEEDED: ${{ inputs.review_needed }}
+          RECLEAN: ${{ inputs.reclean }}
         run: |
           # The form's 1900 default is the bot ceiling, not a deliberate bound:
           # when the dedicated session is chosen, lift it to the user ceiling.
@@ -158,6 +163,7 @@ jobs:
           if [ "$PROBE" = "true" ]; then args+=(--probe); fi
           if [ "$RENAME_SPLIT" = "true" ]; then args+=(--rename-split); fi
           if [ "$REVIEW_NEEDED" = "true" ]; then args+=(--review-needed); fi
+          if [ "$RECLEAN" = "true" ]; then args+=(--reclean); fi
           npx tsx apps/api/prisma/large-guard-worker.ts "${args[@]}"
 
       - name: Free disk after the run

@@ -89,6 +89,15 @@ const PROMO_NAME_HINT = /(?:download|more|join|free|visit|read ?me|promo|advert|
  */
 const KNOWN_AD_CHANNELS = new Set(['the_coding_space', 'udemypie']);
 
+/**
+ * Branding images that ship with a packager's ad sheet. The LinkedIn Learning
+ * packs often contain no `.url` shortcut at all — just `LinkedIn_Learning.jpg`
+ * and a placeholder page — so the icon-sibling rule never sees them and the
+ * pack was called clean with the logo still inside.
+ */
+const KNOWN_BRAND_ICON =
+  /(?:^|\/)(?:linkedin[ _-]?learning|udemy[ _-]?pie|the[ _-]?coding[ _-]?space)[^\/]*\.(?:jpe?g|png|gif|webp|bmp|ico)$/i;
+
 export function extOf(name: string): string {
   const clean = name.split('?')[0].split('#')[0];
   const m = clean.match(/\.([A-Za-z0-9]{1,7})$/);
@@ -317,6 +326,18 @@ function dedupe(findings: GuardFinding[], limit = 60): GuardFinding[] {
 
 export function makeReport(findings: GuardFinding[], removable: string[], entries: number): GuardReport {
   const unique = dedupe(findings);
+  // A brand icon or a bare shortcut can be removable without producing a link
+  // finding. Still surface it, otherwise the caller sees "clean" and never
+  // applies the strip.
+  if (unique.length === 0) {
+    for (const entry of removable) {
+      unique.push({
+        kind: 'promo',
+        entry,
+        detail: 'packager branding or ad file',
+      });
+    }
+  }
   return {
     status: unique.length ? 'flagged' : 'clean',
     findings: unique,
@@ -422,6 +443,11 @@ function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
     .filter((entry) => !entry.isDirectory)
     .map((entry) => entry.entryName);
   removable.push(...iconSiblings(removable, names));
+  // Branding images are never course material, even when the matching `.url`
+  // shortcut was already dropped by the packager.
+  for (const name of names) {
+    if (KNOWN_BRAND_ICON.test(name) && !removable.includes(name)) removable.push(name);
+  }
 
   return makeReport(findings, removable, inspected);
 }
