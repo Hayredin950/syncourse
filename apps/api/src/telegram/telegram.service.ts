@@ -792,6 +792,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.sendHelp(chatId, threadId, undefined, undefined, fromId);
         break;
       case '/support':
+        if (msg.chat.type !== 'private') {
+          await this.sendRich(
+            chatId,
+            `${this.brandHeader('Support')}\n\n🔒 Support conversations are private.\n\nOpen a direct chat with me: <a href="https://t.me/${BOT_USERNAME}">@${BOT_USERNAME}</a> and send <code>/support</code> there.`,
+            threadId,
+          );
+          break;
+        }
         await this.pushNav(fromId, { key: 'support' });
         await this.showSupport(chatId, threadId, undefined, fromId);
         break;
@@ -1112,10 +1120,24 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.pushNav(uid, { key: 'help' });
       await this.sendHelp(chatId, undefined, false, msgId, uid);
     } else if (data === 'support') {
-      await this.pushNav(uid, { key: 'support' });
-      await this.showSupport(chatId, undefined, msgId, uid);
+      if (cb.message?.chat.type !== 'private') {
+        await this.sendRich(
+          chatId,
+          `${this.brandHeader('Support')}\n\n🔒 Support conversations are private. Open a direct chat with me: <a href="https://t.me/${BOT_USERNAME}">@${BOT_USERNAME}</a>.`,
+        );
+      } else {
+        await this.pushNav(uid, { key: 'support' });
+        await this.showSupport(chatId, undefined, msgId, uid);
+      }
     } else if (data === 'support:new') {
-      await this.startSupportWizard(chatId, uid, undefined, msgId);
+      if (cb.message?.chat.type !== 'private') {
+        await this.sendRich(
+          chatId,
+          `${this.brandHeader('Support')}\n\n🔒 Support conversations are private. Open a direct chat with me: <a href="https://t.me/${BOT_USERNAME}">@${BOT_USERNAME}</a>.`,
+        );
+      } else {
+        await this.startSupportWizard(chatId, uid, undefined, msgId);
+      }
     } else if (data === 'support:done') {
       await this.clearWizard(uid);
       await this.sendRich(
