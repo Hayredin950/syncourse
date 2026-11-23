@@ -8,6 +8,7 @@ import {
   BarChart3,
   Building2,
   Check,
+  Crown,
   GraduationCap,
   Hash,
   Layers,
@@ -48,6 +49,8 @@ interface FieldSpec {
   modes: Array<{ id: AdminBatchMode; label: string }>;
   /** A list field accepts one value per line. */
   multiline?: boolean;
+  /** A boolean field derives its value from the chosen mode. */
+  boolean?: boolean;
   placeholder: string;
 }
 
@@ -144,6 +147,19 @@ const FIELDS: FieldSpec[] = [
     multiline: true,
     placeholder: "e.g. python\nmachine-learning",
   },
+  {
+    id: "isPremium",
+    label: "Premium access",
+    hint: "Make the selected courses Premium, or lift Premium so they are free. Readers without an active plan stay locked out of Premium files.",
+    icon: <Crown size={17} />,
+    defaultMode: "replace",
+    modes: [
+      { id: "replace", label: "Make Premium" },
+      { id: "remove", label: "Make Free" },
+    ],
+    boolean: true,
+    placeholder: "",
+  },
 ];
 
 function currentValues(course: AdminBatchCourse, field: AdminBatchField): string[] {
@@ -153,6 +169,7 @@ function currentValues(course: AdminBatchCourse, field: AdminBatchField): string
   if (field === "level") return course.level ? [course.level] : [];
   if (field === "prerequisites") return course.prerequisites ? [course.prerequisites] : [];
   if (field === "audience") return course.audience;
+  if (field === "isPremium") return [course.isPremium ? "Premium" : "Free"];
   return course.tags;
 }
 
@@ -250,13 +267,15 @@ export default function AdminBatchPage() {
   };
 
   const apply = async () => {
-    if (!field || !value.trim()) return;
+    if (!field) return;
+    const batchValue = field === "isPremium" ? (mode === "remove" ? "free" : "premium") : value.trim();
+    if (!batchValue) return;
     setApplying(true);
     try {
       const res = await post<AdminBatchResult>("/admin/batch/apply", {
         field,
         mode,
-        value: value.trim(),
+        value: batchValue,
         courseIds: [...selected],
       });
       setResult(res);
@@ -284,7 +303,7 @@ export default function AdminBatchPage() {
 
   // The values that "Add" would actually change; the rest already carry it.
   const alreadyHave = useMemo(() => {
-    if (!field || (mode !== "add" && mode !== "replace")) return 0;
+    if (!field || field === "isPremium" || (mode !== "add" && mode !== "replace")) return 0;
     const wanted = value
       .split(/\r?\n|,/)
       .map((v) => v.trim().toLowerCase())
@@ -302,7 +321,7 @@ export default function AdminBatchPage() {
         <div>
           <h1>Batch edit</h1>
           <p className="page-desc">
-            Apply one fact — a lecturer, publisher, category, level, prerequisite, audience or tag — to many courses.
+            Apply one fact — a lecturer, publisher, category, level, prerequisite, audience, tag or Premium state — to many courses.
             Nothing is saved until you press Apply, and one Undo reverses the whole batch.
           </p>
         </div>
@@ -400,15 +419,17 @@ export default function AdminBatchPage() {
                 aria-label="Search courses"
               />
             </span>
-            <label className="admin-inline" style={{ gap: 6, fontSize: 11.5 }}>
-              <input
-                type="checkbox"
-                className="admin-check"
-                checked={onlyMissing}
-                onChange={(e) => setOnlyMissing(e.target.checked)}
-              />
-              Only courses with no {spec.label.toLowerCase().split(" / ")[0]}
-            </label>
+            {!spec.boolean && (
+              <label className="admin-inline" style={{ gap: 6, fontSize: 11.5 }}>
+                <input
+                  type="checkbox"
+                  className="admin-check"
+                  checked={onlyMissing}
+                  onChange={(e) => setOnlyMissing(e.target.checked)}
+                />
+                Only courses with no {spec.label.toLowerCase().split(" / ")[0]}
+              </label>
+            )}
             <span className="admin-toolbar__count">
               {filtered.length === courses.length ? `${courses.length} total` : `${filtered.length} of ${courses.length}`}
             </span>
@@ -530,7 +551,11 @@ export default function AdminBatchPage() {
               <label className="admin-label" htmlFor="batch-value">
                 {spec.label}
               </label>
-              {spec.multiline ? (
+              {spec.boolean ? (
+                <div className="admin-input" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {mode === "remove" ? "Free — anyone can open it" : "Premium — an active plan is required"}
+                </div>
+              ) : spec.multiline ? (
                 <textarea
                   id="batch-value"
                   className="admin-textarea"
@@ -552,7 +577,7 @@ export default function AdminBatchPage() {
                 />
               )}
               {spec.multiline && <span className="admin-field__hint">One value per line.</span>}
-              {!spec.multiline && (
+              {!spec.multiline && !spec.boolean && (
                 <datalist id={`batch-values-${spec.id}`}>
                   {suggestions(options, spec.id).map((s) => (
                     <option key={s} value={s} />
@@ -564,9 +589,11 @@ export default function AdminBatchPage() {
 
           <div className="admin-card" style={{ background: "var(--adm-raised)", marginBottom: 14 }}>
             <strong style={{ fontSize: 12.5 }}>
-              {mode === "remove"
-                ? `Clear ${spec.label.toLowerCase()} on ${plural(selected.size, "course")}`
-                : `${spec.modes.find((m) => m.id === mode)?.label}: ${value.trim() || "…"}`}
+              {spec.boolean
+                ? `${mode === "remove" ? "Make Free" : "Make Premium"}: ${plural(selected.size, "course")}`
+                : mode === "remove"
+                  ? `Clear ${spec.label.toLowerCase()} on ${plural(selected.size, "course")}`
+                  : `${spec.modes.find((m) => m.id === mode)?.label}: ${value.trim() || "…"}`}
             </strong>
             <p className="page-desc" style={{ margin: "5px 0 0" }}>
               {selectedCourses
@@ -591,7 +618,7 @@ export default function AdminBatchPage() {
             <button
               type="button"
               className="admin-btn admin-btn--primary"
-              disabled={applying || (mode !== "remove" && !value.trim())}
+              disabled={applying || (!spec.boolean && mode !== "remove" && !value.trim())}
               onClick={apply}
             >
               <Check size={13} />{" "}

@@ -4338,19 +4338,37 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       threadId,
       'resource',
     );
-    if (outcome === 'preparing') {
+    if (outcome.status === 'preparing') {
       return this.sendText(
         chatId,
         'This file is being checked for the uploader\'s ads before it goes out. Try again in a few minutes.',
         threadId,
       );
     }
-    if (outcome !== 'sent') {
+    if (outcome.status !== 'sent') {
       return this.sendText(
         chatId,
         'Could not send that file. The bot may have lost access to the source chat — please contact support.',
         threadId,
       );
+    }
+    if (media.resource.isPremium && outcome.messageId && chatId > 0) {
+      const reader = await this.prisma.user
+        .findUnique({ where: { telegramId: BigInt(chatId) }, select: { id: true } })
+        .catch(() => null);
+      if (reader) {
+        await this.prisma.telegramDelivery
+          .create({
+            data: {
+              userId: reader.id,
+              chatId: BigInt(chatId),
+              messageId: BigInt(outcome.messageId),
+              resourceId: media.resource.id,
+              fileName: media.fileName,
+            },
+          })
+          .catch(() => undefined);
+      }
     }
     await this.prisma.resource
       .update({ where: { id: media.resource.id }, data: { downloadCount: { increment: 1 } } })
@@ -4453,8 +4471,24 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         `${DIV}\n` +
         `More at <a href="${APP_URL}/courses/${course.slug}">syncourse.pages.dev</a>`;
       const outcome = await this.sendOneFile(chatId, f, caption, threadId);
-      if (outcome === 'sent') sent++;
-      else if (outcome === 'preparing') preparing++;
+      if (outcome.status === 'sent') {
+        sent++;
+        // Only paid files are tracked: expiry deletes these from the DM while
+        // Telegram still permits it. Free files stay put.
+        if (course.isPremium && reader?.id && outcome.messageId) {
+          await this.prisma.telegramDelivery
+            .create({
+              data: {
+                userId: reader.id,
+                chatId: BigInt(chatId),
+                messageId: BigInt(outcome.messageId),
+                courseId: course.id,
+                fileName: f.fileName ?? null,
+              },
+            })
+            .catch(() => undefined);
+        }
+      } else if (outcome.status === 'preparing') preparing++;
       else this.logger.error(`delivery failed for ${f.fileName} (course ${course.slug})`);
       if (i < files.length - 1) await sleep(1200);
     }
@@ -4508,7 +4542,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     caption: string,
     threadId?: number | null,
     source: 'course' | 'resource' = 'course',
-  ): Promise<'sent' | 'failed' | 'preparing'> {
+  ): Promise<{ status: 'sent' | 'failed' | 'preparing'; messageId?: number }> {
     // A paid pack must never go out with another channel's ads still inside it.
     // Archives the guard has not finished are held back and moved to the front
     // of the cleaning queue; the reader is told to try again shortly.
@@ -4535,7 +4569,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           .update({ where: { id: f.id }, data: { scanPriorityAt: new Date() } })
           .catch(() => undefined);
       }
-      return 'preparing';
+      return { status: 'preparing' };
     }
 
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -4568,10 +4602,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           if (threadId) body.message_thread_id = threadId;
           res = await this.api('forwardMessage', body);
         }
-        const json = (await res.json()) as { ok: boolean; description?: string; parameters?: { retry_after?: number } };
+        const json = (await res.json()) as {
+          ok: boolean;
+          description?: string;
+          parameters?: { retry_after?: number };
+          result?: { message_id?: number };
+        };
         if (json.ok) {
           if (!fileId) await this.sendText(chatId, caption, threadId);
-          return 'sent';
+          return { status: 'sent', messageId: json.result?.message_id };
         }
         const wait = json.parameters?.retry_after;
         if (wait) {
@@ -4580,13 +4619,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           continue;
         }
         this.logger.error(`send failed for ${f.fileName}: ${json.description}`);
-        return 'failed';
+        return { status: 'failed' };
       } catch (err) {
         this.logger.error(`send threw for ${f.fileName}: ${(err as Error).message}`);
         await sleep(1000);
       }
     }
-    return 'failed';
+    return { status: 'failed' };
   }
 
   /**

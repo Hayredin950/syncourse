@@ -412,6 +412,7 @@ model User {
   certificates     Certificate[]
   redemptions      RedeemRedemption[]
   telegramLinkTokens TelegramLinkToken[]
+  telegramDeliveries TelegramDelivery[]
   supportTickets   SupportTicket[]    @relation("supportTickets")
   supportReplies   SupportTicket[]    @relation("supportReplier")
   supportEdits     SupportSetting[]   @relation("supportEditor")
@@ -430,6 +431,25 @@ model TelegramLinkToken {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+}
+
+/// One Premium file the bot delivered into a reader's DM. Expiry uses this to
+/// delete the copy from the chat while Telegram still allows it (bots can only
+/// delete their own messages for 48 hours); access is re-locked separately by
+/// the live plan check.
+model TelegramDelivery {
+  id         String   @id @default(cuid())
+  userId     String
+  chatId     BigInt
+  messageId  BigInt
+  courseId   String?
+  resourceId String?
+  fileName   String?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([chatId])
 }
 
 model Follow {

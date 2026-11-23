@@ -450,7 +450,8 @@ export type AdminBatchField =
   | "level"
   | "prerequisites"
   | "audience"
-  | "tags";
+  | "tags"
+  | "isPremium";
 
 export type AdminBatchMode = "add" | "remove" | "replace";
 
@@ -459,6 +460,7 @@ export interface AdminBatchCourse {
   slug: string;
   title: string;
   contentType: string;
+  isPremium: boolean;
   level: string | null;
   organization: string | null;
   lecturers: string[];
@@ -488,6 +490,7 @@ export interface AdminBatchEntry {
   prerequisites?: string | null;
   audience?: string[];
   tags?: string[];
+  isPremium?: boolean;
 }
 
 export interface AdminBatchSnapshot {

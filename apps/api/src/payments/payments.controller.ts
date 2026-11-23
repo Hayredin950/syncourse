@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query, Req, Res, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { PaymentsService } from './payments.service';
@@ -167,5 +167,21 @@ export class PaymentsController {
     @Body() body?: unknown,
   ) {
     return this.payments.tikurWebhook(req.rawBody, signature, body);
+  }
+
+  /**
+   * Daily maintenance: downgrade lapsed plans, notify the reader and delete the
+   * Premium files Telegram still allows a bot to remove. Protected by a bearer
+   * secret so it cannot be used to mass-edit accounts from a browser.
+   */
+  @Public()
+  @Post('maintenance/premium-expiry')
+  premiumExpiry(@Headers('authorization') authorization?: string) {
+    const secret = (process.env.CRON_SECRET || '').trim();
+    if (!secret) {
+      throw new ServiceUnavailableException('Set CRON_SECRET to run maintenance.');
+    }
+    if (authorization !== `Bearer ${secret}`) throw new UnauthorizedException();
+    return this.payments.expirePremium();
   }
 }

@@ -449,7 +449,7 @@ class AdminSupportStatusDto {
 }
 
 class BatchApplyDto {
-  @IsIn(['lecturer', 'organization', 'category', 'level', 'prerequisites', 'audience', 'tags'])
+  @IsIn(['lecturer', 'organization', 'category', 'level', 'prerequisites', 'audience', 'tags', 'isPremium'])
   field: AdminBatchField;
 
   @IsOptional()

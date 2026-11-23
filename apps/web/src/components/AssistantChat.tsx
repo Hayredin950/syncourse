@@ -609,6 +609,7 @@ export default function AssistantChat({
             key={i}
             turn={turn}
             turnIndex={i}
+            dock={variant === "dock"}
             onConfirm={confirmAction}
             onCancel={cancelAction}
           />
@@ -756,15 +757,18 @@ export default function AssistantChat({
 function AssistantTurn({
   turn,
   turnIndex,
+  dock,
   onConfirm,
   onCancel,
 }: {
   turn: Extract<Turn, { role: "assistant" }>;
   turnIndex: number;
+  /** The floating dock: an inline citation must open the course, not just scroll. */
+  dock?: boolean;
   onConfirm: (turnIndex: number, token: string) => void;
   onCancel: (turnIndex: number) => void;
 }) {
-  if (turn.answer) return <AnswerCard answer={turn.answer} turnIndex={turnIndex} />;
+  if (turn.answer) return <AnswerCard answer={turn.answer} turnIndex={turnIndex} dock={dock} />;
 
   if (turn.action) {
     return (
@@ -834,7 +838,7 @@ function AssistantTurn({
  * turned into links to the matching source, so a claim and its evidence are one
  * gesture apart.
  */
-function AnswerCard({ answer, turnIndex }: { answer: Answer; turnIndex: number }) {
+function AnswerCard({ answer, turnIndex, dock }: { answer: Answer; turnIndex: number; dock?: boolean }) {
   const citationFor = (n: number) => answer.citations.find((c) => c.index === n);
 
   return (
@@ -855,7 +859,7 @@ function AnswerCard({ answer, turnIndex }: { answer: Answer; turnIndex: number }
 
         <div className={pageStyles.answer}>
           {answer.answer.split(/\n{2,}/).map((block, i) => (
-            <p key={i}>{withCitationLinks(block, turnIndex, citationFor)}</p>
+            <p key={i}>{withCitationLinks(block, turnIndex, citationFor, dock)}</p>
           ))}
         </div>
 
@@ -920,6 +924,7 @@ function withCitationLinks(
   text: string,
   turnIndex: number,
   citationFor: (n: number) => Citation | undefined,
+  navigate = false,
 ): ReactNode[] {
   return text.split(/(\[\d{1,2}\])/g).map((part, i) => {
     const match = /^\[(\d{1,2})\]$/.exec(part);
@@ -927,6 +932,16 @@ function withCitationLinks(
     const n = Number(match[1]);
     const citation = citationFor(n);
     if (!citation) return part;
+    // The page can jump to the source card and highlight it. The dock is a
+    // small panel, so the reader expects the course to open — an in-panel jump
+    // looked like nothing happened.
+    if (navigate) {
+      return (
+        <Link key={i} href={citation.url} className={pageStyles.citeRef}>
+          {part}
+        </Link>
+      );
+    }
     return (
       <a key={i} href={`#cite-${turnIndex}-${n}`} className={pageStyles.citeRef}>
         {part}

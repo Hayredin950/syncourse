@@ -3,6 +3,7 @@ import test from 'node:test';
 import { expandKeywords, keywordsOf } from './retrieval/retrieval.service';
 import {
   cleanHistory,
+  fileQueryIn,
   isRecommendationQuestion,
   retrievalQuery,
 } from './assistant.service';
@@ -136,4 +137,38 @@ test('history is trimmed to the prompt budget', () => {
   );
   assert.equal(cleaned.length, 8);
   assert.equal(cleaned.at(-1)?.content, 'question 19');
+});
+
+test('a bracketed file name is read without its brackets', () => {
+  assert.equal(
+    fileQueryIn('where do i find the [10. Milestone Project 1 Supervised Learning - Part 02.zip]'),
+    '10. Milestone Project 1 Supervised Learning - Part 02.zip',
+  );
+  assert.equal(
+    fileQueryIn('where do i find the [10. Milestone Project 1 Supervised Learning - Part 02]'),
+    null,
+    'a bracketed folder name without an extension is not a file',
+  );
+});
+
+test('quoted and bare file names are read', () => {
+  assert.equal(
+    fileQueryIn('Where is 07. Exploring the Interface Further.zip?'),
+    '07. Exploring the Interface Further.zip',
+  );
+  assert.equal(
+    fileQueryIn('open "07. Exploring the Interface Further.zip" please'),
+    '07. Exploring the Interface Further.zip',
+  );
+  assert.equal(
+    fileQueryIn('search for 07. Exploring the Interface Further.zip'),
+    '07. Exploring the Interface Further.zip',
+  );
+});
+
+test('ordinary sentences are not mistaken for file names', () => {
+  assert.equal(fileQueryIn('how do i open a .zip file'), null);
+  assert.equal(fileQueryIn('what is the difference between a full course and a mini-course?'), null);
+  assert.equal(fileQueryIn('can you recommend a Flutter course'), null);
+  assert.equal(fileQueryIn('what is 3.5 stars'), null);
 });

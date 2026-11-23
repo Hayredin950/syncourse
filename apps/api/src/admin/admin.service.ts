@@ -71,7 +71,8 @@ export type AdminBatchField =
   | 'level'
   | 'prerequisites'
   | 'audience'
-  | 'tags';
+  | 'tags'
+  | 'isPremium';
 
 export type AdminBatchMode = 'add' | 'remove' | 'replace';
 
@@ -102,6 +103,7 @@ export interface AdminBatchSnapshot {
     prerequisites?: string | null;
     audience?: string[];
     tags?: string[];
+    isPremium?: boolean;
   }>;
 }
 
@@ -1593,6 +1595,7 @@ export class AdminService {
           slug: true,
           title: true,
           contentType: true,
+          isPremium: true,
           level: { select: { name: true } },
           organization: { select: { name: true } },
           lecturers: { orderBy: { orderIndex: 'asc' }, select: { lecturer: { select: { name: true } } } },
@@ -1620,6 +1623,7 @@ export class AdminService {
         slug: c.slug,
         title: c.title,
         contentType: c.contentType,
+        isPremium: c.isPremium,
         level: c.level?.name ?? null,
         organization: c.organization?.name ?? null,
         lecturers: c.lecturers.map((l) => l.lecturer.name),
@@ -1645,12 +1649,15 @@ export class AdminService {
   async batchApply(userId: string, input: AdminBatchInput) {
     await this.assertStaff(userId);
     const field = input.field;
-    const mode: AdminBatchMode = input.mode ?? (field === 'organization' || field === 'level' ? 'replace' : 'add');
+    const mode: AdminBatchMode = input.mode ?? (field === 'organization' || field === 'level' || field === 'isPremium' ? 'replace' : 'add');
     const courseIds = [...new Set((input.courseIds ?? []).filter(Boolean))];
     if (courseIds.length === 0) throw new BadRequestException('Select at least one course');
     if (courseIds.length > 200) throw new BadRequestException('A batch can change at most 200 courses at once');
 
     const raw = (input.value ?? '').trim();
+    if (field === 'isPremium' && !/^(premium|free|true|false)$/i.test(raw)) {
+      throw new BadRequestException('Premium batches use "premium" or "free"');
+    }
     const values = raw
       .split(/\r?\n|,(?![^(]*\))/)
       .map((v) => v.trim())
@@ -1661,6 +1668,7 @@ export class AdminService {
       where: { id: { in: courseIds }, deletedAt: null },
       select: {
         id: true,
+        isPremium: true,
         lecturerId: true,
         organizationId: true,
         levelId: true,
@@ -1786,6 +1794,12 @@ export class AdminService {
                     ? `${course.prerequisites.trim()}\n\n${raw}`
                     : raw;
             await tx.course.update({ where: { id: course.id }, data: { prerequisites: next } });
+          } else if (field === 'isPremium') {
+            snapshot.entries.push({ courseId: course.id, isPremium: course.isPremium });
+            await tx.course.update({
+              where: { id: course.id },
+              data: { isPremium: !/^(free|false)$/i.test(raw) },
+            });
           } else if (field === 'audience' || field === 'tags') {
             const before =
               field === 'audience' ? course.audience.map((a) => a.audienceTag) : course.tags.map((t) => t.tag);
@@ -1864,6 +1878,11 @@ export class AdminService {
             await tx.course.update({
               where: { id: courseId },
               data: { prerequisites: entry.prerequisites ?? null },
+            });
+          } else if (snapshot.field === 'isPremium') {
+            await tx.course.update({
+              where: { id: courseId },
+              data: { isPremium: entry.isPremium ?? false },
             });
           } else if (snapshot.field === 'audience') {
             await tx.courseAudience.deleteMany({ where: { courseId } });

@@ -15,6 +15,7 @@ import { pdfText } from '../common/pdf-text';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { PLANS, premiumExpiresAt } from './plans';
+import { expirePremium, type PremiumExpiryResult } from './premium-expiry';
 import { TikurPayClient } from './tikurpay.client';
 
 /**
@@ -866,6 +867,11 @@ export class PaymentsService {
     });
 
     return { redeemed: true, already: false, planExpiresAt: result };
+  }
+
+  /** Downgrade lapsed plans and recall what Telegram still lets the bot delete. */
+  async expirePremium(now?: Date): Promise<PremiumExpiryResult> {
+    return expirePremium(this.prisma, { now });
   }
 
   /** What Premium actually unlocks today, plus the optional members' room. */

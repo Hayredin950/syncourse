@@ -571,7 +571,14 @@ class _MediaRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final kind = media['kind'] as String? ?? 'file';
-    final name = media['fileName'] as String? ?? kind;
+    final rawName = (media['fileName'] as String?)?.trim();
+    final caption = (media['caption'] as String?)?.trim();
+    // A video downloaded from a social site is named `ssstwitter.com_…mp4`,
+    // which is noise rather than a title. The resource page uses the editor's
+    // caption, then the generic noun, and never prints the file name.
+    final name = kind == 'video'
+        ? (caption != null && caption.isNotEmpty ? caption : 'Video')
+        : (rawName != null && rawName.isNotEmpty ? rawName : kind);
     final url = media['url'] as String? ?? media['telegramUrl'] as String?;
     return Material(
       color: AppColors.surface,

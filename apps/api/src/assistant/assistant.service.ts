@@ -58,6 +58,64 @@ const MAX_ANSWER_CHARS = 4_000;
 const MAX_HISTORY_TURNS = 8;
 const MAX_HISTORY_CHARS = 1_200;
 
+/** Strip the brackets/quotes a reader wraps around a pasted file name. */
+function trimWrappers(value: string): string {
+  return value
+    .trim()
+    .replace(/^[\[({<"'“”‘’]+/, '')
+    .replace(/[\])}>"'“”‘’]+$/, '')
+    .replace(/[.,;:!?]+$/, '')
+    .trim();
+}
+
+/**
+ * The file name a reader typed, or null.
+ *
+ * Readers paste names in Markdown brackets (`[10. Milestone … .zip]`), quotes,
+ * or in the middle of a sentence. The old parser only handled the last case,
+ * so a bracketed name fell through to the language model, which then answered
+ * with an unrelated course. Bracketed and quoted names are tried first, then a
+ * bare run, and every candidate is normalised the same way.
+ */
+export function fileQueryIn(question: string): string | null {
+  const q = question.replace(/\s+/g, ' ').trim();
+  const candidates: string[] = [];
+
+  for (const match of q.matchAll(/\[([^[\]]{4,180}\.[a-z0-9]{2,6})\]/gi)) {
+    candidates.push(match[1]);
+  }
+  const quoted = q.match(/["“'‘]([^"”'’\n]{4,180}\.[a-z0-9]{2,6})["”'’]/i);
+  if (quoted?.[1]) candidates.push(quoted[1]);
+  const bare = q.match(
+    /((?:[A-Za-z0-9][\w()[\]&+,'’.\-]*\s+){0,12}[A-Za-z0-9][\w()[\]&+,'’.\-]*\.[a-z0-9]{2,6})(?=\s|$|[?"'”\])])/i,
+  );
+  if (bare?.[1]) candidates.push(bare[1]);
+
+  for (const raw of candidates) {
+    let name = trimWrappers(raw)
+      .replace(
+        /^(?:where(?:'s| is| can i find| do i find)?|find|locate|search for|show me|do we have|is there|get|download|open)\s+/i,
+        '',
+      )
+      .trim();
+    name = trimWrappers(name).replace(/\s+/g, ' ');
+    if (name.length < 6) continue;
+    if (!/\.[a-z0-9]{2,6}$/i.test(name)) continue;
+    if (!/[a-z0-9]/i.test(name.slice(0, -4))) continue;
+    return name;
+  }
+  return null;
+}
+
+/** Lowercase, extension-free key used to rank near matches. */
+function fileKey(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\.[a-z0-9]{2,6}$/i, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 export interface ChatTurn {
   role: 'user' | 'assistant';
   content: string;
@@ -318,26 +376,12 @@ export class AssistantService {
   /**
    * The filename a reader typed, or null. Quoted names win; otherwise take the
    * last filename-shaped run and strip the question words around it.
+   *
+   * Exported because the parsing rules are the part that breaks quietly when a
+   * reader wraps the name in Markdown brackets or types a sentence around it.
    */
   private fileNameIn(question: string): string | null {
-    const quoted = question.match(/["“'‘]([^"”'’\n]{3,180}\.[a-z0-9]{2,6})["”'’]/i);
-    let name = quoted?.[1]?.trim() ?? null;
-    if (!name) {
-      const match = question.match(
-        /((?:[A-Za-z0-9][\w()\[\]&+,'’.\-]*\s+){0,10}[A-Za-z0-9][\w()\[\]&+,'’.\-]*\.[a-z0-9]{2,6})(?=\s|$|[?"'”])/i,
-      );
-      name = match?.[1]?.trim() ?? null;
-    }
-    if (!name) return null;
-    name = name
-      .replace(
-        /^(?:where(?:'s| is| can i find| do i find)?|find|locate|search for|show me|do we have|is there|get|download|open)\s+/i,
-        '',
-      )
-      .replace(/[?"'”]+$/, '')
-      .trim();
-    // A sentence ending in a full stop is not a file name.
-    return name.length >= 3 && /\.[a-z0-9]{2,6}$/i.test(name) ? name : null;
+    return fileQueryIn(question);
   }
 
   /** Exact-ish file-name lookup across course packs and resource attachments. */
@@ -345,10 +389,22 @@ export class AssistantService {
     query: string,
     opts: { userId?: string; courseSlug?: string },
   ): Promise<AssistantAnswer | null> {
+    const premium = await this.isPremium(opts.userId);
+    const appUrl = (process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev').replace(/\/$/, '');
+    const cleaned = query.replace(/[\[\](){}]/g, ' ').replace(/\s+/g, ' ').trim();
+    const base = cleaned.replace(/\.[a-z0-9]{2,6}$/i, '').trim();
+    // The stored name may include the extension, the reader may have omitted
+    // it — search for both rather than guessing which one they typed.
+    const needles = Array.from(new Set([cleaned, base].filter((n) => n.length >= 4)));
+    if (needles.length === 0) return null;
+    const nameFilter = needles.map((needle) => ({
+      fileName: { contains: needle, mode: 'insensitive' as const },
+    }));
+
     const [links, media] = await Promise.all([
       this.prisma.telegramCourseLink.findMany({
         where: {
-          fileName: { contains: query, mode: 'insensitive' },
+          OR: nameFilter,
           ...(opts.courseSlug ? { course: { slug: opts.courseSlug } } : {}),
         },
         select: {
@@ -369,12 +425,12 @@ export class AssistantService {
           },
         },
         orderBy: { fileName: 'asc' },
-        take: 6,
+        take: 12,
       }),
       opts.courseSlug
         ? Promise.resolve([])
         : this.prisma.resourceMedia.findMany({
-            where: { fileName: { contains: query, mode: 'insensitive' } },
+            where: { OR: nameFilter },
             select: {
               id: true,
               fileName: true,
@@ -382,19 +438,58 @@ export class AssistantService {
               resource: { select: { id: true, title: true, slug: true, isPremium: true } },
             },
             orderBy: { fileName: 'asc' },
-            take: 4,
+            take: 8,
           }),
     ]);
-    if (links.length === 0 && media.length === 0) return null;
 
-    const premium = await this.isPremium(opts.userId);
-    const appUrl = (process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev').replace(/\/$/, '');
+    // Exact first, then prefix, then anywhere. A short query must not put a
+    // loosely related file above the one the reader named.
+    const wanted = fileKey(cleaned);
+    const rank = (name: string | null) => {
+      const key = fileKey(name ?? '');
+      if (!key) return 4;
+      if (key === wanted) return 0;
+      if (key.startsWith(wanted)) return 1;
+      if (key.includes(wanted)) return 2;
+      return 3;
+    };
+    const byName = <T extends { fileName: string | null }>(rows: T[]) =>
+      rows
+        .sort(
+          (a, b) =>
+            rank(a.fileName) - rank(b.fileName) ||
+            (a.fileName ?? '').length - (b.fileName ?? '').length,
+        )
+        .slice(0, 6);
+    const rankedLinks = byName(links);
+    const rankedMedia = byName(media).slice(0, 4);
+
+    if (rankedLinks.length === 0 && rankedMedia.length === 0) {
+      // A named file that is not in the catalogue is a real answer. Sending the
+      // question to the model produced an unrelated course, which read as a
+      // broken lookup.
+      return {
+        answer:
+          `I couldn’t find “${cleaned}” in the catalogue. ` +
+          'Course files are delivered by @syncourse_bot in Telegram, and this file is not in the list the site has published. ' +
+          `Search the whole catalogue at ${appUrl}/search, or ask the bot with /search.`,
+        scope: 'catalogue',
+        mode: 'extractive',
+        provider: null,
+        model: null,
+        notice: null,
+        citations: [],
+        courses: [],
+        premiumActive: premium,
+      };
+    }
+
     const citations: AssistantCitation[] = [];
     const courses: AssistantAnswer['courses'] = [];
     const lines: string[] = [];
 
     const held = new Set(['pending', 'processing', 'flagged', 'failed', 'too-large', 'unsupported']);
-    for (const link of links) {
+    for (const link of rankedLinks) {
       const locked = link.course.isPremium && !premium;
       const size = link.fileSizeMb ? ` (${Math.round(link.fileSizeMb)} MB)` : '';
       lines.push(
@@ -431,7 +526,7 @@ export class AssistantService {
       }
     }
 
-    for (const item of media) {
+    for (const item of rankedMedia) {
       const locked = item.resource.isPremium && !premium;
       const size = item.fileSizeMb ? ` (${Math.round(item.fileSizeMb)} MB)` : '';
       lines.push(
@@ -453,9 +548,9 @@ export class AssistantService {
     }
 
     const intro =
-      links.length + media.length === 1
-        ? `I found “${links[0]?.fileName ?? media[0]?.fileName ?? query}”.`
-        : `I found ${links.length + media.length} files matching “${query}”.`;
+      rankedLinks.length + rankedMedia.length === 1
+        ? `I found “${rankedLinks[0]?.fileName ?? rankedMedia[0]?.fileName ?? query}”.`
+        : `I found ${rankedLinks.length + rankedMedia.length} files matching “${query}”.`;
 
     return {
       answer: [intro, ...lines].join('\n\n'),
