@@ -783,6 +783,15 @@ async function reclaimStale(): Promise<number> {
 async function claimBatch(args: Args, take: number, freshOnly: boolean): Promise<LinkRow[]> {
   if (take <= 0) return [];
   const freshSince = new Date(Date.now() - FRESH_MS);
+  // `--reclean` and `--review-needed` re-open rows the normal queue no longer
+  // selects. The dry-run query already knew this; the claim must use the same
+  // predicate or a real run quietly scans the pending backlog instead.
+  const selective = args.reclean || args.reviewNeeded;
+  const statusFilter = args.reviewNeeded
+    ? Prisma.sql`c."reviewNeeded" = true`
+    : args.reclean
+      ? Prisma.sql`c."scanStatus" IN ('clean', 'cleaned')`
+      : Prisma.sql`c."scanStatus" IN ('pending', 'too-large', 'failed')`;
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     UPDATE "TelegramCourseLink" AS l
     SET "scanStatus" = 'processing', "scannedAt" = now()
@@ -790,19 +799,21 @@ async function claimBatch(args: Args, take: number, freshOnly: boolean): Promise
       SELECT c."id"
       FROM "TelegramCourseLink" c
       ${args.course ? Prisma.sql`JOIN "Course" co ON co."id" = c."courseId"` : Prisma.empty}
-      WHERE c."scanStatus" IN ('pending', 'too-large', 'failed')
+      WHERE ${statusFilter}
         AND c."fileSizeMb" >= ${args.minMb}
         AND c."fileSizeMb" <= ${args.maxMb}
         ${args.course ? Prisma.sql`AND co."slug" = ${args.course}` : Prisma.empty}
         ${
-          freshOnly
-            ? Prisma.sql`AND c."createdAt" >= ${freshSince}`
-            : Prisma.sql`AND c."createdAt" < ${freshSince}`
+          selective
+            ? Prisma.empty
+            : freshOnly
+              ? Prisma.sql`AND c."createdAt" >= ${freshSince}`
+              : Prisma.sql`AND c."createdAt" < ${freshSince}`
         }
       ORDER BY ${
-        freshOnly
-          ? Prisma.sql`c."createdAt" DESC`
-          : Prisma.sql`c."scanPriorityAt" DESC NULLS LAST, c."fileSizeMb" ASC, c."createdAt" ASC`
+        selective || !freshOnly
+          ? Prisma.sql`c."scanPriorityAt" DESC NULLS LAST, c."fileSizeMb" ASC, c."createdAt" ASC`
+          : Prisma.sql`c."createdAt" DESC`
       }
       LIMIT ${take}
       FOR UPDATE SKIP LOCKED
