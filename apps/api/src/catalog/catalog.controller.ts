@@ -40,6 +40,7 @@ export class CatalogController {
     @Query('contentType') contentType?: string,
     @Query('organization') organization?: string,
     @Query('lecturer') lecturer?: string,
+    @Query('premium') premium?: string,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
   ) {
@@ -52,6 +53,7 @@ export class CatalogController {
       contentType,
       organization,
       lecturer,
+      premium,
       limit: limit ? Number(limit) : undefined,
       offset: offset ? Number(offset) : undefined,
     }, user?.id);

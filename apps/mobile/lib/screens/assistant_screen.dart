@@ -446,8 +446,12 @@ class _TurnView extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           GestureDetector(
-                            onTap: () => Navigator.pushNamed(
-                                context, '/courses/${c.courseSlug}'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: c.courseSlug.isEmpty
+                                ? null
+                                : () => Navigator.of(context,
+                                        rootNavigator: true)
+                                    .pushNamed('/courses/${c.courseSlug}'),
                             child: Text(c.courseTitle,
                                 style: const TextStyle(
                                     fontSize: 12,
@@ -487,7 +491,9 @@ class _TurnView extends StatelessWidget {
             const SizedBox(height: 6),
             for (final c in a.courses)
               GestureDetector(
-                onTap: () => Navigator.pushNamed(context, '/courses/${c.slug}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(context, rootNavigator: true)
+                    .pushNamed('/courses/${c.slug}'),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Row(

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { TopNav, Footer, BottomNav } from "@/components/Nav";
 import AssistantDock from "@/components/AssistantDock";
 import LegalConsent from "@/components/LegalConsent";
+import TelegramConnectPrompt from "@/components/TelegramConnectPrompt";
 
 export default function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -54,6 +55,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       {!isAdmin && <Footer />}
       {!isAdmin && <BottomNav />}
       {!isAdmin && !isAssistant && !isAuth && <AssistantDock />}
+      {!isAdmin && !isAuth && <TelegramConnectPrompt />}
       <LegalConsent />
     </div>
   );

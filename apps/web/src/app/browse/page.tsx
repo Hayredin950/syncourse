@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BookOpen, Filter, LayoutGrid, Search, SlidersHorizontal, Zap } from "lucide-react";
+import { BookOpen, Crown, Filter, LayoutGrid, Search, SlidersHorizontal, Zap } from "lucide-react";
 import { get } from "@/lib/api";
 import { plural } from "@/lib/format";
 import type { CourseSummary } from "@/lib/types";
@@ -68,10 +68,11 @@ function BrowseInner() {
   const type = params.get("type") ?? "";
   const organization = params.get("organization") ?? "";
   const lecturer = params.get("lecturer") ?? "";
+  const premium = params.get("premium") ?? "";
 
   /** The filter combination the visible list belongs to. `loadMore` captures it
       and refuses to append a page that was requested under a different one. */
-  const filtersKey = [category, level, sort, minRating, type, organization, lecturer, search].join("|");
+  const filtersKey = [category, level, sort, minRating, type, organization, lecturer, premium, search].join("|");
   const filtersKeyRef = useRef(filtersKey);
 
   useEffect(() => {
@@ -79,7 +80,7 @@ function BrowseInner() {
   }, []);
 
   useEffect(() => {
-    filtersKeyRef.current = [category, level, sort, minRating, type, organization, lecturer, search].join("|");
+    filtersKeyRef.current = [category, level, sort, minRating, type, organization, lecturer, premium, search].join("|");
     setLoading(true);
     setFailed(false);
     setMoreFailed(false);
@@ -92,6 +93,7 @@ function BrowseInner() {
     if (type) qs.set("contentType", type);
     if (organization) qs.set("organization", organization);
     if (lecturer) qs.set("lecturer", lecturer);
+    if (premium) qs.set("premium", premium);
     if (search) qs.set("q", search);
     qs.set("limit", String(BROWSE_PAGE));
     qs.set("offset", "0");
@@ -115,7 +117,7 @@ function BrowseInner() {
     return () => {
       cancelled = true;
     };
-  }, [category, level, sort, minRating, type, organization, lecturer, search, retry]);
+  }, [category, level, sort, minRating, type, organization, lecturer, premium, search, retry]);
 
   /**
    * The page used to request 60 and call that the catalogue. Anything past the
@@ -124,7 +126,7 @@ function BrowseInner() {
    */
   const loadMore = () => {
     if (loading || pageBusy || results.length >= total) return;
-    const key = [category, level, sort, minRating, type, organization, lecturer, search].join("|");
+    const key = [category, level, sort, minRating, type, organization, lecturer, premium, search].join("|");
     const qs = new URLSearchParams();
     if (category) qs.set("category", category);
     if (level) qs.set("level", level);
@@ -133,6 +135,7 @@ function BrowseInner() {
     if (type) qs.set("contentType", type);
     if (organization) qs.set("organization", organization);
     if (lecturer) qs.set("lecturer", lecturer);
+    if (premium) qs.set("premium", premium);
     if (search) qs.set("q", search);
     qs.set("limit", String(BROWSE_PAGE));
     qs.set("offset", String(results.length));
@@ -151,14 +154,14 @@ function BrowseInner() {
   };
 
   const activeFilterCount = useMemo(
-    () => [category, level, minRating, type, organization, lecturer].filter(Boolean).length,
-    [category, level, minRating, type, organization, lecturer],
+    () => [category, level, minRating, type, organization, lecturer, premium].filter(Boolean).length,
+    [category, level, minRating, type, organization, lecturer, premium],
   );
 
   /** Every filter the sheet owns, so "Clear all" is one navigation and not six. */
   const clearFilters = () => {
     const next = new URLSearchParams(params.toString());
-    for (const k of ["category", "level", "minRating", "type", "organization", "lecturer"]) next.delete(k);
+    for (const k of ["category", "level", "minRating", "type", "organization", "lecturer", "premium"]) next.delete(k);
     router.push(next.toString() ? `/browse?${next.toString()}` : "/browse");
   };
 
@@ -171,11 +174,15 @@ function BrowseInner() {
 
   const heading = category
     ? category.replaceAll("-", " ")
-    : type
-      ? `${type}s`
-      : sort === "top-rated"
-        ? "Top rated"
-        : "Courses";
+    : premium === "premium"
+      ? "Premium courses"
+      : premium === "free"
+        ? "Free courses"
+        : type
+          ? `${type}s`
+          : sort === "top-rated"
+            ? "Top rated"
+            : "Courses";
 
   return (
     <main className="page">
@@ -254,6 +261,20 @@ function BrowseInner() {
           ))}
           <button className="badge" onClick={() => setView(view === "grid" ? "list" : "grid")}>
             <SlidersHorizontal size={13} /> {view === "grid" ? "Grid" : "List"}
+          </button>
+          <button
+            className={`badge ${premium === "premium" ? "primary" : ""}`}
+            onClick={() => setParam("premium", premium === "premium" ? "" : "premium")}
+            aria-pressed={premium === "premium"}
+          >
+            <Crown size={12} /> Premium
+          </button>
+          <button
+            className={`badge ${premium === "free" ? "primary" : ""}`}
+            onClick={() => setParam("premium", premium === "free" ? "" : "free")}
+            aria-pressed={premium === "free"}
+          >
+            Free
           </button>
         </div>
       </div>
@@ -335,6 +356,19 @@ function BrowseInner() {
                     {t}
                   </Chip>
                 ))}
+              </div>
+            </FilterGroup>
+
+            <FilterGroup title="Access">
+              <div className="pills">
+                <Chip active={!premium} onClick={() => setParam("premium", "")}>All</Chip>
+                <Chip active={premium === "premium"} onClick={() => setParam("premium", premium === "premium" ? "" : "premium")}>
+                  <Crown size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
+                  Premium
+                </Chip>
+                <Chip active={premium === "free"} onClick={() => setParam("premium", premium === "free" ? "" : "free")}>
+                  Free
+                </Chip>
               </div>
             </FilterGroup>
 

@@ -93,6 +93,20 @@ export class ProgressService {
       if (!file) throw new NotFoundException('That module is not part of this course.');
 
       if (completed) {
+        // Progress is a record of what the reader actually has. Marking before
+        // downloading made the bar and the certificate meaningless; the bot and
+        // the app both write a DownloadEvent when a file is delivered.
+        const downloaded = await this.prisma.downloadEvent.count({
+          where: { userId, courseId: course.id },
+        });
+        if (downloaded === 0) {
+          throw new BadRequestException(
+            'Download this course first — progress starts once the files are in your library.',
+          );
+        }
+        if (course.isPremium && !(await this.isPremium(userId))) {
+          throw new ForbiddenException('This course is part of Premium');
+        }
         await this.prisma.courseFileProgress.upsert({
           where: { userId_courseFileId: { userId, courseFileId: unitId } },
           create: { userId, courseFileId: unitId, courseId: course.id },
@@ -203,6 +217,15 @@ export class ProgressService {
     const completed = units.filter((u) => completedIds.has(u.id)).length;
     const pct = total === 0 ? 0 : Math.round((completed / total) * 100);
     const premiumActive = await this.isPremium(userId);
+    // Archive progress can only be marked after the reader has actually taken
+    // the course. A lesson-mode course is watched in place, so its download
+    // event is not a prerequisite.
+    const downloaded =
+      userId && unitType === 'file'
+        ? (await this.prisma.downloadEvent.count({
+            where: { userId, courseId: course.id },
+          })) > 0
+        : false;
     const certificate = userId ? course.certificates?.[0] ?? null : null;
 
     return {
@@ -215,6 +238,7 @@ export class ProgressService {
       completed,
       pct,
       premiumActive,
+      downloaded,
       earlyAccessUntil: isEarlyAccess(course.publishedAt)
         ? earlyAccessUntil(course.publishedAt)?.toISOString() ?? null
         : null,

@@ -38,6 +38,8 @@
  *   --in-memory-mb   ZIPs up to this size are opened with AdmZip (default 512)
  *   --clean          remove flagged ad entries and re-upload the cleaned ZIP
  *   --force          re-process files already scanned
+ *   --reclean        re-open packs already marked clean/cleaned with current rules
+ *   --review-needed  re-open only the packs in the "needs review" queue
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import { TelegramClient } from 'telegram';
@@ -114,6 +116,10 @@ interface Args {
   probe: boolean;
   clean: boolean;
   force: boolean;
+  /** Re-open packs already called clean/cleaned with the current ad rules. */
+  reclean: boolean;
+  /** Re-open only the packs sitting in the "needs review" queue. */
+  reviewNeeded: boolean;
   limit: number;
   minMb: number;
   maxMb: number;
@@ -147,6 +153,8 @@ function parseArgs(argv: string[]): Args {
     probe: false,
     clean: false,
     force: false,
+    reclean: false,
+    reviewNeeded: false,
     limit: DEFAULT_LIMIT,
     minMb: DEFAULT_MIN_MB,
     maxMb: HARD_MAX_MB,
@@ -166,6 +174,8 @@ function parseArgs(argv: string[]): Args {
       case '--probe': args.probe = true; break;
       case '--clean': args.clean = true; break;
       case '--force': args.force = true; break;
+      case '--reclean': args.reclean = true; break;
+      case '--review-needed': args.reviewNeeded = true; break;
       case '--join-split': args.joinSplit = true; break;
       case '--rename-split': args.renameSplit = true; break;
       case '--user-session': args.userSession = true; break;
@@ -237,10 +247,19 @@ function whereFor(args: Args, take: number, freshOnly = false) {
     where: {
       ...(args.course ? { course: { slug: args.course } } : {}),
       fileSizeMb: { gte: args.minMb, lte: args.maxMb },
-      ...(freshOnly
-        ? { createdAt: { gte: freshSince } }
-        : { createdAt: { lt: freshSince } }),
-      ...(args.force
+      ...(args.reviewNeeded
+        ? // The operator asked us to clear the "needs review" queue: take the
+          // rows the scanner could not settle itself, whatever their status.
+          { reviewNeeded: true }
+        : args.reclean
+          ? // Re-open packs already declared settled. The rules got stricter
+            // (shortcuts to any website, not just t.me), so a `clean` row can
+            // still carry an ad sheet that the old scan ignored.
+            { scanStatus: { in: ['clean', 'cleaned'] } }
+          : freshOnly
+            ? { createdAt: { gte: freshSince } }
+            : { createdAt: { lt: freshSince } }),
+      ...(args.reclean || args.force || args.reviewNeeded
         ? {}
         : { scanStatus: { in: ['pending', 'too-large', 'failed'] } }),
     },

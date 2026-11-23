@@ -238,6 +238,8 @@ export class CatalogService {
     contentType?: string;
     organization?: string;
     lecturer?: string;
+    /** `premium` or `free`; absent means both. */
+    premium?: string;
     limit?: number;
     offset?: number;
   }, userId?: string) {
@@ -250,6 +252,11 @@ export class CatalogService {
     }
     if (filters.contentType) {
       where.contentType = filters.contentType;
+    }
+    if (filters.premium === 'premium') {
+      where.isPremium = true;
+    } else if (filters.premium === 'free') {
+      where.isPremium = false;
     }
     if (filters.organization) {
       where.organization = { slug: filters.organization };

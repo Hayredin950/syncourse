@@ -10,9 +10,11 @@ import {
   BookmarkCheck,
   ChevronDown,
   ChevronRight,
+  Crown,
   Download,
   Heart,
   ListPlus,
+  Lock,
   MessageCircle,
   Pencil,
   Play,
@@ -76,6 +78,7 @@ interface CourseProgress {
   completed: number;
   pct: number;
   premiumActive: boolean;
+  downloaded: boolean;
   certificate: { serial: string; issuedAt: string; verifyUrl: string; pdfUrl: string } | null;
   units: {
     id: string;
@@ -126,6 +129,7 @@ export function CourseDetailView({ slug }: { slug: string }) {
   const [progress, setProgress] = useState<CourseProgress | null>(null);
   const [issuing, setIssuing] = useState(false);
   const [markingUnit, setMarkingUnit] = useState<string | null>(null);
+  const [progressOpen, setProgressOpen] = useState(false);
   // Must be declared above every early return: a hook that only runs once the
   // course has loaded changes the hook count between renders.
   const fileModules = useMemo(() => groupTelegramFiles(course?.telegramFiles ?? []), [course]);
@@ -139,9 +143,28 @@ export function CourseDetailView({ slug }: { slug: string }) {
   );
 
   useEffect(() => {
-    get<CourseProgress>(`/courses/${slug}/progress`)
-      .then(setProgress)
-      .catch(() => undefined);
+    let alive = true;
+    const load = () => {
+      get<CourseProgress>(`/courses/${slug}/progress`)
+        .then((p) => {
+          if (alive) setProgress(p);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    // The download happens in Telegram, in another tab. When the reader comes
+    // back the bot has recorded the delivery, so the Mark buttons can unlock
+    // without a full page reload.
+    const onFocus = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, [slug]);
 
   const toggleUnit = async (unitId: string, done: boolean) => {
@@ -471,6 +494,10 @@ export function CourseDetailView({ slug }: { slug: string }) {
 
   const hue = hueFromString(course.slug);
   const firstLesson = course.sections[0]?.lessons[0];
+  // A Premium pack must be locked everywhere, not only on the hero button: the
+  // course-files section and the download sheet used to expose the same bot
+  // links to every reader, so the server gate was the only thing stopping them.
+  const downloadLocked = course.isPremium && !isPremium;
   const progressWord = progress?.unitLabel === "module" ? "modules" : "lessons";
   const progressOne = progress?.unitLabel === "module" ? "module" : "lesson";
   // Every teacher credited, falling back to the single-lecturer field so the page
@@ -660,128 +687,203 @@ export function CourseDetailView({ slug }: { slug: string }) {
 
           {/* Progress is tracked here, free. The certificate is the Premium
               artefact, and it is only offered once every unit is marked.
-              Archive courses have no lessons, so each Telegram file is a unit. */}
+              Archive courses have no lessons, so each Telegram file is a unit.
+              The summary stays compact; the long module list is opt-in. */}
           {progress && progress.total > 0 && (
             <section className="rail">
               <div className="section-head">
                 <h2>Your progress</h2>
-                <span className="muted mono" style={{ fontSize: 10 }}>
-                  {progress.completed}/{progress.total} {progressWord}
-                </span>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => setProgressOpen((open) => !open)}
+                  aria-expanded={progressOpen}
+                  style={{ fontSize: 12 }}
+                >
+                  {progressOpen ? "Hide details" : "Details"}
+                  <ChevronDown
+                    size={14}
+                    style={{
+                      display: "inline",
+                      verticalAlign: "middle",
+                      marginLeft: 4,
+                      transform: progressOpen ? "rotate(180deg)" : "none",
+                      transition: "transform .18s ease",
+                    }}
+                  />
+                </button>
               </div>
               <div className="dark-panel dark-panel--pad">
-                <div className="h-2 w-full overflow-hidden rounded-full bg-surface-raised">
-                  <div className="h-full bg-accent" style={{ width: `${progress.pct}%` }} />
-                </div>
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <span className="muted" style={{ fontSize: 12 }}>
-                    {progress.pct}% complete
-                    {progress.certificate ? " · certificate earned" : ""}
-                  </span>
-                  {(() => {
-                    const next = progress.lessons.find((l) => !l.completed);
-                    return next ? (
-                      <Link
-                        href={`/courses/${course.slug}/lessons/${next.id}`}
-                        className="btn primary"
-                        style={{ fontSize: 12 }}
-                      >
-                        {progress.completed > 0 ? "Continue learning" : "Start the first lesson"} <ArrowRight size={13} style={{ display: "inline", verticalAlign: "middle" }} />
-                      </Link>
-                    ) : null;
-                  })()}
+                <div className="flex items-center gap-4">
+                  <ProgressRing pct={progress.pct} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                      <strong style={{ fontSize: 24, lineHeight: 1 }}>{progress.pct}%</strong>
+                      <span className="muted mono" style={{ fontSize: 10 }}>
+                        {progress.completed}/{progress.total} {progressWord}
+                      </span>
+                      {progress.certificate && (
+                        <span className="badge" style={{ fontSize: 9 }}>Certificate earned</span>
+                      )}
+                    </div>
+                    <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface-raised">
+                      <div
+                        className="h-full rounded-full bg-accent"
+                        style={{ width: `${progress.pct}%`, transition: "width .3s ease" }}
+                      />
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        {progress.downloaded || progress.unitType !== "file"
+                          ? "Progress is saved to your account"
+                          : "Download the course to unlock marking"}
+                      </span>
+                      {(() => {
+                        const next = progress.lessons.find((l) => !l.completed);
+                        return next ? (
+                          <Link
+                            href={`/courses/${course.slug}/lessons/${next.id}`}
+                            className="btn primary"
+                            style={{ fontSize: 11, padding: "6px 11px" }}
+                          >
+                            {progress.completed > 0 ? "Continue" : "Start"} <ArrowRight size={12} style={{ display: "inline", verticalAlign: "middle" }} />
+                          </Link>
+                        ) : null;
+                      })()}
+                    </div>
+                  </div>
                 </div>
 
-                {/* Archive courses: the visible list of modules to tick off. A
-                    lesson-mode course already lists them in the curriculum. */}
-                {progress.unitType === "file" && (
-                  <div className="mt-4 flex flex-col gap-1.5">
-                    {progress.units.map((u) => (
+                {progress.unitType === "file" && !progress.downloaded && (
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2.5">
+                    <span style={{ fontSize: 12 }}>
+                      <strong>Download first.</strong>{" "}
+                      <span className="muted">Progress can only be marked after the files are delivered to your Telegram.</span>
+                    </span>
+                    {downloadLocked ? (
+                      <Link href="/premium" className="btn primary" style={{ fontSize: 11, padding: "6px 11px" }}>
+                        <Crown size={12} /> Unlock Premium
+                      </Link>
+                    ) : (
                       <button
-                        key={u.id}
                         type="button"
-                        onClick={() => void toggleUnit(u.id, u.completed)}
-                        disabled={markingUnit === u.id}
-                        className="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-left hover:border-accent"
+                        className="btn primary"
+                        onClick={() => setDownloadOpen(true)}
+                        style={{ fontSize: 11, padding: "6px 11px" }}
                       >
-                        <span
-                          aria-hidden
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold ${
-                            u.completed
-                              ? "border-accent bg-accent text-black"
-                              : "border-border text-transparent"
-                          }`}
-                        >
-                          ✓
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-medium text-text">
-                            {u.title}
-                          </span>
-                          <span className="block text-[11px] text-dim">
-                            {u.sectionTitle ? `${u.sectionTitle} · ` : ""}
-                            {u.sizeMb ? `${u.sizeMb} MB · ` : ""}
-                            {u.completed ? "Completed" : "Mark when you have the file"}
-                          </span>
-                        </span>
-                        <span className="shrink-0 text-[11px] font-semibold text-accent">
-                          {markingUnit === u.id ? "Saving…" : u.completed ? "Undo" : "Mark"}
-                        </span>
+                        <Download size={12} /> Download course
                       </button>
-                    ))}
+                    )}
                   </div>
                 )}
 
-                <div className="mt-4 border-t border-border pt-3">
-                  {progress.certificate ? (
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span style={{ fontSize: 13 }}>
-                        <strong>Certificate of completion</strong>{" "}
-                        <span className="muted mono" style={{ fontSize: 10 }}>{progress.certificate.serial}</span>
-                      </span>
-                      <Link href={`/certificates/${progress.certificate.serial}`} className="btn" style={{ fontSize: 12 }}>
-                        View &amp; verify
-                      </Link>
-                      <a
-                        href={`${apiUrl()}/api/certificates/${progress.certificate.serial}/pdf`}
-                        className="btn"
-                        style={{ fontSize: 12 }}
-                      >
-                        Download PDF
-                      </a>
+                {progressOpen && (
+                  <>
+                    {/* Archive courses: the visible list of modules to tick off. A
+                        lesson-mode course already lists them in the curriculum. */}
+                    {progress.unitType === "file" && (
+                      <div className="mt-4 flex flex-col gap-1.5">
+                        {progress.units.map((u) => {
+                          const locked = !u.completed && !progress.downloaded;
+                          return (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => void toggleUnit(u.id, u.completed)}
+                              disabled={markingUnit === u.id || locked}
+                              className="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-left hover:border-accent disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              <span
+                                aria-hidden
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold ${
+                                  u.completed
+                                    ? "border-accent bg-accent text-black"
+                                    : "border-border text-transparent"
+                                }`}
+                              >
+                                ✓
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[13px] font-medium text-text">
+                                  {u.title}
+                                </span>
+                                <span className="block text-[11px] text-dim">
+                                  {u.sectionTitle ? `${u.sectionTitle} · ` : ""}
+                                  {u.sizeMb ? `${u.sizeMb} MB · ` : ""}
+                                  {u.completed
+                                    ? "Completed"
+                                    : locked
+                                      ? "Download first"
+                                      : "Mark when you have the file"}
+                                </span>
+                              </span>
+                              <span className="shrink-0 text-[11px] font-semibold text-accent">
+                                {markingUnit === u.id
+                                  ? "Saving…"
+                                  : u.completed
+                                    ? "Undo"
+                                    : locked
+                                      ? <Lock size={12} aria-label="Download first" />
+                                      : "Mark"}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="mt-4 border-t border-border pt-3">
+                      {progress.certificate ? (
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span style={{ fontSize: 13 }}>
+                            <strong>Certificate of completion</strong>{" "}
+                            <span className="muted mono" style={{ fontSize: 10 }}>{progress.certificate.serial}</span>
+                          </span>
+                          <Link href={`/certificates/${progress.certificate.serial}`} className="btn" style={{ fontSize: 12 }}>
+                            View &amp; verify
+                          </Link>
+                          <a
+                            href={`${apiUrl()}/api/certificates/${progress.certificate.serial}/pdf`}
+                            className="btn"
+                            style={{ fontSize: 12 }}
+                          >
+                            Download PDF
+                          </a>
+                        </div>
+                      ) : progress.completed === progress.total ? (
+                        progress.premiumActive ? (
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <span style={{ fontSize: 13 }}>
+                              Every {progressOne} is done. <strong>Issue your certificate.</strong>
+                            </span>
+                            <button
+                              className="btn primary"
+                              onClick={issueCertificate}
+                              disabled={issuing}
+                              style={{ fontSize: 12 }}
+                            >
+                              {issuing ? "Issuing…" : "Get my certificate"}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <span style={{ fontSize: 13 }}>
+                              Every {progressOne} is done. <strong>Certificates are a Premium feature.</strong>
+                            </span>
+                            <Link href="/premium" className="btn primary" style={{ fontSize: 12 }}>
+                              Unlock certificates
+                            </Link>
+                          </div>
+                        )
+                      ) : (
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          Mark every {progressOne} complete to earn a certificate. Tracking is free; issuing
+                          the certificate is part of Premium.
+                        </span>
+                      )}
                     </div>
-                  ) : progress.completed === progress.total ? (
-                    progress.premiumActive ? (
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <span style={{ fontSize: 13 }}>
-                          Every {progressOne} is done. <strong>Issue your certificate.</strong>
-                        </span>
-                        <button
-                          className="btn primary"
-                          onClick={issueCertificate}
-                          disabled={issuing}
-                          style={{ fontSize: 12 }}
-                        >
-                          {issuing ? "Issuing…" : "Get my certificate"}
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <span style={{ fontSize: 13 }}>
-                          Every {progressOne} is done. <strong>Certificates are a Premium feature.</strong>
-                        </span>
-                        <Link href="/premium" className="btn primary" style={{ fontSize: 12 }}>
-                          Unlock certificates
-                        </Link>
-                      </div>
-                    )
-                  ) : (
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      Mark every {progressOne} complete to earn a certificate. Tracking is free; issuing
-                      the certificate is part of Premium.
-                    </span>
-                  )}
-                </div>
+                  </>
+                )}
               </div>
             </section>
           )}
@@ -867,17 +969,39 @@ export function CourseDetailView({ slug }: { slug: string }) {
             <section className="rail" id="files">
               <div className="section-head">
                 <h2>Course files</h2>
-                <a
-                  className="btn primary files-cta"
-                  href={botLink(`dl_${course.slug}`)}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => setToast("Opening Telegram — the bot will send everything")}
-                >
-                  <Download size={13} /> Download all
-                </a>
+                {downloadLocked ? (
+                  <span className="badge" title="Premium members only">
+                    <Crown size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
+                    Premium
+                  </span>
+                ) : (
+                  <a
+                    className="btn primary files-cta"
+                    href={botLink(`dl_${course.slug}`)}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setToast("Opening Telegram — the bot will send everything")}
+                  >
+                    <Download size={13} /> Download all
+                  </a>
+                )}
               </div>
               <div className="files-panel">
+                {downloadLocked ? (
+                  <div style={{ padding: "22px 18px", textAlign: "center" }}>
+                    <Lock size={26} className="rating" style={{ margin: "0 auto 10px" }} />
+                    <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>These files are part of Premium</h3>
+                    <p className="muted" style={{ fontSize: 13, margin: "0 auto 16px", maxWidth: 420 }}>
+                      {plural(course.telegramFiles.length, "file")} in{" "}
+                      {plural(fileModules.length, "module")} unlock with an active Syncourse Premium plan.
+                      Your progress and saved courses stay free.
+                    </p>
+                    <Link href="/premium" className="btn primary">
+                      <Crown size={14} /> Unlock with Premium
+                    </Link>
+                  </div>
+                ) : (
+                  <>
                 <p className="files-note">
                   Delivered by <strong>@{BOT_USERNAME}</strong> straight to your Telegram chat. Tap a part
                   and only that file is sent — nothing else.
@@ -927,6 +1051,8 @@ export function CourseDetailView({ slug }: { slug: string }) {
                     </div>
                   </div>
                 ))}
+                  </>
+                )}
               </div>
             </section>
           )}
@@ -1057,7 +1183,7 @@ export function CourseDetailView({ slug }: { slug: string }) {
         </section>
       )}
 
-      {downloadOpen && (
+      {downloadOpen && !downloadLocked && (
         /* The tallest dialog on the site — a course with eight modules is a long
            list — so it leans on the panel's pinned header rather than scrolling
            its own title away, and the Telegram row stays at the top where the
@@ -1211,6 +1337,47 @@ function ZapInline() {
     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" style={{ display: "inline", verticalAlign: "middle", marginRight: 3 }}>
       <path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z" />
     </svg>
+  );
+}
+
+/** Compact completion ring — one glance at the percentage without a wide bar. */
+function ProgressRing({ pct }: { pct: number }) {
+  const size = 54;
+  const stroke = 5;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (Math.max(0, Math.min(100, pct)) / 100) * circumference;
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }} aria-hidden>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: "rotate(-90deg)" }}>
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="currentColor" strokeWidth={stroke} opacity={0.14} />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke="hsl(var(--primary))"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          style={{ transition: "stroke-dashoffset .35s ease" }}
+        />
+      </svg>
+      <span
+        className="mono"
+        style={{
+          position: "absolute",
+          inset: 0,
+          display: "grid",
+          placeItems: "center",
+          fontSize: 11,
+          fontWeight: 800,
+        }}
+      >
+        {Math.round(pct)}%
+      </span>
+    </div>
   );
 }
 

@@ -63,7 +63,15 @@ const TG_LINK =
 
 /** Promo copy that shows up in packager readmes and one-line text files. */
 const PROMO_COPY =
-  /(?:to download more|more courses like|join (?:our|the|my) (?:channel|group)|free courses|daily (?:courses|updates)|subscribe to (?:our|the|my)|for more (?:courses|content))/i;
+  /(?:to download more|more courses like|join (?:our|the|my) (?:channel|group)|free courses|daily (?:courses|updates)|subscribe to (?:our|the|my)|for more (?:courses|content)|follow (?:us|our)|visit (?:our|the) (?:site|website|channel))/i;
+
+/**
+ * Any web address, not just Telegram. Packagers advertise their own sites,
+ * WhatsApp groups and invite pages, and a shortcut to `udemy.com` is exactly as
+ * much an ad as one to `t.me`. The old rules only looked for `t.me`, so packs
+ * full of `.url` files and "download more" readmes were marked clean.
+ */
+const ANY_URL = /(?:https?:\/\/|www\.)[^\s<>"']+/i;
 
 /** A readme-ish file whose whole job is advertising. */
 const PROMO_NAME =
@@ -71,6 +79,15 @@ const PROMO_NAME =
 
 /** The one file name a real packer uses for its ad sheet. */
 const PROMO_NAME_HINT = /(?:download|more|join|free|visit|read ?me|promo|advert|follow|subscribe)/i;
+
+/**
+ * Channels whose ad sheets keep reappearing across packs. `00 ReadMe.txt` in
+ * the Cisco labs and `assets/IMPORTANT.txt` in the TensorFlow packs contain
+ * nothing but one of these links, sometimes without a promo phrase and
+ * sometimes larger than the tiny-file threshold. A text file that names one is
+ * an ad sheet whatever its size.
+ */
+const KNOWN_AD_CHANNELS = new Set(['the_coding_space', 'udemypie']);
 
 export function extOf(name: string): string {
   const clean = name.split('?')[0].split('#')[0];
@@ -223,8 +240,10 @@ export function inspectTextEntry(
 ): GuardFinding[] {
   const findings: GuardFinding[] = [];
   const isShortcut = SHORTCUT_EXTS.has(extOf(entry));
+  const foreignLinks: string[] = [];
   for (const user of linksIn(text)) {
     if (!isForeign(user, allowed)) continue;
+    foreignLinks.push(user);
     findings.push({
       kind: isShortcut ? 'shortcut' : 'telegram-link',
       entry,
@@ -235,10 +254,26 @@ export function inspectTextEntry(
     });
   }
 
+  // A shortcut is never course material. Even when it points at a website
+  // rather than Telegram (the LinkedIn Learning packs ship `Zero_to_mastery.url`
+  // and `Linkedin_Learning.url`), it exists only to send the reader somewhere
+  // else. Flag it even when the body has no recognisable link at all.
+  if (isShortcut && foreignLinks.length === 0) {
+    const external = text.match(ANY_URL)?.[0];
+    findings.push({
+      kind: 'shortcut',
+      entry,
+      url: external,
+      detail: external
+        ? `shortcut to an external site (${external.slice(0, 120)})`
+        : 'shortcut file with no course content',
+    });
+  }
+
   const promo = PROMO_COPY.test(text);
-  const foreignCount = findings.length;
+  const hasUrl = ANY_URL.test(text);
   const nameHint = PROMO_NAME_HINT.test(baseName(entry));
-  if (promo && (foreignCount > 0 || nameHint)) {
+  if (promo && (foreignLinks.length > 0 || hasUrl || nameHint)) {
     findings.push({
       kind: 'promo',
       entry,
@@ -246,12 +281,23 @@ export function inspectTextEntry(
     });
   }
 
-  // Only drop things that cannot be course material: a shortcut that points
-  // away from us, or a readme-ish text file whose body is an ad. A real notes
-  // file that merely mentions a foreign link stays in the archive.
+  // Only drop things that cannot be course material: any shortcut, or a
+  // readme-ish text file whose body is an ad. The old rule required a `t.me`
+  // link *and* a promo keyword, so `00 ReadMe.txt` and `assets/IMPORTANT.txt`
+  // survived with a bare channel link and were reported as residual. A small
+  // text file whose only payload is a foreign link is an ad sheet, whatever it
+  // is called.
+  const tiny = text.length <= 4 * 1024;
+  const ext = extOf(entry);
+  const adText = !['md', 'markdown', 'srt', 'vtt'].includes(ext);
+  const knownAd = foreignLinks.some((user) =>
+    KNOWN_AD_CHANNELS.has(normalizeUser(user)),
+  );
   const drop =
-    (isShortcut && foreignCount > 0) ||
-    (foreignCount > 0 && (promo || PROMO_NAME.test(entry)));
+    isShortcut ||
+    (knownAd && adText) ||
+    (foreignLinks.length > 0 && (promo || PROMO_NAME.test(entry) || (tiny && adText))) ||
+    (promo && (PROMO_NAME.test(entry) || hasUrl));
   if (drop && !removable.includes(entry)) removable.push(entry);
   return findings;
 }

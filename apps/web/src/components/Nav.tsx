@@ -532,7 +532,7 @@ export function Footer() {
       <div>
         <div className="mono">SUPPORT</div>
         <div>
-          <Link href="/legal/terms">Contact support</Link> · <Link href="/legal/terms">Terms</Link> ·{" "}
+          <Link href="/support">Contact support</Link> · <Link href="/legal/terms">Terms</Link> ·{" "}
           <Link href="/legal/privacy">Privacy</Link> · <Link href="/legal/refund">Refunds</Link>
         </div>
       </div>

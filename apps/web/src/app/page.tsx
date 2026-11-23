@@ -16,6 +16,7 @@ import {
 import { get } from "@/lib/api";
 import type { CourseSummary, HomeData, LibraryData } from "@/lib/types";
 import { CourseCard } from "@/components/CourseCard";
+import { CourseDownloadSheet } from "@/components/CourseDownloadSheet";
 import { CoverImage } from "@/components/CoverImage";
 import { LecturerCard, PublisherCard } from "@/components/EntityCard";
 import { HomeCollections } from "@/components/HomeCollections";
@@ -145,6 +146,8 @@ export default function HomePage() {
   }, [home]);
   const [slide, setSlide] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
+  /** Which hero course's download sheet is open, if any. */
+  const [downloadCourse, setDownloadCourse] = useState<CourseSummary | null>(null);
   /** Hovering or tabbing into the hero holds the carousel without changing the
    *  explicit pause button's state. */
   const [heroHold, setHeroHold] = useState(false);
@@ -273,9 +276,13 @@ export default function HomePage() {
               <Link href={`/courses/${featured.slug}`} className="hero-cta">
                 <Play size={19} fill="currentColor" /> <span>Start learning</span>
               </Link>
-              <Link href={`/courses/${featured.slug}?download=1`} className="hero-dl">
+              <button
+                type="button"
+                className="hero-dl"
+                onClick={() => setDownloadCourse(featured)}
+              >
                 <Download size={19} /> Download
-              </Link>
+              </button>
             </div>
           </div>
           {featuredList.length > 1 && (
@@ -621,6 +628,14 @@ export default function HomePage() {
           Browse all courses
         </Link>
       </div>
+
+      {downloadCourse && (
+        <CourseDownloadSheet
+          slug={downloadCourse.slug}
+          title={downloadCourse.title}
+          onClose={() => setDownloadCourse(null)}
+        />
+      )}
     </main>
   );
 }

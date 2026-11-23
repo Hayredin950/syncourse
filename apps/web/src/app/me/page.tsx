@@ -853,7 +853,7 @@ export default function MePage() {
               </a>
             )}
             <p className="muted" style={{ fontSize: 11, marginTop: 10 }}>
-              Priority support: <a href={`mailto:${perks?.supportEmail ?? "support@syncourse.com"}`} style={{ textDecoration: "underline" }}>{perks?.supportEmail ?? "support@syncourse.com"}</a>
+              Priority support: <a href={`mailto:${perks?.supportEmail ?? "support@syncourse.app"}`} style={{ textDecoration: "underline" }}>{perks?.supportEmail ?? "support@syncourse.app"}</a>
               {" "}· assistant allowance: {perks?.aiQuota.premium ?? 1000} questions/day on Premium.
             </p>
             {!isPremium && (

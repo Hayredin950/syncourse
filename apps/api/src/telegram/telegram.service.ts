@@ -1136,7 +1136,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const html =
       `${this.brandHeader('Premium Course Delivery')}\n\n` +
       `👋 <b>Welcome to Syncourse!</b>\n\n` +
-      `Complete course files — <b>delivered straight to this chat</b>. No sign-ups, no ads, no waiting. Just tap and learn. 🚀\n\n` +
+      `Complete course files — <b>delivered straight to this chat</b>. Pick a course and tap a part to receive it.\n\n` +
       `${DIV}\n` +
       `📚 <b>${courseCount}</b> courses in the catalog\n` +
       `📦 <b>${linkedCount}</b> files ready to download\n` +

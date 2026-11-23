@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bookmark, Check, Download, Eye, Star, Play } from "lucide-react";
+import { Bookmark, Check, Crown, Download, Eye, Star, Play } from "lucide-react";
 import type { CourseSummary } from "@/lib/types";
 import { compact, formatDuration } from "@/lib/format";
 import { CoverImage } from "@/components/CoverImage";
+import { CourseDownloadSheet } from "@/components/CourseDownloadSheet";
 import { Toast } from "@/components/Toast";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/lib/useToast";
@@ -63,8 +64,25 @@ export function CoverArt({
       />
       {badges && (
         <>
-          {course.isNew && <span className="cover-badge added">Added</span>}
-          {course.isPremium && <span className="cover-badge premium">Premium</span>}
+          {course.isPremium && (
+            <div
+              aria-label="Premium course"
+              className="pointer-events-none absolute left-0 top-0 z-[2] h-24 w-24 overflow-hidden"
+            >
+              <div className="absolute -left-12 top-5 w-40 -rotate-45 border-y border-amber-300/60 bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-500 py-1 text-center text-[10px] font-extrabold uppercase tracking-[0.14em] text-amber-950 shadow-[0_2px_10px_rgba(0,0,0,.35)]">
+                <Crown size={10} className="mr-1 inline-block align-[-1px]" aria-hidden />
+                Premium
+              </div>
+            </div>
+          )}
+          {course.isNew && (
+            <span
+              className="cover-badge added"
+              style={course.isPremium ? { top: "auto", bottom: 10, left: "auto", right: 10 } : undefined}
+            >
+              Added
+            </span>
+          )}
         </>
       )}
     </div>
@@ -89,6 +107,7 @@ export function CourseCard({
   // still said "save".
   const [saved, setSaved] = useState(Boolean(course.saved));
   const [saving, setSaving] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const { toast, setToast } = useToast();
   useEffect(() => {
     setSaved(Boolean(course.saved));
@@ -137,7 +156,12 @@ export function CourseCard({
         {rank !== undefined && (
           <span
             className="cover-badge rank"
-            style={{ position: "absolute", left: 8, top: 6, zIndex: 2 }}
+            style={{
+              position: "absolute",
+              left: 8,
+              ...(course.isPremium ? { top: "auto", bottom: 8 } : { top: 6 }),
+              zIndex: 2,
+            }}
           >
             {rank}
           </span>
@@ -168,7 +192,7 @@ export function CourseCard({
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              router.push(`/courses/${course.slug}?download=1`);
+              setDownloadOpen(true);
             }}
             title="Download materials"
             className="quick-action"
@@ -189,10 +213,16 @@ export function CourseCard({
             <Star size={12} fill="currentColor" /> {course.ratingAvg.toFixed(1)}
           </span>
         )}
-        {course.isPremium && <span>Premium</span>}
         {facts.length > 0 && <span>{facts.join(" · ")}</span>}
       </div>
     </Link>
+    {downloadOpen && (
+      <CourseDownloadSheet
+        slug={course.slug}
+        title={course.title}
+        onClose={() => setDownloadOpen(false)}
+      />
+    )}
     <Toast message={toast} />
     </>
   );

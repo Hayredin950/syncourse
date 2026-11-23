@@ -373,7 +373,10 @@ export function ResourceDetailView({ slug }: { slug: string }) {
           )}
 
           {videos.map((m) => {
-            const title = mediaTitle(m, "Video");
+            // The file name of a social-media download (`ssstwitter.com_…`)
+            // is noise, not a title. Prefer the editor's caption, then the
+            // generic noun; the actual file is still named in the download.
+            const title = m.caption?.trim() || "Video";
             return (
               <section className="res-block" key={m.id}>
                 <div className="res-block__head">
@@ -402,7 +405,7 @@ export function ResourceDetailView({ slug }: { slug: string }) {
                     preload="metadata"
                   />
                 ) : (
-                  <TelegramFile item={m} action="Watch on Telegram" fallback="Video" />
+                  <TelegramFile item={m} action="Watch on Telegram" fallback="Video" hideFileName />
                 )}
                 {/* Only if the caption is not already serving as the heading. */}
                 {m.caption && m.caption.trim() !== title && <p className="res-cap">{m.caption}</p>}
@@ -770,14 +773,19 @@ function TelegramFile({
   item,
   action,
   fallback,
+  hideFileName = false,
 }: {
   item: ResourceMedia;
   action: string;
   fallback: string;
+  /** Video downloads often carry a scraper's file name; show the caption instead. */
+  hideFileName?: boolean;
 }) {
   const meta = mediaMeta(item.kind);
   const Icon = meta.icon;
-  const title = mediaTitle(item, fallback);
+  const title = hideFileName
+    ? item.caption?.trim() || fallback
+    : mediaTitle(item, fallback);
   if (!item.telegramUrl) {
     return (
       <div className="res-telegram res-telegram--off">

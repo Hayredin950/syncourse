@@ -140,6 +140,65 @@ test('strips only the flagged entries', () => {
   assert.equal(report.status, 'clean');
 });
 
+test('removes shortcuts and readmes that advertise a website, not just t.me', () => {
+  const buf = zip({
+    'Zero_to_mastery.url': '[InternetShortcut]\r\nURL=https://www.udemy.com/course/zero-to-mastery/\r\n',
+    'Readme.txt':
+      'To Download More Courses Like This One visit https://freecourses.example.com\r\n',
+    'Linkedin_Learning.url': '[InternetShortcut]\r\nURL=https://www.linkedin.com/learning/\r\n',
+    '01 Introduction.mp4': 'video bytes',
+    'notes/week-1.md': '# Week 1\n\nWrite your first function.',
+  });
+  const report = analyzeContent('course.zip', buf, {
+    allowed: ['syncourse', 'syncourse_bot'],
+  });
+  assert.equal(report.status, 'flagged');
+  assert.ok(report.removable.includes('Zero_to_mastery.url'));
+  assert.ok(report.removable.includes('Readme.txt'));
+  assert.ok(report.removable.includes('Linkedin_Learning.url'));
+  assert.ok(!report.removable.includes('01 Introduction.mp4'));
+  assert.ok(!report.removable.includes('notes/week-1.md'));
+
+  const cleaned = stripContent(buf, report.removable);
+  assert.ok(cleaned);
+  const names = new AdmZip(cleaned!).getEntries().map((e) => e.entryName).sort();
+  assert.deepEqual(names, ['01 Introduction.mp4', 'notes/week-1.md']);
+});
+
+test('leaves a readme that only links to our own site alone', () => {
+  const buf = zip({
+    'README.md': 'Download the app at https://syncourse.pages.dev/download\n',
+  });
+  const report = analyzeContent('course.zip', buf, { allowed: ['syncourse'] });
+  assert.equal(report.status, 'clean');
+  assert.deepEqual(report.removable, []);
+});
+
+test('removes the known Cisco and UdemyPie ad sheets even without a promo phrase', () => {
+  const buf = zip({
+    // The exact shape of the residual files in the Cisco labs and TensorFlow packs.
+    '00 ReadMe.txt': 'https://t.me/The_Coding_Space\n',
+    'assets/IMPORTANT.txt': 'More packs: https://t.me/UdemyPie\n',
+    // A long, ordinary notes file that happens to mention another channel is
+    // not an ad sheet and must survive.
+    'week-notes.txt': `${'Networking notes. '.repeat(400)}\nhttps://t.me/SomeOtherChannel\n`,
+    'lesson.md': 'https://t.me/The_Coding_Space\n',
+    '01 Welcome.mp4': 'video bytes',
+  });
+  const report = analyzeContent('course.zip', buf, { allowed: ['syncourse'] });
+  assert.equal(report.status, 'flagged');
+  assert.ok(report.removable.includes('00 ReadMe.txt'));
+  assert.ok(report.removable.includes('assets/IMPORTANT.txt'));
+  assert.ok(!report.removable.includes('week-notes.txt'));
+  assert.ok(!report.removable.includes('lesson.md'));
+  assert.ok(!report.removable.includes('01 Welcome.mp4'));
+
+  const cleaned = stripContent(buf, report.removable);
+  assert.ok(cleaned);
+  const names = new AdmZip(cleaned!).getEntries().map((e) => e.entryName).sort();
+  assert.deepEqual(names, ['01 Welcome.mp4', 'lesson.md', 'week-notes.txt']);
+});
+
 test('a corrupt archive is reported, never silently clean', () => {
   const report = analyzeContent('broken.zip', Buffer.from('not a zip at all'), {
     allowed: ['syncourse'],
