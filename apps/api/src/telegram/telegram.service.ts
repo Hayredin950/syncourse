@@ -9,6 +9,7 @@ import type { DraftPayload } from '../telegram-ingest/draft-parser';
 import { autoPublishBlockers } from '../telegram-ingest/draft-fields';
 import { withPartNumbers } from './part-numbering';
 import { isUnsupportedArchive } from './content-guard';
+import { SupportService } from '../support/support.service';
 
 /** One attached Telegram file row — a course has many (one per module part). */
 type TelegramFileRow = TelegramCourseLink;
@@ -124,7 +125,7 @@ interface KbButton {
 /** Interactive wizard state, keyed by Telegram user id — persisted to Postgres
  *  so a Render restart/redeploy mid-flow never loses the user's progress. */
 interface CourseWizard {
-  kind: 'course' | 'search' | 'download' | 'broadcast' | 'coursefind' | 'edit' | 'draftfield';
+  kind: 'course' | 'search' | 'download' | 'broadcast' | 'coursefind' | 'edit' | 'draftfield' | 'support';
   step:
     | 'title'
     | 'instructor'
@@ -139,7 +140,9 @@ interface CourseWizard {
     | 'text'
     | 'name'
     | 'field'
-    | 'value';
+    | 'value'
+    | 'message'
+    | 'confirm';
   data: {
     title?: string;
     instructor?: string;
@@ -158,6 +161,10 @@ interface CourseWizard {
     /** `draftfield` — the pending draft and the field being corrected */
     draftId?: string;
     draftField?: string;
+    /** `support` — the open ticket this conversation belongs to */
+    supportTicketId?: string;
+    /** `support` — a free-text message waiting for the user's confirmation */
+    supportDraft?: string;
   };
   /** the bot's wizard bubble — edited in place on every step (Argo-style) */
   messageId?: number;
@@ -168,7 +175,7 @@ const WIZARD_TTL_MS = 30 * 60 * 1000; // wizard expires after 30 min
 
 /** One entry in the user's navigation history (browser-style back/forward). */
 interface NavEntry {
-  key: 'home' | 'courses' | 'courselist' | 'help' | 'stats' | 'course' | 'search';
+  key: 'home' | 'courses' | 'courselist' | 'help' | 'stats' | 'course' | 'search' | 'support';
   arg?: string; // course slug / search keyword
   page?: number; // catalog page for 'courses'
 }
@@ -367,6 +374,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       case 'help':
         await this.sendHelp(chatId, undefined, false, messageId, userId);
         break;
+      case 'support':
+        await this.showSupport(chatId, undefined, messageId, userId);
+        break;
       case 'stats':
         await this.sendStats(chatId, undefined, messageId, userId);
         break;
@@ -436,6 +446,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
     private readonly drafts: IngestDraftService,
+    private readonly support: SupportService,
   ) {}
 
   private get token(): string {
@@ -742,7 +753,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (wizard && !text.startsWith('/') && !command.startsWith('wz:')) {
       // the answer feeds the wizard — remove the user's input message too
       if (msg.chat.type === 'private') await this.deleteMessage(chatId, msg.message_id);
-      await this.handleWizardText(chatId, fromId, text, threadId, wizard);
+      await this.handleWizardText(chatId, fromId, text, threadId, wizard, msg.from?.username);
+      return;
+    }
+
+    // A private message that is not a command is a question. If a support
+    // thread is already open, append to it; otherwise ask before filing one, so
+    // a stray "hi" never becomes a ticket.
+    if (!text.startsWith('/') && msg.chat.type === 'private') {
+      await this.deleteMessage(chatId, msg.message_id);
+      await this.handleFreeText(chatId, fromId, text, threadId, msg.from?.username);
       return;
     }
 
@@ -770,6 +790,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       case '/help':
         await this.pushNav(fromId, { key: 'help' });
         await this.sendHelp(chatId, threadId, undefined, undefined, fromId);
+        break;
+      case '/support':
+        await this.pushNav(fromId, { key: 'support' });
+        await this.showSupport(chatId, threadId, undefined, fromId);
+        break;
+      case '/done':
+        if ((await this.loadWizard(fromId))?.kind === 'support') {
+          await this.clearWizard(fromId);
+          await this.sendRich(
+            chatId,
+            `${this.brandHeader('Support')}\n\n✅ Conversation saved. The team will reply here when there is an update.\n\nYou can start again any time with <code>/support</code>.`,
+            threadId,
+          );
+        } else {
+          await this.sendText(chatId, 'Nothing to finish.', threadId);
+        }
         break;
       case '/courselist':
         // picker: tap a course button to see its details card
@@ -940,6 +976,30 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
         }
         break;
+      case '/tickets':
+        if (await this.isAdmin(fromId)) {
+          await this.sendSupportTickets(chatId, threadId);
+        } else {
+          await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        }
+        break;
+      case '/reply':
+        if (await this.isAdmin(fromId)) {
+          const [ticketId, ...replyParts] = rest;
+          const reply = replyParts.join(' ').trim();
+          if (!ticketId || !reply) {
+            await this.sendText(
+              chatId,
+              'Usage: /reply <ticket id> <message>\nSee /tickets for the open queue.',
+              threadId,
+            );
+          } else {
+            await this.replyFromTelegram(chatId, fromId, ticketId, reply, threadId);
+          }
+        } else {
+          await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        }
+        break;
       default:
         if (text.startsWith('/')) {
           await this.sendText(chatId, `Unknown command. Send /help for the list of commands.`, threadId);
@@ -1051,6 +1111,34 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } else if (data === 'help') {
       await this.pushNav(uid, { key: 'help' });
       await this.sendHelp(chatId, undefined, false, msgId, uid);
+    } else if (data === 'support') {
+      await this.pushNav(uid, { key: 'support' });
+      await this.showSupport(chatId, undefined, msgId, uid);
+    } else if (data === 'support:new') {
+      await this.startSupportWizard(chatId, uid, undefined, msgId);
+    } else if (data === 'support:done') {
+      await this.clearWizard(uid);
+      await this.sendRich(
+        chatId,
+        `${this.brandHeader('Support')}\n\n✅ Conversation saved. We will reply here when there is an update.\n\nStart again any time with <code>/support</code>.`,
+        undefined,
+      );
+    } else if (data === 'support:send') {
+      const w = await this.loadWizard(uid);
+      const draft = w?.kind === 'support' && w.step === 'confirm' ? w.data.supportDraft : undefined;
+      if (!w || !draft) {
+        await this.sendText(chatId, 'That message expired. Send /support to start again.');
+      } else {
+        w.step = 'message';
+        w.data.supportDraft = undefined;
+        w.messageId = messageId ?? undefined;
+        w.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+        await this.saveWizard(uid, w);
+        await this.handleSupportText(chatId, uid, draft, undefined, w, cb.from.username);
+      }
+    } else if (data === 'support:cancel') {
+      await this.clearWizard(uid);
+      await this.sendRich(chatId, `${this.brandHeader('Support')}\n\nNo problem — nothing was sent.`, undefined);
     } else if (data === 'home' || data === 'start') {
       await this.pushNav(uid, { key: 'home' });
       await this.sendWelcome(chatId, undefined, msgId, uid);
@@ -1150,7 +1238,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const kb: KbButton[][] = [
       [{ text: '📚 Browse courses', callback_data: 'courses' }],
       [{ text: '🔍 Search', callback_data: 'search' }],
-      [{ text: '❓ Help', callback_data: 'help' }, { text: '🌐 Web app', url: APP_URL }],
+      [{ text: '❓ Help', callback_data: 'help' }, { text: '🆘 Support', callback_data: 'support' }],
+      [{ text: '🌐 Web app', url: APP_URL }],
     ];
     if (userId) {
       const nav = await this.navRowFor(userId);
@@ -1170,7 +1259,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `<code>/courselist</code> — pick a course from buttons 🎴\n` +
       `<code>/search</code> — find a course or resource by keyword 🔍\n` +
       `<code>/course-detail</code> — course details card 🎴\n` +
-      `<code>/download</code> — get a course file ⚡\n\n` +
+      `<code>/download</code> — get a course file ⚡\n` +
+      `<code>/support</code> — ask the team a question 🆘\n\n` +
       `<i>💡 <b>Two ways to use everything:</b> send the command with no args for an <b>interactive</b> walkthrough, or type it all in one line:</i>\n` +
       `<code>/course-detail Complete Machine Learning</code>\n` +
       `<code>/search machine learning</code>\n` +
@@ -1191,12 +1281,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           `<code>/drafts</code> — review courses auto-drafted from the group 📥\n` +
           `<code>/approve &lt;id&gt;</code> / <code>/discard &lt;id&gt;</code> — publish or drop a draft\n` +
           `<code>/broadcast &lt;text&gt;</code> — message all linked users 📢\n` +
+          `<code>/tickets</code> — the support queue 🆘\n` +
+          `<code>/reply &lt;id&gt; &lt;text&gt;</code> — answer a ticket\n` +
           `<code>/stats</code> — platform dashboard 📊\n\n`
         : '') +
       `💡 Tip: on any course, tap <b>📥 Download</b> under its listing.\n` +
       `🔗 <a href="${APP_URL}">Explore the full catalog on the web →</a>`;
     const kb: KbButton[][] = [
       [{ text: '📚 Browse courses', callback_data: 'courses' }],
+      [{ text: '🆘 Support', callback_data: 'support' }],
       [{ text: '🏠 Home', callback_data: 'home' }, { text: '🌐 Web app', url: APP_URL }],
     ];
     if (userId) {
@@ -1207,9 +1300,267 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     else await this.sendRich(chatId, html, threadId, kb);
   }
 
+  // ---------------------------------------------------------------
+  // Support
+  // ---------------------------------------------------------------
+
+  /** The contact card plus a one-tap way to start a real conversation. */
+  private async showSupport(
+    chatId: number,
+    threadId?: number | null,
+    editMessageId?: number,
+    userId?: number,
+  ) {
+    const s = await this.support.getSettings();
+    const contact: string[] = [];
+    if (s.email) contact.push(`📧 <b>Email</b> · <a href="mailto:${esc(s.email)}">${esc(s.email)}</a>`);
+    if (s.telegram) contact.push(`📣 <b>Channel</b> · <a href="${esc(s.telegram)}">${esc(channelLabel(s.telegram))}</a>`);
+    if (s.groupUrl) contact.push(`💬 <b>Community</b> · <a href="${esc(s.groupUrl)}">${esc(channelLabel(s.groupUrl))}</a>`);
+    if (s.whatsapp) contact.push(`📱 <b>WhatsApp</b> · ${esc(s.whatsapp)}`);
+    if (s.phone) contact.push(`☎️ <b>Phone</b> · ${esc(s.phone)}`);
+
+    const html =
+      `${this.brandHeader('Support')}\n\n` +
+      `👋 <b>How can we help?</b>\n\n` +
+      `Ask about a payment, Premium access, a broken download, or anything that looks wrong. ` +
+      `A real person reads every message — and replies here in this chat.\n\n` +
+      (contact.length ? `${DIV}\n${contact.join('\n')}\n${DIV}\n\n` : '') +
+      (s.hours ? `⏱ ${esc(s.hours)}\n` : '') +
+      (s.note ? `\n<i>${esc(s.note)}</i>\n` : '') +
+      `\nTap <b>✉️ Send a message</b> to open a ticket.`;
+
+    const kb: KbButton[][] = [
+      [{ text: '✉️ Send a message', callback_data: 'support:new' }],
+      [{ text: '🌐 Support page', url: `${APP_URL}/support` }],
+    ];
+    if (userId) {
+      const nav = await this.navRowFor(userId);
+      if (nav.length) kb.push(nav);
+    }
+    if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
+    else await this.sendRich(chatId, html, threadId, kb);
+  }
+
+  /** Enter conversation mode; follow-ups append to the same open ticket. */
+  private async startSupportWizard(
+    chatId: number,
+    userId: number,
+    threadId?: number | null,
+    editMessageId?: number,
+  ) {
+    const existing = await this.support.openTicketForTelegram(userId).catch(() => null);
+    const wizard: CourseWizard = {
+      kind: 'support',
+      step: 'message',
+      data: existing ? { supportTicketId: existing.id } : {},
+      messageId: editMessageId,
+      // A support thread is not a 30-minute wizard: give the person a day to
+      // come back to it before the bot stops listening.
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+    };
+    await this.saveWizard(userId, wizard);
+    const html = existing
+      ? `${this.brandHeader('Support')}\n\n💬 <b>Conversation #${shortId(existing.id)}</b> is still open.\n\n` +
+        `Write your follow-up below and I'll add it to the same thread.\n\n` +
+        `<i>Send /done when you're finished.</i>`
+      : `${this.brandHeader('Support')}\n\n✍️ <b>Tell us what you need help with.</b>\n\n` +
+        `Include the course or resource name when you can — it helps us find it faster.\n\n` +
+        `<i>Send /done when you're finished.</i>`;
+    await this.sendWizardStep(
+      chatId,
+      userId,
+      html,
+      [[{ text: '✅ Done', callback_data: 'support:done' }]],
+      threadId,
+    );
+  }
+
+  /** A private, non-command message: continue support or offer to file it. */
+  private async handleFreeText(
+    chatId: number,
+    userId: number,
+    text: string,
+    threadId: number | null | undefined,
+    telegramUsername?: string,
+  ) {
+    const existing = await this.support.openTicketForTelegram(userId).catch(() => null);
+    if (existing) {
+      const wizard: CourseWizard = {
+        kind: 'support',
+        step: 'message',
+        data: { supportTicketId: existing.id },
+        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      };
+      await this.handleSupportText(chatId, userId, text, threadId, wizard, telegramUsername);
+      return;
+    }
+
+    if (text.length < 8) {
+      await this.sendRich(
+        chatId,
+        `${this.brandHeader('Support')}\n\n` +
+          `👋 I didn't catch a command.\n\n` +
+          `Browse with <code>/courses</code>, search with <code>/search</code>, or ask the team a question with <code>/support</code>.`,
+        threadId,
+        [[{ text: '🆘 Support', callback_data: 'support' }]],
+      );
+      return;
+    }
+
+    const wizard: CourseWizard = {
+      kind: 'support',
+      step: 'confirm',
+      data: { supportDraft: text.slice(0, 2000) },
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    };
+    await this.saveWizard(userId, wizard);
+    await this.sendRich(
+      chatId,
+      `${this.brandHeader('Support')}\n\n` +
+        `📨 <b>Send this to the team?</b>\n\n` +
+        `<i>${esc(text.slice(0, 600))}</i>\n\n` +
+        `A real person reads it and replies here.`,
+      threadId,
+      [
+        [
+          { text: '✅ Send to support', callback_data: 'support:send' },
+          { text: 'Cancel', callback_data: 'support:cancel' },
+        ],
+      ],
+    );
+  }
+
+  /** A plain-text message while the support wizard is active. */
+  private async handleSupportText(
+    chatId: number,
+    userId: number,
+    text: string,
+    threadId: number | null | undefined,
+    wizard: CourseWizard,
+    telegramUsername?: string,
+  ) {
+    const user = await this.prisma.user
+      .findUnique({
+        where: { telegramId: BigInt(userId) },
+        select: { id: true, name: true, username: true, email: true },
+      })
+      .catch(() => null);
+    const name = user?.name ?? user?.username ?? telegramUsername ?? `Telegram ${userId}`;
+
+    let ticketId = wizard.data.supportTicketId;
+    if (ticketId) {
+      try {
+        await this.support.addUserMessage(ticketId, text, name);
+      } catch {
+        // The thread was closed or removed; open a fresh one rather than
+        // swallowing the person's message.
+        ticketId = undefined;
+      }
+    }
+    if (!ticketId) {
+      const ticket = await this.support.createTicket({
+        userId: user?.id ?? null,
+        telegramId: userId,
+        telegramUsername: telegramUsername ?? user?.username ?? null,
+        name,
+        contactEmail: user?.email ?? null,
+        message: text,
+      });
+      ticketId = ticket.id;
+    }
+
+    wizard.data.supportTicketId = ticketId;
+    wizard.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+    await this.saveWizard(userId, wizard);
+    await this.sendWizardStep(
+      chatId,
+      userId,
+      `${this.brandHeader('Support')}\n\n` +
+        `✅ Received — ticket <code>#${shortId(ticketId)}</code>.\n\n` +
+        `The team will reply here. You can add more detail below, or send /done.`,
+      [[{ text: '✅ Done', callback_data: 'support:done' }]],
+      threadId,
+    );
+  }
+
+  /** Staff-only: the live queue, with full ids so `/reply` can address one. */
+  private async sendSupportTickets(chatId: number, threadId?: number | null) {
+    const [open, answered] = await Promise.all([
+      this.support.listTickets('open'),
+      this.support.listTickets('answered'),
+    ]);
+    const rows = [...open, ...answered].slice(0, 10);
+    if (!rows.length) {
+      await this.sendRich(
+        chatId,
+        `${this.brandHeader('Support')}\n\n🎉 No open tickets. Everything is answered.`,
+        threadId,
+      );
+      return;
+    }
+    const lines = rows.map((t) => {
+      const from = t.name ?? t.telegramUsername ?? t.contactEmail ?? t.user?.email ?? 'unknown';
+      const last = t.lastMessage?.body.replace(/\s+/g, ' ').slice(0, 90) ?? '';
+      return (
+        `#<code>${esc(t.id)}</code>\n` +
+        `👤 ${esc(from)} · <b>${esc(t.status)}</b> · ${t.messageCount} msg\n` +
+        `💬 ${esc(last)}`
+      );
+    });
+    await this.sendRich(
+      chatId,
+      `${this.brandHeader('Support queue')}\n\n${lines.join('\n\n')}\n\n` +
+        `${DIV}\nReply with <code>/reply &lt;id&gt; &lt;message&gt;</code>`,
+      threadId,
+    );
+  }
+
+  /** Staff-only: answer a ticket from Telegram and relay it to the person. */
+  private async replyFromTelegram(
+    chatId: number,
+    adminFromId: number,
+    ticketId: string,
+    body: string,
+    threadId?: number | null,
+  ) {
+    const ticket = await this.support.getTicket(ticketId).catch(() => null);
+    if (!ticket) {
+      await this.sendText(chatId, `❌ No ticket with id ${ticketId}. Run /tickets for the queue.`, threadId);
+      return;
+    }
+    const staff = await this.prisma.user.findFirst({
+      where: { telegramId: BigInt(adminFromId), isStaff: true },
+      select: { id: true, name: true },
+    });
+    await this.support.addAdminReply(ticket.id, staff?.id ?? null, body, staff?.name ?? 'Syncourse team');
+    const delivered = ticket.telegramId
+      ? await this.sendSupportReply(Number(ticket.telegramId), ticket.id, body)
+      : false;
+    await this.sendRich(
+      chatId,
+      delivered
+        ? `${this.brandHeader('Support')}\n\n✅ Reply delivered to the ticket holder.`
+        : `${this.brandHeader('Support')}\n\n✅ Reply saved. This ticket has no Telegram recipient, so answer it from Admin → Support.`,
+      threadId,
+    );
+  }
+
+  /** Deliver an operator's answer into the ticket holder's chat. */
+  async sendSupportReply(chatId: number, ticketId: string, body: string): Promise<boolean> {
+    const mid = await this.sendRich(
+      chatId,
+      `${this.brandHeader('Support')}\n\n` +
+        `💬 <b>Syncourse team</b> · ticket <code>#${shortId(ticketId)}</code>\n\n` +
+        `${esc(body)}\n\n` +
+        `<i>Reply below to continue this conversation.</i>`,
+      undefined,
+      [[{ text: '💬 Reply', callback_data: 'support:new' }]],
+    );
+    return mid !== null;
+  }
+
   /** Page size for the /courses catalog. */
   private static readonly CATALOG_PAGE = 8;
-
   /** Telegram's hard limit on inline-button callback_data (Bot API). */
   private static readonly MAX_CALLBACK_BYTES = 64;
 
@@ -1593,10 +1944,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     text: string,
     threadId: number | null | undefined,
     wizard: CourseWizard,
+    telegramUsername?: string,
   ) {
     if (Date.now() > wizard.expiresAt) {
       await this.clearWizard(userId);
       await this.sendText(chatId, '⏳ The wizard expired (30 min). Start over with /newcourse.', threadId);
+      return;
+    }
+    if (wizard.kind === 'support' && wizard.step === 'message') {
+      await this.handleSupportText(chatId, userId, text, threadId, wizard, telegramUsername);
       return;
     }
     if (wizard.kind === 'draftfield' && wizard.step === 'value') {
@@ -5669,4 +6025,15 @@ function missingLabel(key: string): string {
     default:
       return key;
   }
+}
+
+/** A support ticket id is a cuid; the last six characters are enough to read. */
+function shortId(id: string): string {
+  return id.slice(-6);
+}
+
+/** `https://t.me/syncourse1` → `@syncourse1` for a button-sized label. */
+function channelLabel(url: string): string {
+  const handle = url.match(/(?:t\.me|telegram\.me)\/([A-Za-z0-9_]+)/i)?.[1];
+  return handle ? `@${handle}` : url.replace(/^https?:\/\//i, '');
 }

@@ -292,7 +292,7 @@ export default function PremiumPage() {
             <h3>Payments are briefly unavailable</h3>
             <p className="muted" style={{ margin: 0 }}>
               Nothing is broken on your side and nothing was charged. Please try again shortly, or{" "}
-              <a href="mailto:support@syncourse.app" style={{ textDecoration: "underline" }}>contact support</a>{" "}
+              <Link href="/support" style={{ textDecoration: "underline" }}>contact support</Link>{" "}
               and we will unlock Premium manually.
             </p>
           </div>
@@ -363,9 +363,9 @@ export default function PremiumPage() {
               >
                 Continue with {methodLabel} <ArrowRight size={14} />
               </button>
-              <a href="mailto:support@syncourse.app" className="plan-summary__support">
+              <Link href="/support" className="plan-summary__support">
                 <MessageCircle size={13} style={{ display: "inline", verticalAlign: "middle" }} /> Contact support — we answer fast
-              </a>
+              </Link>
             </aside>
           )}
         </div>

@@ -870,17 +870,22 @@ export class PaymentsService {
 
   /** What Premium actually unlocks today, plus the optional members' room. */
   async perks(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { planType: true, planExpiresAt: true },
-    });
+    const [user, support] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { planType: true, planExpiresAt: true },
+      }),
+      this.prisma.supportSetting
+        .findUnique({ where: { id: 'default' }, select: { email: true } })
+        .catch(() => null),
+    ]);
     const premiumActive =
       !!user && user.planType === 'premium' && (!user.planExpiresAt || user.planExpiresAt > new Date());
     return {
       premiumActive,
       planExpiresAt: user?.planExpiresAt ?? null,
       telegramRoomUrl: premiumActive ? process.env.PREMIUM_TELEGRAM_URL || null : null,
-      supportEmail: process.env.PREMIUM_SUPPORT_EMAIL || 'support@syncourse.com',
+      supportEmail: support?.email ?? 'syncourse7@gmail.com',
       aiQuota: {
         free: Number(process.env.ASSISTANT_DAILY_USER) || 150,
         premium: Number(process.env.ASSISTANT_DAILY_PREMIUM) || 1000,

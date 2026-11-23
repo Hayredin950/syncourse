@@ -59,9 +59,9 @@ export function RightRail() {
         </Link>
       </div>
 
-      <a href="mailto:support@syncourse.app" className="text-xs text-muted transition-colors hover:text-text">
+      <Link href="/support" className="text-xs text-muted transition-colors hover:text-text">
         Contact support
-      </a>
+      </Link>
 
       <div className="mt-auto border-t border-border pt-3">
         <div className="flex gap-3 text-[11px] text-dim">

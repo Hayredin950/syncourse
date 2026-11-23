@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CloudinaryService, type UploadKind } from '../cloudinary/cloudinary.service';
 import { parseChatRef, TelegramService } from '../telegram/telegram.service';
 import { ContentGuardService } from '../telegram/content-guard.service';
+import { SupportService, type SupportSettingsInput } from '../support/support.service';
 import { PLANS, premiumExpiresAt } from '../payments/plans';
 import { bumpVersion, legalTitle } from '../legal/legal.constants';
 import { matchRows } from '../common/match-rows';
@@ -171,6 +172,7 @@ export class AdminService {
     private readonly cloudinary: CloudinaryService,
     private readonly telegram: TelegramService,
     private readonly guard: ContentGuardService,
+    private readonly support: SupportService,
   ) {}
 
   private async assertStaff(userId: string): Promise<void> {
@@ -2243,6 +2245,53 @@ export class AdminService {
     if (body.length < 4) throw new BadRequestException('Write the announcement first.');
     if (body.length > 3000) throw new BadRequestException('Telegram caps a message at about 4000 characters.');
     return this.telegram.broadcastToLinkedUsers(body);
+  }
+
+  // -----------------------------------------------------------------
+  // Support — contact card + ticket inbox
+  // -----------------------------------------------------------------
+
+  async getSupportSettings(userId: string) {
+    await this.assertStaff(userId);
+    return this.support.getSettings();
+  }
+
+  async updateSupportSettings(userId: string, dto: SupportSettingsInput) {
+    await this.assertStaff(userId);
+    return this.support.updateSettings(userId, dto);
+  }
+
+  async listSupportTickets(userId: string, status?: string) {
+    await this.assertStaff(userId);
+    return this.support.listTickets(status);
+  }
+
+  async supportCounts(userId: string) {
+    await this.assertStaff(userId);
+    return this.support.counts();
+  }
+
+  async getSupportTicket(userId: string, ticketId: string) {
+    await this.assertStaff(userId);
+    return this.support.getTicket(ticketId);
+  }
+
+  /**
+   * Answer a ticket. The thread is stored first, then relayed to the person's
+   * Telegram when they have one; a web-only ticket stays readable in the inbox.
+   */
+  async replySupportTicket(userId: string, ticketId: string, message: string) {
+    await this.assertStaff(userId);
+    const ticket = await this.support.addAdminReply(ticketId, userId, message);
+    const delivered = ticket.telegramId
+      ? await this.telegram.sendSupportReply(Number(ticket.telegramId), ticket.id, message)
+      : false;
+    return { ok: true, delivered, ticketId: ticket.id };
+  }
+
+  async setSupportTicketStatus(userId: string, ticketId: string, status: 'open' | 'answered' | 'closed') {
+    await this.assertStaff(userId);
+    return this.support.setStatus(ticketId, status);
   }
 }
 

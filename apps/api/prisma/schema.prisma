@@ -412,6 +412,9 @@ model User {
   certificates     Certificate[]
   redemptions      RedeemRedemption[]
   telegramLinkTokens TelegramLinkToken[]
+  supportTickets   SupportTicket[]    @relation("supportTickets")
+  supportReplies   SupportTicket[]    @relation("supportReplier")
+  supportEdits     SupportSetting[]   @relation("supportEditor")
 }
 
 /// One-time, short-lived token behind a Connect/Move Telegram deep link. A
@@ -1052,4 +1055,65 @@ model IngestDraft {
 
   @@index([status, createdAt])
   @@index([chatId, topicId])
+}
+
+// ---------------------------------------------------------------
+// Support
+// ---------------------------------------------------------------
+
+/// The operator-editable contact card. There is exactly one row; the admin
+/// settings screen edits it and every surface (web, bot, legal copy) reads it,
+/// so a changed email or channel link never requires a redeploy.
+model SupportSetting {
+  id          String   @id @default("default")
+  email       String   @default("syncourse7@gmail.com")
+  telegram    String?  @default("https://t.me/syncourse1")
+  groupUrl    String?  @default("https://t.me/syncourse_chat")
+  phone       String?
+  whatsapp    String?
+  hours       String?  @default("We usually reply within one business day.")
+  note        String?
+  updatedAt   DateTime @default(now()) @updatedAt
+  updatedById String?
+  updatedBy   User?    @relation("supportEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+/// A conversation a user started from the bot (or the web). Each message is a
+/// row, so an operator can answer and the user can follow up without losing
+/// the earlier context. `telegramId` is the delivery address; a ticket from the
+/// web without a linked Telegram account is answered in the admin inbox only.
+model SupportTicket {
+  id               String   @id @default(cuid())
+  userId           String?
+  telegramId       BigInt?
+  telegramUsername String?
+  name             String?
+  contactEmail     String?
+  subject          String?
+  status           String   @default("open") // open | answered | closed
+  priority         String   @default("normal") // normal | high
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  lastMessageAt    DateTime @default(now())
+  repliedAt        DateTime?
+  repliedById      String?
+  user             User?    @relation("supportTickets", fields: [userId], references: [id], onDelete: SetNull)
+  repliedBy        User?    @relation("supportReplier", fields: [repliedById], references: [id], onDelete: SetNull)
+  messages         SupportMessage[]
+
+  @@index([status, lastMessageAt])
+  @@index([telegramId])
+  @@index([userId])
+}
+
+model SupportMessage {
+  id         String        @id @default(cuid())
+  ticketId   String
+  direction  String // user | admin
+  body       String
+  authorName String?
+  createdAt  DateTime      @default(now())
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
 }

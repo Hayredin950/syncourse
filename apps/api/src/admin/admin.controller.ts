@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, ValidateNested, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -407,6 +408,46 @@ class BroadcastDto {
   text: string;
 }
 
+class AdminSupportSettingsDto {
+  @IsOptional()
+  @IsString()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  telegram?: string;
+
+  @IsOptional()
+  @IsString()
+  groupUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  whatsapp?: string;
+
+  @IsOptional()
+  @IsString()
+  hours?: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+class AdminSupportReplyDto {
+  @IsString()
+  message: string;
+}
+
+class AdminSupportStatusDto {
+  @IsIn(['open', 'answered', 'closed'])
+  status: 'open' | 'answered' | 'closed';
+}
+
 class BatchApplyDto {
   @IsIn(['lecturer', 'organization', 'category', 'level', 'prerequisites', 'audience', 'tags'])
   field: AdminBatchField;
@@ -772,5 +813,59 @@ export class AdminController {
     @Param('linkId') linkId: string,
   ) {
     return this.admin.removeTelegramFile(user.id, slug, linkId);
+  }
+
+  // -----------------------------------------------------------------
+  // Support — contact card + ticket inbox
+  // -----------------------------------------------------------------
+
+  /** Staff-only. The operator-editable contact card. */
+  @Get('support/settings')
+  supportSettings(@CurrentUser() user: AuthUser) {
+    return this.admin.getSupportSettings(user.id);
+  }
+
+  /** Staff-only. Change any contact method; the web and bot read it live. */
+  @Patch('support/settings')
+  updateSupportSettings(@CurrentUser() user: AuthUser, @Body() dto: AdminSupportSettingsDto) {
+    return this.admin.updateSupportSettings(user.id, dto);
+  }
+
+  /** Staff-only. Open/answered/closed ticket queue. */
+  @Get('support/tickets')
+  supportTickets(@CurrentUser() user: AuthUser, @Query('status') status?: string) {
+    return this.admin.listSupportTickets(user.id, status);
+  }
+
+  /** Staff-only. Counts for the nav badge. */
+  @Get('support/counts')
+  supportCounts(@CurrentUser() user: AuthUser) {
+    return this.admin.supportCounts(user.id);
+  }
+
+  /** Staff-only. One thread with every message. */
+  @Get('support/tickets/:id')
+  supportTicket(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.admin.getSupportTicket(user.id, id);
+  }
+
+  /** Staff-only. Answer in the thread; delivered to Telegram when linked. */
+  @Post('support/tickets/:id/reply')
+  replySupportTicket(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AdminSupportReplyDto,
+  ) {
+    return this.admin.replySupportTicket(user.id, id, dto.message);
+  }
+
+  /** Staff-only. Close or re-open a thread. */
+  @Patch('support/tickets/:id')
+  setSupportStatus(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AdminSupportStatusDto,
+  ) {
+    return this.admin.setSupportTicketStatus(user.id, id, dto.status);
   }
 }

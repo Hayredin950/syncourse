@@ -9,6 +9,7 @@ import {
   Inbox,
   Layers,
   LayoutDashboard,
+  LifeBuoy,
   Scale,
   ScrollText,
   Send,
@@ -81,6 +82,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
     label: "Community",
     items: [
       { href: "/admin/users", label: "Users", icon: Users, keywords: "accounts members people staff roles" },
+      {
+        href: "/admin/support",
+        label: "Support",
+        icon: LifeBuoy,
+        keywords: "tickets help questions inbox replies contact",
+      },
       { href: "/admin/reviews", label: "Reviews", icon: Star, keywords: "comments discussion moderation spam" },
     ],
   },

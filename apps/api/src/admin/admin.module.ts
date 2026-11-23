@@ -3,11 +3,12 @@ import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { TelegramModule } from '../telegram/telegram.module';
+import { SupportModule } from '../support/support.module';
 
 @Module({
   // Cloudinary signs browser-direct uploads; Telegram backs the file-linking
   // console, so the bot's commands and the web share one implementation.
-  imports: [CloudinaryModule, TelegramModule],
+  imports: [CloudinaryModule, TelegramModule, SupportModule],
   controllers: [AdminController],
   providers: [AdminService],
   exports: [AdminService],
