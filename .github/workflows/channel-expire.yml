@@ -49,6 +49,7 @@ jobs:
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          TELEGRAM_GROUP_ID: ${{ secrets.TELEGRAM_GROUP_ID || '-1003949840205' }}
           TELEGRAM_CHANNEL_TTL_DAYS: '6'
           LIMIT: ${{ github.event.inputs.limit || '100' }}
         run: npx tsx apps/api/prisma/channel-expire.ts "$LIMIT"

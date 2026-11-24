@@ -1240,7 +1240,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               `${DIV}\n` +
               `📚 <b>${d.total}</b> courses · 📣 <b>${d.announced}</b> announced · 🟢 <b>${d.live}</b> live\n` +
               `⏳ <b>${d.dueToExpire}</b> due to expire · 🆕 <b>${d.neverAnnounced}</b> never announced\n` +
-              `🗄 <b>${d.missingGroupCopy}</b> missing a group copy\n` +
+              `🗄 <b>${d.missingGroupCopy}</b> expired without an archive copy\n` +
               (d.fixed
                 ? `${DIV}\n✅ Repaired: ${d.fixed.posted} posted · ${d.fixed.updated} updated · ${d.fixed.expired} expired · ${d.fixed.deleted} removed\n`
                 : '') +
@@ -2524,32 +2524,36 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           .catch(() => undefined);
       }
     }
-    // The group is the permanent archive: the same card is posted once, edited
-    // when the course changes, and never expired. A failure here must not undo
-    // the channel post, so it is logged and ignored.
-    const group =
-      String(GROUP_CHAT_ID) === String(chat)
-        ? null
-        : await this.upsertChannelPost(
-            GROUP_CHAT_ID,
-            { messageId: course.groupMessageId, kind: course.groupPostKind, hash: course.groupPostHash },
-            caption,
-            kb,
-            image,
-            hash,
-            true,
-          ).catch(() => null);
-    if (group?.posted && !group.unchanged && group.messageId) {
-      await this.prisma.course
-        .update({
-          where: { slug },
-          data: {
-            groupMessageId: BigInt(group.messageId),
-            groupPostKind: group.kind,
-            groupPostHash: hash,
-          },
-        })
-        .catch(() => undefined);
+    // The channel and its discussion group are linked, so Telegram already
+    // posts every live announcement to the group. Mirroring it again would
+    // duplicate the card. The group's permanent archive copy is created by the
+    // expiry worker just before the channel post is deleted; after that, an
+    // edit here refreshes that archived copy in place.
+    if (channelExpired) {
+      const group =
+        String(GROUP_CHAT_ID) === String(chat)
+          ? null
+          : await this.upsertChannelPost(
+              GROUP_CHAT_ID,
+              { messageId: course.groupMessageId, kind: course.groupPostKind, hash: course.groupPostHash },
+              caption,
+              kb,
+              image,
+              hash,
+              true,
+            ).catch(() => null);
+      if (group?.posted && !group.unchanged && group.messageId) {
+        await this.prisma.course
+          .update({
+            where: { slug },
+            data: {
+              groupMessageId: BigInt(group.messageId),
+              groupPostKind: group.kind,
+              groupPostHash: hash,
+            },
+          })
+          .catch(() => undefined);
+      }
     }
     // Keep the pinned index and letter lists in step with the catalogue.
     if (channel && !channel.unchanged && refreshIndex) {
@@ -3135,7 +3139,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }),
       this.prisma.course.count({ where: { ...settledWhere, channelAnnouncedAt: null } }),
       this.prisma.course.count({
-        where: { ...settledWhere, groupMessageId: null, channelAnnouncedAt: { not: null } },
+        // A live post already appears in the linked discussion group. Only an
+        // expired announcement needs a bot-made archive copy.
+        where: {
+          ...settledWhere,
+          channelMessageId: null,
+          groupMessageId: null,
+          channelAnnouncedAt: { not: null },
+        },
       }),
     ]);
     let fixed: { posted: number; updated: number; expired: number; deleted: number } | undefined;
@@ -3222,6 +3233,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
                 ...settledWhere,
                 groupMessageId: null,
                 channelAnnouncedAt: { not: null },
+                // Live posts are already in the linked group. Backfill only
+                // announcements whose channel copy has expired.
+                channelMessageId: null,
                 slug: { notIn: alreadyQueued },
               },
               select: { slug: true },

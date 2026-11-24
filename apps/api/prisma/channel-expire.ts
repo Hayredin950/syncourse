@@ -22,11 +22,44 @@ import { StringSession } from 'telegram/sessions';
 const prisma = new PrismaClient();
 const TTL_DAYS = Math.min(Math.max(Number(process.env.TELEGRAM_CHANNEL_TTL_DAYS) || 6, 5), 7);
 
+/**
+ * The channel and its discussion group are linked, so Telegram deletes the
+ * group's automatic forward when the channel post goes away. Copy the card to
+ * the group first so the community keeps a permanent archive copy.
+ */
+async function copyToGroup(
+  botToken: string,
+  channel: string,
+  group: string,
+  messageId: number,
+): Promise<number> {
+  const res = await fetch(`https://api.telegram.org/bot${botToken}/copyMessage`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: group,
+      from_chat_id: channel,
+      message_id: messageId,
+      disable_notification: true,
+    }),
+  });
+  const json = (await res.json()) as {
+    ok: boolean;
+    description?: string;
+    result?: { message_id?: number };
+  };
+  if (!json.ok || !json.result?.message_id) {
+    throw new Error(json.description ?? 'copyMessage failed');
+  }
+  return json.result.message_id;
+}
+
 async function main() {
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = process.env.TELEGRAM_API_HASH ?? '';
   const botToken = process.env.TELEGRAM_BOT_TOKEN ?? '';
   const chat = process.env.TELEGRAM_CHANNEL_ID || '-1003936811372';
+  const group = process.env.TELEGRAM_GROUP_ID || '-1003949840205';
   const limit = Math.min(Math.max(Number(process.argv[2]) || 100, 1), 100);
   if (!apiId || !apiHash || !botToken) {
     throw new Error('TELEGRAM_API_ID, TELEGRAM_API_HASH and TELEGRAM_BOT_TOKEN are required');
@@ -38,7 +71,15 @@ async function main() {
       channelMessageId: { not: null },
       OR: [{ deletedAt: { not: null } }, { channelPostedAt: { lte: cutoff } }],
     },
-    select: { id: true, slug: true, channelMessageId: true, deletedAt: true },
+    select: {
+      id: true,
+      slug: true,
+      channelMessageId: true,
+      channelPostKind: true,
+      channelPostHash: true,
+      groupMessageId: true,
+      deletedAt: true,
+    },
     orderBy: { channelPostedAt: 'asc' },
     take: limit,
   });
@@ -66,6 +107,25 @@ async function main() {
   let kept = 0;
   for (const course of due) {
     const messageId = Number(course.channelMessageId);
+    // Archive first. If the copy fails, keep the channel post: losing the only
+    // copy is worse than leaving it up for another run.
+    if (!course.groupMessageId && String(group) !== String(chat)) {
+      try {
+        const groupMessageId = await copyToGroup(botToken, chat, group, messageId);
+        await prisma.course.update({
+          where: { id: course.id },
+          data: {
+            groupMessageId: BigInt(groupMessageId),
+            groupPostKind: course.channelPostKind,
+            groupPostHash: course.channelPostHash,
+          },
+        });
+      } catch (err) {
+        kept++;
+        console.warn(`✗ archive ${course.slug} (message ${messageId}): ${(err as Error).message}`);
+        continue;
+      }
+    }
     try {
       await client.deleteMessages(entity, [messageId], { revoke: true });
       await prisma.course.update({
