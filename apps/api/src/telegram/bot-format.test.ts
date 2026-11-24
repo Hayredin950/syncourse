@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  botHeader,
+  catalogRowHtml,
+  channelCaptionHtml,
+  compact,
+  courseCardHtml,
+  hashtags,
+  priceLine,
+  type CourseCardFacts,
+} from './bot-format';
+
+/**
+ * Pure checks for the bot's card text. No token, no database: these are the
+ * strings Telegram will render, so escaping and length limits are the parts
+ * that must never regress silently.
+ */
+
+const base: CourseCardFacts = {
+  title: 'Complete Machine Learning & Data Science',
+  slug: 'complete-machine-learning',
+  description: 'A long, practical course that starts from the basics and ends with real projects.',
+  typeLabel: '📘 Course',
+  level: 'Beginner',
+  lecturer: 'Andrei Neagoie',
+  categories: ['Data Science', 'Machine Learning'],
+  tags: ['python'],
+  ratingAvg: 4.83,
+  ratingCount: 1234,
+  downloads: 12345,
+  lessons: 42,
+  fileCount: 12,
+  moduleCount: 8,
+  totalMb: 3500,
+  fileName: 'complete.zip',
+  fileSizeMb: 3500,
+  isPremium: true,
+  price: 499,
+  originalPrice: 999,
+  premiumActive: false,
+  appUrl: 'https://syncourse.pages.dev',
+  inside: '📄 <b>120</b> files inside · 3.4 GB · 90 video',
+};
+
+test('the header is the same on every screen', () => {
+  assert.match(botHeader('Course'), /SYNCOURSE/);
+  assert.match(botHeader('Course'), /Course/);
+  assert.match(botHeader('Course'), /━/);
+});
+
+test('a course card shows only what a reader needs', () => {
+  const html = courseCardHtml(base);
+  assert.match(html, /🎬 <b>Complete Machine Learning/);
+  assert.match(html, /📘 Course · 🎚 Beginner · ⭐ <b>4\.8<\/b>/);
+  assert.match(html, /📄 <b>120<\/b> files inside/);
+  assert.match(html, /👨‍🏫 Andrei Neagoie/);
+  assert.match(html, /🔒 unlock on the web/);
+  assert.match(html, /https:\/\/syncourse\.pages\.dev\/courses\/complete-machine-learning/);
+  // Counters and hashtags belong to the catalogue/channel, not the card.
+  assert.doesNotMatch(html, /downloads/);
+  assert.doesNotMatch(html, /At a glance/);
+  assert.doesNotMatch(html, /#DataScience/);
+});
+
+test('an active plan is shown as covered, not as a price', () => {
+  const html = courseCardHtml({ ...base, premiumActive: true });
+  assert.match(html, /✅ your plan covers this/);
+  assert.doesNotMatch(html, /unlock on the web/);
+});
+
+test('a free course says so without a price', () => {
+  assert.match(priceLine({ isPremium: false, price: null, originalPrice: null }), /Free/);
+  assert.match(
+    priceLine({ isPremium: false, price: 100, originalPrice: 200 }),
+    /100 ETB.*<s>200 ETB<\/s>/,
+  );
+});
+
+test('course-provided text is escaped, never interpreted as HTML', () => {
+  const html = courseCardHtml({
+    ...base,
+    title: 'Rust <script>alert(1)</script> & friends',
+    lecturer: 'A & B <b>bold</b>',
+  });
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(html, /A &amp; B &lt;b&gt;bold&lt;\/b&gt;/);
+});
+
+test('the channel caption stays under the 1024-character caption cap', () => {
+  const caption = channelCaptionHtml({
+    title: 'A very long course title '.repeat(20),
+    description: 'word '.repeat(400),
+    typeLabel: '📘 Course',
+    level: 'All levels',
+    lecturer: 'Someone With A Long Name',
+    categories: ['Data Science', 'Machine Learning', 'Deep Learning'],
+    tags: ['python', 'pytorch', 'tensorflow', 'pandas'],
+    ratingAvg: 4.5,
+    ratingCount: 10,
+    downloads: 4,
+    fileCount: 3,
+    moduleCount: 2,
+    totalMb: 700,
+    isPremium: false,
+    price: null,
+    originalPrice: null,
+    appUrl: 'https://syncourse.pages.dev',
+  });
+  assert.ok(caption.length <= 1000, `caption was ${caption.length} characters`);
+  assert.match(caption, /📦 3 files · 700 MB/);
+  assert.match(caption, /syncourse\.pages\.dev/);
+});
+
+test('a catalog row links its title and names the file', () => {
+  const html = catalogRowHtml(
+    {
+      title: 'Docker & Kubernetes',
+      slug: 'docker-kubernetes',
+      deepLink: 'https://t.me/syncourse_bot?start=dl_docker-kubernetes',
+      typeLabel: '📗 Mini-course',
+      level: 'Intermediate',
+      ratingAvg: 4.2,
+      ratingCount: 20,
+      isPremium: false,
+      lecturer: 'Someone',
+      categories: ['DevOps'],
+      tags: ['docker'],
+      fileCount: 3,
+      sizeMb: 2048,
+      firstName: 'docker.zip',
+    },
+    9,
+  );
+  assert.match(html, /^<b>09<\/b> ▸ <a href="https:\/\/t\.me\/syncourse_bot\?start=dl_docker-kubernetes"><b>Docker &amp; Kubernetes<\/b><\/a>/);
+  assert.match(html, /📗 Mini-course · 🎚 Intermediate · ⭐ <b>4\.2<\/b>/);
+  assert.match(html, /📦 3 files · 2\.0 GB/);
+  assert.doesNotMatch(html, /#DevOps/);
+  assert.doesNotMatch(html, /Someone/);
+});
+
+test('numbers are compact and hashtags are safe', () => {
+  assert.equal(compact(999), '999');
+  assert.equal(compact(1234), '1.2K');
+  assert.equal(compact(1_000_000), '1M');
+  assert.equal(compact(0), '0');
+  assert.equal(hashtags(['A B', 'C++', 'A B']), '#AB #C #Syncourse');
+  assert.equal(hashtags(Array.from({ length: 9 }, (_, i) => `Tag ${i}`)).split(' ').length, 6);
+});

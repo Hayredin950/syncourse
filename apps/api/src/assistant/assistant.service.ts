@@ -77,34 +77,83 @@ function trimWrappers(value: string): string {
  * with an unrelated course. Bracketed and quoted names are tried first, then a
  * bare run, and every candidate is normalised the same way.
  */
-export function fileQueryIn(question: string): string | null {
+/** Strip the question words and UI labels that wrap a pasted file name. */
+function cleanFileCandidate(raw: string): string {
+  let name = trimWrappers(raw);
+  let prev = '';
+  do {
+    prev = name;
+    name = name
+      .replace(
+        /^(?:where(?:'s| is| can i find| do i find)?|to find|find|locate|search for|show me|do we have|is there|get|download|open)\s+/i,
+        '',
+      )
+      .replace(/^[·•|:,\-–—]+\s*/, '')
+      .replace(/^\d{1,3}(?:\.\d+)?\s*(?:MB|GB|KB|TB)\b\s*/i, '')
+      .replace(/^\d{1,3}\s+part\b\s*\d*\s*/i, '')
+      .replace(/^part\s*\d*\s*/i, '')
+      // A bare module counter ("01 ", "2 ") in front of the real name.
+      .replace(/^\d{1,3}\s+(?=\S)/, '')
+      .trim();
+  } while (name !== prev);
+  return trimWrappers(name).replace(/\s+/g, ' ');
+}
+
+/**
+ * Every plausible file name in a question, best first.
+ *
+ * Readers paste more than the name: a module counter, the part label and the
+ * size from the card (`02 2. OPTIONAL Python Crash Course 1 part · 87 MB 01
+ * 2. OPTIONAL Python Crash Course.zip`), or a sentence around it. One clean
+ * string cannot serve both a spaced name and an underscored one, so the caller
+ * gets candidates and uses the first that actually exists.
+ */
+export function fileQueriesIn(question: string): string[] {
   const q = question.replace(/\s+/g, ' ').trim();
-  const candidates: string[] = [];
+  const raws: string[] = [];
 
   for (const match of q.matchAll(/\[([^[\]]{4,180}\.[a-z0-9]{2,6})\]/gi)) {
-    candidates.push(match[1]);
+    raws.push(match[1]);
   }
   const quoted = q.match(/["“'‘]([^"”'’\n]{4,180}\.[a-z0-9]{2,6})["”'’]/i);
-  if (quoted?.[1]) candidates.push(quoted[1]);
+  if (quoted?.[1]) raws.push(quoted[1]);
   const bare = q.match(
     /((?:[A-Za-z0-9][\w()[\]&+,'’.\-]*\s+){0,12}[A-Za-z0-9][\w()[\]&+,'’.\-]*\.[a-z0-9]{2,6})(?=\s|$|[?"'”\])])/i,
   );
-  if (bare?.[1]) candidates.push(bare[1]);
+  if (bare?.[1]) raws.push(bare[1]);
 
-  for (const raw of candidates) {
-    let name = trimWrappers(raw)
-      .replace(
-        /^(?:where(?:'s| is| can i find| do i find)?|find|locate|search for|show me|do we have|is there|get|download|open)\s+/i,
-        '',
-      )
-      .trim();
-    name = trimWrappers(name).replace(/\s+/g, ' ');
-    if (name.length < 6) continue;
-    if (!/\.[a-z0-9]{2,6}$/i.test(name)) continue;
-    if (!/[a-z0-9]/i.test(name.slice(0, -4))) continue;
-    return name;
+  const out: string[] = [];
+  const add = (value: string) => {
+    const name = trimWrappers(value).replace(/\s+/g, ' ').trim();
+    if (name.length < 6) return;
+    if (!/\.[a-z0-9]{2,6}$/i.test(name)) return;
+    if (!/[a-z0-9]/i.test(name.slice(0, -4))) return;
+    if (!out.includes(name)) out.push(name);
+  };
+
+  for (const raw of raws) {
+    const cleaned = cleanFileCandidate(raw);
+    // A card label before the name is a strong signal that the real name is
+    // the last segment or the last word, not the whole run.
+    const noisy = /(?:·|\b\d+(?:\.\d+)?\s*(?:MB|GB|KB|TB)\b|\bpart\b)/i.test(cleaned);
+    const lastToken = cleaned.split(/\s+/).pop() ?? '';
+    const afterSeparator = raw.split(/[·•|]/).pop() ?? '';
+    if (noisy) {
+      add(cleanFileCandidate(afterSeparator));
+      add(lastToken);
+      add(cleaned);
+    } else {
+      add(cleaned);
+      add(cleanFileCandidate(afterSeparator));
+      add(lastToken);
+    }
   }
-  return null;
+  return out;
+}
+
+/** The single best candidate, kept for the not-found message and tests. */
+export function fileQueryIn(question: string): string | null {
+  return fileQueriesIn(question)[0] ?? null;
 }
 
 /** Lowercase, extension-free key used to rank near matches. */
@@ -148,6 +197,25 @@ export function retrievalQuery(question: string, history: ChatTurn[]): string {
 export function isRecommendationQuestion(question: string): boolean {
   return /\b(?:which\s+(?:course|one)|what\s+course|recommend\w*|suggest\w*|seggest\w*|should\s+i\s+(?:take|start|learn|study)|where\s+(?:can|should)\s+i\s+(?:learn|start)|best\s+course|how\s+(?:can|do)\s+i\s+(?:master|learn))\b/i.test(
     question,
+  );
+}
+
+/**
+ * A follow-up that asks for a starting point or a prerequisite rather than a
+ * subject explanation. These are answered from the course in scope, because a
+ * generic "start with a beginner course" is not what the reader asked.
+ */
+export function isCourseOrderQuestion(question: string): boolean {
+  const q = question.replace(/\s+/g, ' ').trim();
+  return (
+    /\bwhich\s+(?:one|module|part|file|course)\b[^?]{0,40}\b(?:start|begin|watch|do|take|open|first)\b/i.test(
+      q,
+    ) ||
+    /\bwhere\s+(?:do|should|can)\s+i\s+(?:start|begin)\b/i.test(q) ||
+    /\bwhat(?:'s| is)\s+the\s+prerequisites?\b/i.test(q) ||
+    /\bwhat\s+are\s+the\s+prerequisites?\b/i.test(q) ||
+    /\bdo\s+i\s+need\s+(?:a\s+|any\s+)?prerequisites?\b/i.test(q) ||
+    /\bwhat\s+should\s+i\s+(?:start|watch|do)\s+first\b/i.test(q)
   );
 }
 
@@ -278,10 +346,22 @@ export class AssistantService {
     // subject question. Answering it from an LLM risks a plausible-sounding
     // wrong module, so an exact file-name match is answered deterministically
     // before retrieval or a provider is touched.
-    const fileName = this.fileNameIn(clean);
-    if (fileName) {
-      const found = await this.locateFile(fileName, opts);
+    const history = cleanHistory(opts.history);
+    const fileNames = fileQueriesIn(clean);
+    if (fileNames.length) {
+      const found = await this.locateFile(fileNames, opts);
       if (found) return found;
+    }
+
+    // "Which one should I start with?" and "What is the prerequisite?" are
+    // follow-ups, not subject searches. On a course page the scope is known;
+    // after a file lookup the course is recoverable from the earlier turn.
+    if (isCourseOrderQuestion(clean)) {
+      const slug = opts.courseSlug ?? (await this.courseSlugFromHistory(history));
+      if (slug) {
+        const started = await this.answerCourseStart(slug, clean, opts);
+        if (started) return started;
+      }
     }
 
     // Questions about Syncourse itself — its content types, access rules,
@@ -304,7 +384,6 @@ export class AssistantService {
       opts.userId ? (premium ? 'premium' : 'member') : 'anon',
     );
 
-    const history = cleanHistory(opts.history);
     const retrieval = await this.retrieval.retrieve(retrievalQuery(clean, history), {
       courseSlug: opts.courseSlug,
       userId: opts.userId,
@@ -384,75 +463,288 @@ export class AssistantService {
     return fileQueryIn(question);
   }
 
+  /**
+   * The course a previous file question was about. "Which one should I start
+   * with?" often follows "where is <file>.zip"; without this the follow-up has
+   * no course and falls back to a generic recommendation.
+   */
+  private async courseSlugFromHistory(history: ChatTurn[]): Promise<string | null> {
+    const previous = [...history].reverse().find((t) => t.role === 'user');
+    if (!previous) return null;
+    const names = fileQueriesIn(previous.content);
+    if (!names.length) return null;
+    // Try each candidate on its own, best first. A combined OR over a short
+    // fallback ("Course.zip") can land on an unrelated course.
+    for (const name of names) {
+      const needles = Array.from(
+        new Set([name, name.replace(/\.[a-z0-9]{2,6}$/i, '').trim()].filter((n) => n.length >= 4)),
+      );
+      if (!needles.length) continue;
+      const link = await this.prisma.telegramCourseLink.findFirst({
+        where: {
+          OR: needles.map((needle) => ({
+            fileName: { contains: needle, mode: 'insensitive' as const },
+          })),
+        },
+        select: { course: { select: { slug: true } } },
+        orderBy: { fileName: 'asc' },
+      });
+      if (link?.course.slug) return link.course.slug;
+    }
+    return null;
+  }
+
+  /**
+   * "Which one should I start with?" / "What is the prerequisite?" for one
+   * course. Answered from the real module order and the course's own
+   * prerequisite field, never from a guess.
+   */
+  private async answerCourseStart(
+    slug: string,
+    question: string,
+    opts: { userId?: string },
+  ): Promise<AssistantAnswer | null> {
+    const premium = await this.isPremium(opts.userId);
+    const appUrl = (process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev').replace(/\/$/, '');
+    const course = await this.prisma.course.findUnique({
+      where: { slug },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        deletedAt: true,
+        prerequisites: true,
+        isPremium: true,
+        ratingAvg: true,
+        ratingCount: true,
+        level: { select: { name: true } },
+        sections: {
+          orderBy: { orderIndex: 'asc' },
+          select: { title: true, orderIndex: true },
+        },
+        telegramFiles: {
+          orderBy: [{ moduleOrder: 'asc' }, { partIndex: 'asc' }],
+          select: {
+            fileName: true,
+            moduleTitle: true,
+            moduleOrder: true,
+            partIndex: true,
+            scanStatus: true,
+          },
+        },
+      },
+    });
+    if (!course || course.deletedAt) return null;
+
+    const wantsPrereq = /prerequisite/i.test(question);
+    const level = course.level?.name ?? 'All Levels';
+    const rating =
+      course.ratingCount > 0
+        ? ` Rated ${course.ratingAvg.toFixed(1)}/5 by ${course.ratingCount.toLocaleString('en-US')} reader${course.ratingCount === 1 ? '' : 's'}.`
+        : '';
+    const lines: string[] = [];
+
+    if (wantsPrereq) {
+      const prerequisite = course.prerequisites?.trim();
+      lines.push(
+        prerequisite
+          ? `Prerequisite for “${course.title}”: ${prerequisite}`
+          : `“${course.title}” lists no prerequisite on its page. It is a ${level} course.${rating}`,
+      );
+    }
+
+    // Group the linked files by module so "start with" names a real first step.
+    const groups: { title: string; order: number; files: { name: string; part: number }[] }[] = [];
+    for (const file of course.telegramFiles) {
+      if (!file.fileName) continue;
+      const title = file.moduleTitle ?? '';
+      let group = groups.find((g) => g.title === title);
+      if (!group) {
+        group = { title, order: file.moduleOrder, files: [] };
+        groups.push(group);
+      }
+      group.files.push({ name: file.fileName, part: file.partIndex });
+    }
+    groups.sort((a, b) => a.order - b.order);
+    const steps = groups.length
+      ? groups.map((g, i) =>
+          g.title
+            ? `${i + 1}. ${g.title}${g.files.length > 1 ? ` (${g.files.length} parts)` : ''}`
+            : `${i + 1}. ${g.files[0]?.name ?? 'Files'}`,
+        )
+      : course.sections.map((section, i) => `${i + 1}. ${section.title}`);
+
+    if (steps.length) {
+      const first = groups.length
+        ? groups[0].title || groups[0].files[0]?.name
+        : course.sections[0]?.title;
+      lines.push(`Start with ${first}.`);
+      lines.push(
+        `The course runs in this order: ${steps.slice(0, 6).join(' → ')}${
+          steps.length > 6 ? ` … and ${steps.length - 6} more` : ''
+        }.`,
+      );
+    } else {
+      lines.push('No modules or files are attached yet, so the course page is the place to start.');
+    }
+
+    if (course.isPremium && !premium) {
+      lines.push('This is a Premium course, so an active plan is needed before the files open.');
+    }
+
+    return {
+      answer: lines.join('\n\n'),
+      scope: 'catalogue',
+      mode: 'extractive',
+      provider: null,
+      model: null,
+      notice: null,
+      citations: [
+        {
+          index: 1,
+          courseId: course.id,
+          courseTitle: course.title,
+          courseSlug: course.slug,
+          kind: 'lesson',
+          name: wantsPrereq ? 'Prerequisites' : 'Course order',
+          moduleTitle: null,
+          snippet: wantsPrereq ? 'Prerequisite listed on the course page.' : 'Module order from the course files.',
+          url: `/courses/${course.slug}`,
+        },
+      ],
+      courses: [
+        {
+          id: course.id,
+          title: course.title,
+          slug: course.slug,
+          level,
+          ratingAvg: course.ratingAvg,
+          isPremium: course.isPremium,
+          locked: course.isPremium && !premium,
+        },
+      ],
+      premiumActive: premium,
+    };
+  }
+
   /** Exact-ish file-name lookup across course packs and resource attachments. */
   private async locateFile(
-    query: string,
+    query: string | string[],
     opts: { userId?: string; courseSlug?: string },
   ): Promise<AssistantAnswer | null> {
     const premium = await this.isPremium(opts.userId);
     const appUrl = (process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev').replace(/\/$/, '');
-    const cleaned = query.replace(/[\[\](){}]/g, ' ').replace(/\s+/g, ' ').trim();
-    const base = cleaned.replace(/\.[a-z0-9]{2,6}$/i, '').trim();
+    const queries = (Array.isArray(query) ? query : [query])
+      .map((q) => q.replace(/[\[\](){}]/g, ' ').replace(/\s+/g, ' ').trim())
+      .filter((q) => q.length >= 4);
+    if (queries.length === 0) return null;
+    const cleaned = queries[0];
     // The stored name may include the extension, the reader may have omitted
-    // it — search for both rather than guessing which one they typed.
-    const needles = Array.from(new Set([cleaned, base].filter((n) => n.length >= 4)));
-    if (needles.length === 0) return null;
-    const nameFilter = needles.map((needle) => ({
-      fileName: { contains: needle, mode: 'insensitive' as const },
-    }));
-
-    const [links, media] = await Promise.all([
-      this.prisma.telegramCourseLink.findMany({
-        where: {
-          OR: nameFilter,
-          ...(opts.courseSlug ? { course: { slug: opts.courseSlug } } : {}),
-        },
-        select: {
-          id: true,
-          fileName: true,
-          fileSizeMb: true,
-          moduleTitle: true,
-          scanStatus: true,
-          course: {
-            select: {
-              id: true,
-              title: true,
-              slug: true,
-              isPremium: true,
-              ratingAvg: true,
-              level: { select: { name: true } },
-            },
-          },
-        },
-        orderBy: { fileName: 'asc' },
-        take: 12,
-      }),
-      opts.courseSlug
-        ? Promise.resolve([])
-        : this.prisma.resourceMedia.findMany({
-            where: { OR: nameFilter },
-            select: {
-              id: true,
-              fileName: true,
-              fileSizeMb: true,
-              resource: { select: { id: true, title: true, slug: true, isPremium: true } },
-            },
-            orderBy: { fileName: 'asc' },
-            take: 8,
-          }),
-    ]);
+    // it. Each candidate is searched on its own, best first: a short fallback
+    // such as "Course.zip" must never drag a broad match in front of the name
+    // the reader actually pasted.
+    const attempts = queries.map((q) => {
+      const name = q.replace(/[\[\](){}]/g, ' ').replace(/\s+/g, ' ').trim();
+      const base = name.replace(/\.[a-z0-9]{2,6}$/i, '').trim();
+      return Array.from(new Set([name, base].filter((n) => n.length >= 4)));
+    });
 
     // Exact first, then prefix, then anywhere. A short query must not put a
     // loosely related file above the one the reader named.
-    const wanted = fileKey(cleaned);
-    const rank = (name: string | null) => {
+    const rankFor = (name: string | null, keys: string[]) => {
       const key = fileKey(name ?? '');
       if (!key) return 4;
-      if (key === wanted) return 0;
-      if (key.startsWith(wanted)) return 1;
-      if (key.includes(wanted)) return 2;
-      return 3;
+      let best = 3;
+      for (const wanted of keys) {
+        if (key === wanted) return 0;
+        if (key.startsWith(wanted) || wanted.startsWith(key)) best = Math.min(best, 1);
+        else if (key.includes(wanted) || wanted.includes(key)) best = Math.min(best, 2);
+      }
+      return best;
     };
+
+    const fetchRound = async (needles: string[]) => {
+      const nameFilter = needles.map((needle) => ({
+        fileName: { contains: needle, mode: 'insensitive' as const },
+      }));
+      const [links, media] = await Promise.all([
+        this.prisma.telegramCourseLink.findMany({
+          where: {
+            OR: nameFilter,
+            ...(opts.courseSlug ? { course: { slug: opts.courseSlug } } : {}),
+          },
+          select: {
+            id: true,
+            fileName: true,
+            fileSizeMb: true,
+            moduleTitle: true,
+            scanStatus: true,
+            course: {
+              select: {
+                id: true,
+                title: true,
+                slug: true,
+                isPremium: true,
+                ratingAvg: true,
+                level: { select: { name: true } },
+              },
+            },
+          },
+          orderBy: { fileName: 'asc' },
+          take: 12,
+        }),
+        opts.courseSlug
+          ? Promise.resolve([])
+          : this.prisma.resourceMedia.findMany({
+              where: { OR: nameFilter },
+              select: {
+                id: true,
+                fileName: true,
+                fileSizeMb: true,
+                resource: { select: { id: true, title: true, slug: true, isPremium: true } },
+              },
+              orderBy: { fileName: 'asc' },
+              take: 8,
+            }),
+      ]);
+      return { needles, links, media };
+    };
+
+    // Try the strongest candidate first and stop as soon as it matches exactly.
+    // Only when it misses do the noisier fallbacks run, so a broad word like
+    // "Course" can never crowd out the pasted name.
+    const rounds: Awaited<ReturnType<typeof fetchRound>>[] = [];
+    for (const needles of attempts) {
+      const round = await fetchRound(needles);
+      if (round.links.length === 0 && round.media.length === 0) continue;
+      const keys = needles.map(fileKey).filter(Boolean);
+      const localRank = Math.min(
+        4,
+        ...round.links.map((r) => rankFor(r.fileName, keys)),
+        ...round.media.map((r) => rankFor(r.fileName, keys)),
+      );
+      rounds.push(round);
+      if (localRank <= 1) break;
+    }
+
+    const bestRound = rounds
+      .map((round) => {
+        const keys = round.needles.map(fileKey).filter(Boolean);
+        return {
+          round,
+          rank: Math.min(
+            4,
+            ...round.links.map((r) => rankFor(r.fileName, keys)),
+            ...round.media.map((r) => rankFor(r.fileName, keys)),
+          ),
+        };
+      })
+      .sort((a, b) => a.rank - b.rank)[0];
+    const links = bestRound?.round.links ?? [];
+    const media = bestRound?.round.media ?? [];
+    const chosenKeys = bestRound?.round.needles.map(fileKey).filter(Boolean) ?? [];
+
+    const rank = (name: string | null) => rankFor(name, chosenKeys);
     const byName = <T extends { fileName: string | null }>(rows: T[]) =>
       rows
         .sort(
@@ -468,9 +760,23 @@ export class AssistantService {
       // A named file that is not in the catalogue is a real answer. Sending the
       // question to the model produced an unrelated course, which read as a
       // broken lookup.
+      const first = queries[0];
+      const noisy = /(?:\bpart\b|·|\b\d+(?:\.\d+)?\s*(?:MB|GB|KB|TB)\b)/i.test(first);
+      const stem = (n: string) => n.replace(/\.[a-z0-9]{2,6}$/i, '');
+      const inner = noisy
+        ? queries
+            .filter(
+              (n) =>
+                n !== first &&
+                stem(n).length >= 12 &&
+                fileKey(first).includes(fileKey(n)),
+            )
+            .sort((a, b) => stem(b).length - stem(a).length)[0]
+        : undefined;
+      const shown = inner ?? first;
       return {
         answer:
-          `I couldn’t find “${cleaned}” in the catalogue. ` +
+          `I couldn’t find “${shown}” in the catalogue. ` +
           'Course files are delivered by @syncourse_bot in Telegram, and this file is not in the list the site has published. ' +
           `Search the whole catalogue at ${appUrl}/search, or ask the bot with /search.`,
         scope: 'catalogue',
@@ -508,7 +814,7 @@ export class AssistantService {
         courseTitle: link.course.title,
         courseSlug: link.course.slug,
         kind: 'entry-name',
-        name: link.fileName ?? query,
+        name: link.fileName ?? cleaned,
         moduleTitle: link.moduleTitle,
         snippet: 'Exact file-name match in this course.',
         url: `/courses/${link.course.slug}`,
@@ -540,7 +846,7 @@ export class AssistantService {
         courseTitle: item.resource.title,
         courseSlug: item.resource.slug,
         kind: 'entry-name',
-        name: item.fileName ?? query,
+        name: item.fileName ?? cleaned,
         moduleTitle: null,
         snippet: 'Exact file-name match on this resource.',
         url: `/resources/${item.resource.slug}`,
@@ -549,8 +855,8 @@ export class AssistantService {
 
     const intro =
       rankedLinks.length + rankedMedia.length === 1
-        ? `I found “${rankedLinks[0]?.fileName ?? rankedMedia[0]?.fileName ?? query}”.`
-        : `I found ${rankedLinks.length + rankedMedia.length} files matching “${query}”.`;
+        ? `I found “${rankedLinks[0]?.fileName ?? rankedMedia[0]?.fileName ?? cleaned}”.`
+        : `I found ${rankedLinks.length + rankedMedia.length} files matching “${cleaned}”.`;
 
     return {
       answer: [intro, ...lines].join('\n\n'),

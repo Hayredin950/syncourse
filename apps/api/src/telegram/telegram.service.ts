@@ -9,6 +9,13 @@ import type { DraftPayload } from '../telegram-ingest/draft-parser';
 import { autoPublishBlockers } from '../telegram-ingest/draft-fields';
 import { withPartNumbers } from './part-numbering';
 import { isUnsupportedArchive, parseManifest, type ArchiveManifest } from './content-guard';
+import {
+  botHeader,
+  catalogRowHtml,
+  channelCaptionHtml,
+  courseCardHtml,
+  welcomeHtml,
+} from './bot-format';
 import { SupportService } from '../support/support.service';
 
 /** One attached Telegram file row — a course has many (one per module part). */
@@ -135,6 +142,8 @@ interface KbButton {
   text: string;
   callback_data?: string;
   url?: string;
+  /** Bot API 9.4+: "success" (green), "primary" (blue), "danger" (red). */
+  style?: 'success' | 'primary' | 'danger';
 }
 
 /** Interactive wizard state, keyed by Telegram user id — persisted to Postgres
@@ -203,6 +212,9 @@ interface NavState {
 
 const BOT_USERNAME = process.env.TELEGRAM_BOT_USERNAME || 'syncourse_bot';
 const APP_URL = process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev';
+/** Public community surfaces. Both are fixed product links, not per-course data. */
+const CHANNEL_URL = process.env.TELEGRAM_PUBLIC_CHANNEL || 'https://t.me/syncourse1';
+const GROUP_URL = process.env.TELEGRAM_PUBLIC_GROUP || 'https://t.me/syncourse_chat';
 
 /**
  * What a Course may be. Cheat-sheets, roadmaps and notes are Resources now — one
@@ -1155,6 +1167,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } else if (data === 'courses') {
       await this.pushNav(uid, { key: 'courses', page: 0 });
       await this.sendCourseList(chatId, undefined, 0, msgId, uid);
+    } else if (data === 'courselist') {
+      await this.pushNav(uid, { key: 'courselist', page: 0 });
+      await this.sendCoursePicker(chatId, undefined, 0, msgId, uid);
+    } else if (data === 'random') {
+      await this.sendRandomCourse(chatId, undefined, msgId, uid);
     } else if (data === 'search') {
       await this.pushNav(uid, { key: 'search' });
       await this.startSearchWizard(chatId, uid, undefined, msgId);
@@ -1288,7 +1305,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /** Brand header used at the top of most messages. */
   private brandHeader(title: string): string {
-    return `${DIV}\n🎓 <b>SYNCOURSE</b> <i>· ${title}</i>\n${DIV}`;
+    return botHeader(title);
   }
 
   private async sendWelcome(chatId: number, threadId?: number | null, editMessageId?: number, userId?: number) {
@@ -1296,25 +1313,28 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.prisma.course.count({ where: { deletedAt: null } }),
       this.prisma.telegramCourseLink.count(),
     ]);
-    const html =
-      `${this.brandHeader('Premium Course Delivery')}\n\n` +
-      `👋 <b>Welcome to Syncourse!</b>\n\n` +
-      `Complete course files — <b>delivered straight to this chat</b>. Pick a course and tap a part to receive it.\n\n` +
-      `${DIV}\n` +
-      `📚 <b>${courseCount}</b> courses in the catalog\n` +
-      `📦 <b>${linkedCount}</b> files ready to download\n` +
-      `⭐ Rated by thousands of learners\n` +
-      `${DIV}\n\n` +
-      `<b>How it works:</b>\n` +
-      `1️⃣ Send <code>/courses</code> to browse everything available\n` +
-      `2️⃣ Tap <b>📥 Download</b> on any course\n` +
-      `3️⃣ The file arrives here instantly ⚡\n\n` +
-      `🔗 <a href="${APP_URL}">Open the Syncourse web app →</a>`;
+    const settings = await this.support.getSettings().catch(() => null);
+    const html = welcomeHtml({
+      courses: courseCount,
+      files: linkedCount,
+      channelUrl: settings?.telegram || CHANNEL_URL,
+      groupUrl: settings?.groupUrl || GROUP_URL,
+      appUrl: APP_URL,
+    });
     const kb: KbButton[][] = [
-      [{ text: '📚 Browse courses', callback_data: 'courses' }],
-      [{ text: '🔍 Search', callback_data: 'search' }],
-      [{ text: '❓ Help', callback_data: 'help' }, { text: '🆘 Support', callback_data: 'support' }],
-      [{ text: '🌐 Web app', url: APP_URL }],
+      [{ text: '📚 Browse courses', callback_data: 'courses', style: 'success' }],
+      [
+        { text: '🔍 Search', callback_data: 'search', style: 'primary' },
+        { text: '🎲 Surprise me', callback_data: 'random' },
+      ],
+      [
+        { text: '📣 Channel', url: settings?.telegram || CHANNEL_URL },
+        { text: '💬 Community', url: settings?.groupUrl || GROUP_URL },
+      ],
+      [
+        { text: '❓ Help', callback_data: 'help' },
+        { text: '🆘 Support', callback_data: 'support' },
+      ],
     ];
     if (userId) {
       const nav = await this.navRowFor(userId);
@@ -1326,26 +1346,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private async sendHelp(chatId: number, threadId?: number | null, isAdmin = false, editMessageId?: number, userId?: number) {
     const html =
-      `${this.brandHeader('Help')}\n\n` +
+      `${this.brandHeader('Help Centre')}\n\n` +
       // Grouped by what someone is trying to do, not by command name: a reader
       // who wants a file should not have to know it is called /course-detail.
-      `<b>📚 Find something to learn</b>\n` +
+      `✦ <b>📚 Find something to learn</b>\n` +
       `${DIV}\n` +
       `<code>/courses</code> — browse everything, newest first\n` +
-      `<code>/courselist</code> — same catalog as tap-friendly cards\n` +
+      `<code>/courselist</code> — the same catalog as tap-friendly cards\n` +
       `<code>/search</code> — search courses and resources by keyword\n` +
       `<code>/course-detail</code> — one course's rating, price and files\n\n` +
-      `<b>⬇️ Get the files</b>\n` +
+      `✦ <b>⬇️ Get the files</b>\n` +
       `${DIV}\n` +
       `Tap <b>📥 Download</b> on any course card, or send <code>/download</code>.\n` +
       `Multi-part packs list each part; <b>Send everything</b> grabs the lot.\n` +
       `👑 Premium packs show a lock until your plan is active and Telegram is connected.\n\n` +
-      `<b>🆘 Get help</b>\n` +
+      `✦ <b>🆘 Get help</b>\n` +
       `${DIV}\n` +
       `<code>/support</code> — message the team; replies arrive in this chat\n` +
       `<code>/done</code> — close the current conversation when it is solved\n` +
       `In the group, reply to a bad message with <code>/report</code> to flag it.\n\n` +
-      `<b>⚙️ Your account</b>\n` +
+      `✦ <b>⚙️ Your account</b>\n` +
       `${DIV}\n` +
       `<code>/start</code> — welcome screen and quick actions\n` +
       `Connect Telegram from <a href="${APP_URL}/account">your account page</a> to link Premium and downloads.\n\n` +
@@ -1354,7 +1374,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `<code>/search machine learning</code>\n` +
       `<code>/download Complete Machine Learning</code>\n\n` +
       (isAdmin
-        ? `<b>🛡️ Admin tools</b>\n${DIV}\n` +
+        ? `✦ <b>🛡️ Admin tools</b>\n${DIV}\n` +
           `<b>Interactive:</b> <code>/edit</code> → pick course → pick field → new value\n` +
           `<b>One line:</b> <code>/edit &lt;title&gt; &lt;field&gt; &lt;value&gt;</code> — fields: title | instructor | category | level | type | price | image\n` +
           `<code>/newcourse</code> — create a course (guided wizard, 7 steps)\n` +
@@ -1377,9 +1397,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `💡 Tip: on any course, tap <b>📥 Download</b> under its listing.\n` +
       `🔗 <a href="${APP_URL}">Explore the full catalog on the web →</a>`;
     const kb: KbButton[][] = [
-      [{ text: '📚 Browse courses', callback_data: 'courses' }],
-      [{ text: '🆘 Support', callback_data: 'support' }],
-      [{ text: '🏠 Home', callback_data: 'home' }, { text: '🌐 Web app', url: APP_URL }],
+      [{ text: '📚 Browse courses', callback_data: 'courses', style: 'success' }],
+      [
+        { text: '🆘 Support', callback_data: 'support', style: 'primary' },
+        { text: '📣 Channel', url: CHANNEL_URL },
+      ],
+      [
+        { text: '💬 Community', url: GROUP_URL },
+        { text: '🌐 Web app', url: APP_URL },
+      ],
+      [{ text: '🏠 Home', callback_data: 'home' }],
     ];
     if (userId) {
       const nav = await this.navRowFor(userId);
@@ -1419,7 +1446,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `\nTap <b>✉️ Send a message</b> to open a ticket.`;
 
     const kb: KbButton[][] = [
-      [{ text: '✉️ Send a message', callback_data: 'support:new' }],
+      [{ text: '✉️ Send a message', callback_data: 'support:new', style: 'primary' }],
       [{ text: '🌐 Support page', url: `${APP_URL}/support` }],
     ];
     if (userId) {
@@ -1459,7 +1486,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       chatId,
       userId,
       html,
-      [[{ text: '✅ Done', callback_data: 'support:done' }]],
+      [[{ text: '✅ Done', callback_data: 'support:done', style: 'success' }]],
       threadId,
     );
   }
@@ -1513,7 +1540,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       [
         [
           { text: '✅ Send to support', callback_data: 'support:send' },
-          { text: 'Cancel', callback_data: 'support:cancel' },
+          { text: 'Cancel', callback_data: 'support:cancel', style: 'danger' },
         ],
       ],
     );
@@ -1567,7 +1594,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `${this.brandHeader('Support')}\n\n` +
         `✅ Received — ticket <code>#${shortId(ticketId)}</code>.\n\n` +
         `The team will reply here. You can add more detail below, or send /done.`,
-      [[{ text: '✅ Done', callback_data: 'support:done' }]],
+      [[{ text: '✅ Done', callback_data: 'support:done', style: 'success' }]],
       threadId,
     );
   }
@@ -1669,11 +1696,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       take: TelegramService.CATALOG_PAGE,
       select: { id: true, title: true, slug: true },
     });
-    const kb: KbButton[][] = courses.map((c) => [
-      // id, not slug: a long slug would push callback_data past Telegram's
-      // 64-byte cap and make it reject the whole message (buttons and all)
-      { text: `🎴 ${c.title.slice(0, 44)}`, callback_data: `course:${c.id}` },
-    ]);
+    const kb: KbButton[][] = [];
+    // Two columns, numbered like the reference index: easy to scan, and a long
+    // title still gets a readable amount of room before the truncation.
+    const keycaps = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣'];
+    for (let i = 0; i < courses.length; i += 2) {
+      kb.push(
+        courses.slice(i, i + 2).map((c, j) => ({
+          // id, not slug: a long slug would push callback_data past Telegram's
+          // 64-byte cap and make it reject the whole message (buttons and all)
+          text: `${keycaps[i + j] ?? '🎴'} ${c.title.slice(0, 26)}`,
+          callback_data: `course:${c.id}`,
+        })),
+      );
+    }
     const navRow: KbButton[] = [];
     if (safePage > 0) navRow.push({ text: '◀️ Prev', callback_data: `clp:${safePage - 1}` });
     navRow.push({ text: `📄 ${safePage + 1}/${pages}`, callback_data: 'noop' });
@@ -1703,8 +1739,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const safePage = Math.min(Math.max(page, 0), pages - 1);
     const kb = await this.pickerButtonsFor(safePage);
     kb.push([
+      { text: '📜 List view', callback_data: 'courses' },
+      { text: '🎲 Surprise me', callback_data: 'random', style: 'primary' },
+    ]);
+    kb.push([
       { text: '🔍 Search', callback_data: 'search' },
-      { text: '📚 Catalog', callback_data: 'courses' },
       { text: '🏠 Home', callback_data: 'home' },
     ]);
     if (userId) {
@@ -1712,12 +1751,54 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (nav.length) kb.push(nav);
     }
     const html =
-      `${this.brandHeader('Course Card')}\n\n` +
-      `🎴 <b>Which course's details do you want?</b>\n` +
-      `Tap a button below, or type a title.\n\n` +
-      `${DIV}\n<i>${total} courses · page ${safePage + 1}/${pages}</i>`;
+      `${this.brandHeader('Browse')}\n\n` +
+      `🎴 <b>Pick a course</b>\n` +
+      `Tap a card, or type a title.\n\n` +
+      `<i>${total} courses · page ${safePage + 1}/${pages}</i>`;
     if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
     else await this.sendRich(chatId, html, threadId, kb);
+  }
+
+  /**
+   * /random — one course, chosen at random. A learner who does not know what
+   * to pick gets a complete card instead of a wall of options.
+   */
+  private async sendRandomCourse(chatId: number, threadId?: number | null, editMessageId?: number, userId?: number) {
+    const base = { deletedAt: null, telegramFiles: { some: {} } } as const;
+    // Surprise a reader with something they can actually open: free courses for
+    // everyone, the whole library only when a plan is active. If nothing free is
+    // linked yet, fall back to the full set rather than showing an empty screen.
+    const premiumOk = await this.canDownloadPremium(chatId).catch(() => false);
+    let where: { deletedAt: null; telegramFiles: { some: Record<string, never> }; isPremium?: boolean } = base;
+    let total = await this.prisma.course.count({ where });
+    if (!premiumOk) {
+      where = { ...base, isPremium: false };
+      total = await this.prisma.course.count({ where });
+      if (total === 0) {
+        where = base;
+        total = await this.prisma.course.count({ where });
+      }
+    }
+    if (total === 0) {
+      return this.sendRich(
+        chatId,
+        `${this.brandHeader('Surprise me')}\n\n` +
+          `📭 <b>No course files yet.</b>\n\n` +
+          `Browse the catalogue to see what is coming.`,
+        threadId,
+        [[{ text: '📚 Browse courses', callback_data: 'courses', style: 'primary' }]],
+      );
+    }
+    const [course] = await this.prisma.course.findMany({
+      where,
+      orderBy: { id: 'asc' },
+      skip: Math.floor(Math.random() * total),
+      take: 1,
+      select: { slug: true },
+    });
+    if (!course) return this.sendCoursePicker(chatId, threadId, 0, editMessageId, userId);
+    if (userId) await this.pushNav(userId, { key: 'course', arg: course.slug });
+    await this.sendCourseCard(chatId, course.slug, threadId, editMessageId, userId);
   }
 
   /**
@@ -1746,28 +1827,46 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       orderBy: [{ createdAt: 'desc' }, { title: 'asc' }],
       skip: safePage * TelegramService.CATALOG_PAGE,
       take: TelegramService.CATALOG_PAGE,
-      select: { id: true, title: true, slug: true, ratingAvg: true, ratingCount: true, isPremium: true, ...LECTURER_SELECT },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        ratingAvg: true,
+        ratingCount: true,
+        isPremium: true,
+        contentType: true,
+        level: { select: { name: true } },
+        categories: { select: { category: { select: { name: true } } } },
+        tags: { select: { tag: true } },
+        ...LECTURER_SELECT,
+      },
     });
     const linkByCourse = await this.fileSummaryByCourse(courses.map((c) => c.id));
     const deepLinkBase = `https://t.me/${BOT_USERNAME}?start=dl_`;
+    const startIdx = safePage * TelegramService.CATALOG_PAGE;
     const rows = courses
       .map((c, i) => {
         const l = linkByCourse.get(c.id);
-        const startIdx = safePage * TelegramService.CATALOG_PAGE;
-        // title itself is a t.me deep-link when the file is ready — tap it
-        // anywhere to receive the file; no per-course buttons needed
-        const title = l
-          ? `<a href="${deepLinkBase}${c.slug}">${esc(c.title)}</a>`
-          : `<b>${esc(c.title)}</b>`;
-        const stars = c.ratingCount > 0 ? `⭐ ${c.ratingAvg.toFixed(1)}` : `⭐ <i>new</i>`;
-        return (
-          `${startIdx + i + 1}. ${title}\n` +
-          `   🔑 <code>${esc(c.slug)}</code>\n` +
-          (l
-            ? `   📦 ${l.count > 1 ? `${l.count} files · ${fmtSize(l.sizeMb)}` : `${esc(l.firstName ?? 'file')}${l.sizeMb ? ` · ${fmtSize(l.sizeMb)}` : ''}`} · ${stars}`
-            : `   📭 <i>no file yet</i> · ${stars}`) +
-          (c.isPremium ? ' · 🔒 Premium' : '') +
-          (lecturerLine(c) ? ` · 👨‍🏫 ${esc(lecturerLine(c))}` : '')
+        return catalogRowHtml(
+          {
+            title: c.title,
+            slug: c.slug,
+            // title itself is a t.me deep-link when the file is ready — tap it
+            // anywhere to receive the file; no per-course buttons needed
+            deepLink: l ? `${deepLinkBase}${c.slug}` : null,
+            typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
+            level: c.level?.name ?? null,
+            ratingAvg: c.ratingAvg,
+            ratingCount: c.ratingCount,
+            isPremium: c.isPremium,
+            lecturer: lecturerLine(c),
+            categories: c.categories.map((cc) => cc.category.name),
+            tags: c.tags.map((t) => t.tag),
+            fileCount: l?.count ?? 0,
+            sizeMb: l?.sizeMb ?? 0,
+            firstName: l?.firstName ?? null,
+          },
+          startIdx + i + 1,
         );
       })
       .join('\n\n');
@@ -1779,22 +1878,25 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     navRow.push({ text: `📄 ${safePage + 1}/${pages}`, callback_data: 'noop' });
     if (safePage < pages - 1) navRow.push({ text: 'Next ▶️', callback_data: `pg:${safePage + 1}` });
     kb.push(navRow);
-    // Search sits on every list, so a reader never has to type /search.
+    // Search and surprise sit on every list, so a reader never has to type /search.
+    kb.push([
+      { text: '🎲 Surprise me', callback_data: 'random', style: 'primary' },
+      { text: '🎴 Card view', callback_data: 'courselist' },
+    ]);
     kb.push([
       { text: '🔍 Search', callback_data: 'search' },
       { text: '🏠 Home', callback_data: 'home' },
-      { text: '❓ Help', callback_data: 'help' },
     ]);
-    kb.push([{ text: '🌐 Web app', url: APP_URL }]);
     if (userId) {
       const nav = await this.navRowFor(userId);
       if (nav.length) kb.push(nav);
     }
 
     const html =
-      `${this.brandHeader('Course Catalog')}\n\n${rows}\n\n${DIV}\n` +
-      `<i>${total} courses · page ${safePage + 1}/${pages}</i>` +
-      `\n<i>Tap a course title to download it instantly ⚡</i>`;
+      `${this.brandHeader('Courses')}\n\n` +
+      `<b>${total}</b> courses · page ${safePage + 1}/${pages}\n\n` +
+      `${rows}\n\n${DIV}\n` +
+      `<i>Tap a course title to download it.</i>`;
     if (editMessageId) {
       await this.editRich(chatId, editMessageId, html, kb);
     } else {
@@ -1835,50 +1937,47 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const link = files[0] ?? null;
     const totalMb = files.reduce((n, f) => n + (f.fileSizeMb ?? 0), 0);
     const moduleCount = new Set(files.map((f) => f.moduleTitle).filter(Boolean)).size;
-    const catNames = course.categories.map((cc) => esc(cc.category.name)).join(', ') || '—';
     /* The lock has to be readable before the button is tapped. A Premium reader
        with an active plan sees "unlocked"; everyone else sees the price and
        where to unlock it, so the download tap is never a surprise. */
     const premiumAccess = course.isPremium ? await this.canDownloadPremium(chatId) : true;
-    const price = course.isPremium
-      ? premiumAccess
-        ? `👑 <b>Premium</b> · ✅ your plan covers this`
-        : `👑 <b>Premium</b>${course.price != null ? ` · ${course.price.toLocaleString('en-US')} ETB` : ''} · 🔒 unlock on the web`
-      : course.price != null
-        ? `💵 <b>${course.price.toLocaleString('en-US')} ETB</b>${course.originalPrice && course.originalPrice > course.price ? ` · <s>${course.originalPrice.toLocaleString('en-US')} ETB</s>` : ''}`
-        : '💵 <b>Free</b>';
-    const type = TYPE_LABELS[course.contentType] ?? '📘 Course';
-    // Courses added through /newcourse are delivered as one ZIP — they have no
-    // sections or lessons, so "0.0 / 5 · 0 lessons" read as broken on a course
-    // that was actually complete. Show each figure only when it means something.
-    const stars = course.ratingCount > 0 ? `⭐ <b>${course.ratingAvg.toFixed(1)}</b> / 5` : `⭐ <i>Not yet rated</i>`;
-    const lessons = course._count.lessons > 0 ? ` · ${course._count.lessons} lessons` : '';
-    const html =
-      `${this.brandHeader('Course Details')}\n\n` +
-      `🎴 <b>${esc(course.title)}</b>\n` +
-      `${DIV}\n` +
-      `${type} · ${course.level ? esc(course.level.name) : 'All levels'}\n` +
-      `👨‍🏫 ${esc(lecturerLine(course)) || '—'}\n` +
-      `🏷️ ${catNames}\n` +
-      `${stars}${lessons}${course.downloadCount > 0 ? ` · ⬇️ ${course.downloadCount.toLocaleString('en-US')}` : ''}\n` +
-      `${price}\n` +
-      (files.length > 1
-        ? `📦 <b>${files.length} files ready</b> · ${fmtSize(totalMb)}${moduleCount > 1 ? ` · ${moduleCount} modules` : ''}`
-        : link
-          ? `📦 <b>File ready:</b> ${esc(link.fileName ?? 'linked')}${link.fileSizeMb ? ` · ${link.fileSizeMb} MB` : ''}`
-          : `📦 <i>File coming soon</i>`) +
-      `\n${DIV}\n` +
-      (course.description ? `${esc(course.description.slice(0, 220))}\n\n` : '') +
-      `🔗 <a href="${APP_URL}/courses/${course.slug}">View on the web →</a>`;
+    const html = courseCardHtml({
+      title: course.title,
+      slug: course.slug,
+      description: course.description,
+      typeLabel: TYPE_LABELS[course.contentType] ?? '📘 Course',
+      level: course.level?.name ?? null,
+      lecturer: lecturerLine(course),
+      categories: course.categories.map((cc) => cc.category.name),
+      tags: course.tags.map((t) => t.tag),
+      ratingAvg: course.ratingAvg,
+      ratingCount: course.ratingCount,
+      downloads: course.downloadCount,
+      lessons: course._count.lessons,
+      fileCount: files.length,
+      moduleCount,
+      totalMb,
+      fileName: link?.fileName ?? null,
+      fileSizeMb: link?.fileSizeMb ?? null,
+      isPremium: course.isPremium,
+      price: course.price,
+      originalPrice: course.originalPrice,
+      premiumActive: premiumAccess,
+      appUrl: APP_URL,
+      inside: this.manifestSummary(files) || null,
+    });
+    const shareUrl =
+      `https://t.me/share/url?url=${encodeURIComponent(`${APP_URL}/courses/${course.slug}`)}` +
+      `&text=${encodeURIComponent(course.title)}`;
     const kb: KbButton[][] = [];
     if (course.isPremium && !premiumAccess) {
-      kb.push([{ text: '👑 Unlock Premium', url: `${APP_URL}/premium` }]);
+      kb.push([{ text: '👑 Unlock Premium', url: `${APP_URL}/premium`, style: 'primary' }]);
     } else if (link) {
-      kb.push([{ text: '📥 Download now', callback_data: `dl:${course.id}` }]);
+      kb.push([{ text: '📥 Get the files', callback_data: `dl:${course.id}`, style: 'success' }]);
     }
     kb.push([
-      { text: '📚 All courses', callback_data: 'courses' },
-      { text: '🏠 Home', callback_data: 'home' },
+      { text: '🔗 Share', url: shareUrl },
+      { text: '📚 All courses', callback_data: 'courses', style: 'primary' },
     ]);
     if (userId) {
       const nav = await this.navRowFor(userId);
@@ -1936,48 +2035,35 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       };
     }
 
-    const rating =
-      course.ratingCount > 0
-        ? `⭐ <b>${course.ratingAvg.toFixed(1)}</b> / 5 · ${course.ratingCount.toLocaleString('en-US')} rating${course.ratingCount === 1 ? '' : 's'}`
-        : '⭐ <i>Not yet rated</i>';
-    const price = course.isPremium
-      ? `👑 <b>Premium</b>${course.price != null ? ` · ${course.price.toLocaleString('en-US')} ETB` : ''}`
-      : course.price != null
-        ? `💵 <b>${course.price.toLocaleString('en-US')} ETB</b>${
-            course.originalPrice && course.originalPrice > course.price
-              ? ` · <s>${course.originalPrice.toLocaleString('en-US')} ETB</s>`
-              : ''
-          }`
-        : '💵 <b>Free</b>';
-    const hashtags = [
-      ...course.categories.map((cc) => cc.category.name),
-      ...course.tags.map((t) => t.tag),
-      'Syncourse',
-    ]
-      .map((tag) => `#${tag.replace(/[^A-Za-z0-9]+/g, '')}`)
-      .filter((tag) => tag.length > 1)
-      .slice(0, 6)
-      .join(' ');
-    const lecturer = course.lecturers.map((l) => l.lecturer.name).join(', ');
-    const caption =
-      `${DIV}\n` +
-      `🎓 <b>${esc(course.title)}</b>\n` +
-      `${DIV}\n\n` +
-      `${esc(course.description.slice(0, 280).replace(/\s+/g, ' ').trim())}\n\n` +
-      `${rating}\n` +
-      `${price}\n` +
-      (lecturer ? `👨‍🏫 ${esc(lecturer)}\n` : '') +
-      `${DIV}\n` +
-      `📥 Open the bot to see the modules and download the files.\n\n` +
-      `${esc(hashtags)}`;
+    const totalMb = course.telegramFiles.reduce((n, f) => n + (f.fileSizeMb ?? 0), 0);
+    const moduleCount = new Set(course.telegramFiles.map((f) => f.moduleTitle).filter(Boolean)).size;
+    const caption = channelCaptionHtml({
+      title: course.title,
+      description: course.description ?? '',
+      typeLabel: TYPE_LABELS[course.contentType] ?? '📘 Course',
+      level: course.level?.name ?? null,
+      lecturer: course.lecturers.map((l) => l.lecturer.name).join(', ') || null,
+      categories: course.categories.map((cc) => cc.category.name),
+      tags: course.tags.map((t) => t.tag),
+      ratingAvg: course.ratingAvg,
+      ratingCount: course.ratingCount,
+      downloads: course.downloadCount,
+      fileCount: course.telegramFiles.length,
+      moduleCount,
+      totalMb,
+      isPremium: course.isPremium,
+      price: course.price,
+      originalPrice: course.originalPrice,
+      appUrl: APP_URL,
+    });
 
     const bot = `https://t.me/${BOT_USERNAME}`;
     const kb: KbButton[][] = [
+      [{ text: '📥 Open in bot', url: `${bot}?start=view_${course.slug}`, style: 'primary' }],
       [
-        { text: '📥 Open in bot', url: `${bot}?start=view_${course.slug}` },
-        { text: '⬇️ Download', url: `${bot}?start=dl_${course.slug}` },
+        { text: '⬇️ Download', url: `${bot}?start=dl_${course.slug}`, style: 'success' },
+        { text: '🌐 Catalogue', url: `${APP_URL}/browse` },
       ],
-      [{ text: '🌐 Browse the catalogue', url: `${APP_URL}/browse` }],
     ];
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
     const image = course.thumbnailUrl ?? course.bannerUrl;
@@ -2426,7 +2512,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         `Tap <b>✅ Create course</b> to publish it instantly — it will appear on the site and in <code>/courses</code>.`,
       [
         [{ text: '✅ Create course', callback_data: 'wz:create' }],
-        [{ text: '❌ Cancel', callback_data: 'wz:cancel' }],
+        [{ text: '❌ Cancel', callback_data: 'wz:cancel', style: 'danger' }],
       ],
       threadId,
     );
@@ -2854,7 +2940,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           { text: '💵 Price', callback_data: 'wz:ef:price' },
         ],
         [{ text: '🖼️ Cover image', callback_data: 'wz:ef:image' }],
-        [{ text: '❌ Cancel', callback_data: 'wz:cancel' }],
+        [{ text: '❌ Cancel', callback_data: 'wz:cancel', style: 'danger' }],
       ],
       threadId,
     );
@@ -4518,7 +4604,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         callback_data: m.files.length > 1 ? `dlmp:${course.id}:${i}` : `dlm:${course.id}:${i}`,
       },
     ]);
-    kb.push([{ text: `⬇️ Send everything (${fmtSize(totalMb)})`, callback_data: `dlall:${course.id}` }]);
+    kb.push([{ text: `⬇️ Send everything (${fmtSize(totalMb)})`, callback_data: `dlall:${course.id}`, style: 'success' }]);
     kb.push([{ text: '📚 All courses', callback_data: 'courses' }, { text: '🏠 Home', callback_data: 'home' }]);
     const inside = this.manifestSummary(modules.flatMap((m) => m.files));
     return this.sendRich(
@@ -4559,12 +4645,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // agree with it — the array index is only the callback's addressing.
         text: `⬇️ Part ${f.partIndex}${f.fileSizeMb ? ` · ${fmtSize(f.fileSizeMb)}` : ''}`,
         callback_data: `dlp:${course.id}:${moduleIndex}:${i}`,
+        style: 'primary',
       },
     ]);
     kb.push([
       {
         text: `📦 All ${mod.files.length} parts (${fmtSize(mod.sizeMb)})`,
         callback_data: `dlm:${course.id}:${moduleIndex}`,
+        style: 'success',
       },
     ]);
     kb.push(
@@ -5380,6 +5468,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       ...LECTURER_SELECT,
       level: { select: { name: true } },
       categories: { include: { category: { select: { name: true } } } },
+      tags: { select: { tag: true } },
       _count: { select: { lessons: true } },
     } as const;
     const firstToken = arg.split(/\s+/)[0] ?? '';
@@ -5478,7 +5567,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           deletedAt: null,
           AND: words.map((w) => ({ title: { contains: w, mode: 'insensitive' } })),
         },
-        select: { id: true, title: true, slug: true, ratingAvg: true, isPremium: true, ...LECTURER_SELECT },
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          ratingAvg: true,
+          ratingCount: true,
+          isPremium: true,
+          contentType: true,
+          level: { select: { name: true } },
+          categories: { select: { category: { select: { name: true } } } },
+          tags: { select: { tag: true } },
+          ...LECTURER_SELECT,
+        },
         orderBy: [{ ratingAvg: 'desc' }, { title: 'asc' }],
         skip: safePage * courseTake,
         take: courseTake + 1,
@@ -5557,15 +5658,24 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const courseRows = matches
       .map((c, i) => {
         const l = linkByCourse.get(c.id);
-        const title = l
-          ? `<a href="${deepLinkBase}dl_${c.slug}">${esc(c.title)}</a>`
-          : `<b>${esc(c.title)}</b>`;
-        return (
-          `${i + 1}. ${title}\n` +
-          `   🔑 <code>${esc(c.slug)}</code>${l ? ` · 📦 ${l.count > 1 ? `${l.count} files · ${fmtSize(l.sizeMb)}` : `${esc(l.firstName ?? 'file')}${l.sizeMb ? ` · ${fmtSize(l.sizeMb)}` : ''}`}` : ' · 📭 no file yet'}` +
-          (lecturerLine(c) ? ` · 👨‍🏫 ${esc(lecturerLine(c))}` : '') +
-          ` · ⭐ ${c.ratingAvg.toFixed(1)}` +
-          (c.isPremium ? ' · 🔒 Premium' : '')
+        return catalogRowHtml(
+          {
+            title: c.title,
+            slug: c.slug,
+            deepLink: l ? `${deepLinkBase}dl_${c.slug}` : null,
+            typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
+            level: c.level?.name ?? null,
+            ratingAvg: c.ratingAvg,
+            ratingCount: c.ratingCount,
+            isPremium: c.isPremium,
+            lecturer: lecturerLine(c),
+            categories: c.categories.map((cc) => cc.category.name),
+            tags: c.tags.map((t) => t.tag),
+            fileCount: l?.count ?? 0,
+            sizeMb: l?.sizeMb ?? 0,
+            firstName: l?.firstName ?? null,
+          },
+          i + 1,
         );
       })
       .join('\n\n');
@@ -5576,16 +5686,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           .map((m) => `<a href="${deepLinkBase}dlm_${m.id}">${esc(m.fileName ?? 'file')}</a>${m.fileSizeMb ? ` · ${fmtSize(m.fileSizeMb)}` : ''}`)
           .join('\n   ');
         return (
-          `${i + 1}. <b>${esc(r.title)}</b>${r.isPremium ? ' · 🔒 Premium' : ''}\n` +
-          `   📄 <code>${esc(r.slug)}</code> · ${esc(r.type.replace(/-/g, ' '))}` +
-          (files ? `\n   ${files}` : ' · 📭 no file yet')
+          `<b>${String(i + 1).padStart(2, '0')}</b> ▸ <b>${esc(r.title)}</b>\n` +
+          `📄 ${esc(r.type.replace(/-/g, ' '))}${r.isPremium ? ' · 👑 Premium' : ''}\n` +
+          (files ? `   ${files}` : '📭 <i>no file yet</i>')
         );
       })
       .join('\n\n');
 
     const sections = [
-      courseRows ? `<b>Courses</b>\n\n${courseRows}` : '',
-      resourceRows ? `<b>Resources</b>\n\n${resourceRows}` : '',
+      courseRows ? `✦ <b>📚 Courses</b>\n\n${courseRows}` : '',
+      resourceRows ? `✦ <b>🗂 Resources</b>\n\n${resourceRows}` : '',
     ].filter(Boolean);
 
     const kb: KbButton[][] = [];

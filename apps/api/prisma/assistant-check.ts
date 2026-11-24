@@ -125,6 +125,73 @@ async function main() {
     check('a follow-up is answered, not rejected', res.answer.length > 0, res.answer.slice(0, 80));
   }
 
+  console.log('assistant: file lookup from a pasted card');
+  {
+    // The reader copies the whole download row, not just the name. These are
+    // the two exact strings that used to fall through to the model and get an
+    // unrelated course back.
+    const crash = await assistant.ask(
+      '02 2. OPTIONAL Python Crash Course 1 part · 87 MB 01 2. OPTIONAL Python Crash Course.zip',
+      { ip: `${IP}-file-crash` },
+    );
+    check(
+      'a pasted crash-course card finds the real .zip',
+      crash.citations.some((c) => /OPTIONAL Python Crash Course\.zip$/i.test(c.name)),
+      crash.citations.map((c) => c.name),
+    );
+    check(
+      'the crash-course file points at its course',
+      /python for machine learning/i.test(crash.courses[0]?.title ?? ''),
+      crash.courses.map((c) => c.title),
+    );
+
+    const applied = await assistant.ask(
+      'where to find 2 Ex Files Applied AI Getting Started 1 part 01 Ex_Files_Applied_AI_Getting_Started.zip',
+      { ip: `${IP}-file-applied` },
+    );
+    check(
+      'a pasted underscored file name is found',
+      applied.citations.some((c) => c.name === 'Ex_Files_Applied_AI_Getting_Started.zip'),
+      applied.citations.map((c) => c.name),
+    );
+    check(
+      'the applied-AI file points at its course',
+      /applied ai/i.test(applied.courses[0]?.title ?? ''),
+      applied.courses.map((c) => c.title),
+    );
+
+    // A follow-up after a lookup must use that course, not a generic pick.
+    const history = [
+      {
+        role: 'user' as const,
+        content:
+          '02 2. OPTIONAL Python Crash Course 1 part · 87 MB 01 2. OPTIONAL Python Crash Course.zip',
+      },
+      { role: 'assistant' as const, content: crash.answer },
+    ];
+    const start = await assistant.ask('Which one should I start with?', {
+      ip: `${IP}-file-start`,
+      history,
+    });
+    check(
+      'a start follow-up resolves the course from the file turn',
+      start.courses.some((c) => /python for machine learning/i.test(c.title)) &&
+        /start with/i.test(start.answer),
+      { courses: start.courses.map((c) => c.title), answer: start.answer.slice(0, 160) },
+    );
+    check('the start answer cites the course page', start.citations[0]?.url.startsWith('/courses/'), start.citations.map((c) => c.url));
+
+    const prereq = await assistant.ask('What is the prerequisite?', {
+      ip: `${IP}-file-prereq`,
+      courseSlug: start.courses[0]?.slug,
+    });
+    check(
+      'a prerequisite follow-up answers from the course record',
+      /prerequisite/i.test(prereq.answer) && prereq.citations.length === 1,
+      prereq.answer.slice(0, 160),
+    );
+  }
+
   console.log('assistant: status');
   {
     const s = assistant.status();
@@ -203,11 +270,11 @@ async function main() {
       dart.courses.map((c) => c.title),
     );
 
-    const graphic = await assistant.ask('graphic design', { ip: `${IP}-graphic` });
+    const absent = await assistant.ask('sourdough baking for astronauts', { ip: `${IP}-absent` });
     check(
-      'words found separately in a large course do not summon that course',
-      graphic.citations.length === 0 && graphic.courses.length === 0,
-      graphic.courses.map((c) => c.title),
+      'unrelated words do not summon a course',
+      absent.citations.length === 0 && absent.courses.length === 0,
+      absent.courses.map((c) => c.title),
     );
 
     const rag = await assistant.ask('what is RAG', { ip: `${IP}-rag` });

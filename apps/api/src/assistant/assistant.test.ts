@@ -3,7 +3,9 @@ import test from 'node:test';
 import { expandKeywords, keywordsOf } from './retrieval/retrieval.service';
 import {
   cleanHistory,
+  fileQueriesIn,
   fileQueryIn,
+  isCourseOrderQuestion,
   isRecommendationQuestion,
   retrievalQuery,
 } from './assistant.service';
@@ -171,4 +173,35 @@ test('ordinary sentences are not mistaken for file names', () => {
   assert.equal(fileQueryIn('what is the difference between a full course and a mini-course?'), null);
   assert.equal(fileQueryIn('can you recommend a Flutter course'), null);
   assert.equal(fileQueryIn('what is 3.5 stars'), null);
+});
+
+test('a card label pasted with the name still finds the real file', () => {
+  // These are the exact strings the assistant failed on: the reader copied the
+  // whole download row (module counter, part label, size) instead of just the
+  // file name. The candidate list must still contain the stored name.
+  const crash = fileQueriesIn(
+    '02 2. OPTIONAL Python Crash Course 1 part · 87 MB 01 2. OPTIONAL Python Crash Course.zip',
+  );
+  assert.ok(
+    crash.includes('2. OPTIONAL Python Crash Course.zip'),
+    `missing the crash-course name in ${JSON.stringify(crash)}`,
+  );
+
+  const applied = fileQueriesIn(
+    'where to find 2 Ex Files Applied AI Getting Started 1 part 01 Ex_Files_Applied_AI_Getting_Started.zip',
+  );
+  assert.ok(
+    applied.includes('Ex_Files_Applied_AI_Getting_Started.zip'),
+    `missing the applied-AI name in ${JSON.stringify(applied)}`,
+  );
+});
+
+test('start and prerequisite follow-ups are recognised', () => {
+  assert.equal(isCourseOrderQuestion('Which one should I start with?'), true);
+  assert.equal(isCourseOrderQuestion('What is the prerequisite?'), true);
+  assert.equal(isCourseOrderQuestion('what are the prerequisites for this course'), true);
+  assert.equal(isCourseOrderQuestion('where should i begin'), true);
+  assert.equal(isCourseOrderQuestion('what should i watch first'), true);
+  assert.equal(isCourseOrderQuestion('which module is about pandas'), false);
+  assert.equal(isCourseOrderQuestion('how do i download a course'), false);
 });
