@@ -345,13 +345,14 @@ const FACET = {
 /** The category / instructor directory: one screen per facet, like A–Z. */
 export function facetIndexHtml(f: { kind: FacetKind; groups: number; courses: number }): string {
   const meta = FACET[f.kind];
+  const article = f.kind === 'instructor' ? 'an' : 'a';
   return (
     `${botHeader(`By ${meta.noun}`)}\n\n` +
     `${meta.emoji} <b>Browse by ${meta.noun}</b>\n` +
-    `Pick a ${meta.noun} to see every course ${f.kind === 'instructor' ? 'they teach' : 'in it'}, then tap a title to open the card.\n\n` +
+    `Pick ${article} ${meta.noun} to see every course ${f.kind === 'instructor' ? 'they teach' : 'in it'}, then tap a title to open the card.\n\n` +
     `📚 <b>${compact(f.courses)}</b> courses · ${meta.emoji} <b>${compact(f.groups)}</b> ${meta.plural}\n` +
     `${BOT_DIV}\n` +
-    `<i>Can't see the one you want? Type two letters in the search box.</i>`
+    `<i>Not listed? Tap 🔍 Search and type a name.</i>`
   );
 }
 
