@@ -379,7 +379,9 @@ export class AdminService {
   /** Staff-only. Post the cleaned pack to the public channel in the house template. */
   async publishCourseToChannel(userId: string, slug: string) {
     await this.assertStaff(userId);
-    return this.telegram.publishCourseToChannel(slug);
+    // A manual publish is an explicit re-announcement, even if the course's
+    // earlier channel copy already expired.
+    return this.telegram.publishCourseToChannel(slug, { force: true });
   }
 
   /** Update a course: metadata + optional section/lesson replacement. */
