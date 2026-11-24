@@ -71,7 +71,7 @@ interface Perks {
   premiumActive: boolean;
   planExpiresAt: string | null;
   telegramRoomUrl: string | null;
-  supportEmail: string;
+  supportEmail: string | null;
   aiQuota: { free: number; premium: number };
   perks: { id: string; label: string; detail: string }[];
 }
@@ -937,7 +937,7 @@ export default function MePage() {
               </a>
             )}
             <p className="muted" style={{ fontSize: 11, marginTop: 10 }}>
-              Priority support: <Link href="/support" style={{ textDecoration: "underline" }}>{perks?.supportEmail ?? "Contact the team"}</Link>
+              Priority support: <Link href="/support" style={{ textDecoration: "underline" }}>{perks?.supportEmail || "Contact the team"}</Link>
               {" "}· assistant allowance: {perks?.aiQuota.premium ?? 1000} questions/day on Premium.
             </p>
             {!isPremium && (

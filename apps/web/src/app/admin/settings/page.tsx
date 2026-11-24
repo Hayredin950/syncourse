@@ -148,7 +148,7 @@ export default function AdminSettings() {
                   type="email"
                   value={form.email}
                   onChange={(e) => set("email", e.target.value)}
-                  placeholder="syncourse7@gmail.com"
+                  placeholder="you@example.com"
                 />
               </label>
               <label className="admin-field">

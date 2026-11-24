@@ -891,7 +891,7 @@ export class PaymentsService {
       premiumActive,
       planExpiresAt: user?.planExpiresAt ?? null,
       telegramRoomUrl: premiumActive ? process.env.PREMIUM_TELEGRAM_URL || null : null,
-      supportEmail: support?.email ?? 'syncourse7@gmail.com',
+      supportEmail: support?.email ?? null,
       aiQuota: {
         free: Number(process.env.ASSISTANT_DAILY_USER) || 150,
         premium: Number(process.env.ASSISTANT_DAILY_PREMIUM) || 1000,

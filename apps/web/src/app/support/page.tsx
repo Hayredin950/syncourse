@@ -17,7 +17,7 @@ interface SupportSettings {
 
 /** Used only until the operator's live card arrives; never a hardcoded claim. */
 const FALLBACK: SupportSettings = {
-  email: "syncourse7@gmail.com",
+  email: "",
   telegram: "https://t.me/syncourse1",
   groupUrl: "https://t.me/syncourse_chat",
   phone: null,
