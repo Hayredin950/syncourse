@@ -660,6 +660,10 @@ export class AdminService {
     const existing = await this.prisma.course.findUnique({ where: { slug } });
     if (!existing || existing.deletedAt) throw new NotFoundException('Course not found');
     await this.prisma.course.update({ where: { slug }, data: { deletedAt: new Date() } });
+    // Take the announcement out of the channel and the A–Z lists. The group
+    // mirror is the archive and stays in place.
+    void this.telegram.removeDeletedCoursePosts(1).catch(() => undefined);
+    void this.telegram.publishChannelIndex().catch(() => undefined);
     return { deleted: true, slug };
   }
 

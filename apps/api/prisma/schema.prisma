@@ -113,11 +113,20 @@ model Course {
   sourceUrl       String? // where the course content lives (e.g. t.me/…/id) — set by feed ingestion
   /// Public-channel post for this course. Stored so a later edit updates the
   /// same post instead of posting a duplicate; kind is photo|text because the
-  /// Bot API uses different edit methods for each.
+  /// Bot API uses different edit methods for each. The channel copy is deleted
+  /// after a few days; the group copy below is the permanent archive.
   channelMessageId BigInt?
   channelPostKind  String?
   channelPostHash  String?
   channelPostedAt  DateTime?
+  /// Set once when the course is first announced. It survives channel expiry so
+  /// a maintenance run never re-posts an old course and bumps the channel.
+  channelAnnouncedAt DateTime?
+  /// Community-group mirror. It is never expired, so a course stays findable
+  /// in the group after its channel announcement is removed.
+  groupMessageId  BigInt?
+  groupPostKind   String?
+  groupPostHash   String?
   publishedAt     DateTime      @default(now())
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt

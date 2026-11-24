@@ -14,6 +14,8 @@ import {
   catalogRowHtml,
   channelCaptionHtml,
   channelIndexHtml,
+  channelLetterHtml,
+  channelLetterRowHtml,
   courseCardHtml,
   letterIndexHtml,
   letterListHtml,
@@ -219,6 +221,15 @@ const APP_URL = process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev';
 /** Public community surfaces. Both are fixed product links, not per-course data. */
 const CHANNEL_URL = process.env.TELEGRAM_PUBLIC_CHANNEL || 'https://t.me/syncourse1';
 const GROUP_URL = process.env.TELEGRAM_PUBLIC_GROUP || 'https://t.me/syncourse_chat';
+/** Handle used to build `t.me/<handle>/<id>` links to a channel post. */
+const CHANNEL_HANDLE = (process.env.TELEGRAM_CHANNEL_HANDLE || 'syncourse1').replace(/^@/, '');
+/** Community-group archive. Course posts stay here after the channel copy expires. */
+const GROUP_CHAT_ID = process.env.TELEGRAM_GROUP_ID || '-1003949840205';
+/** Days a course announcement stays in the public channel before it is removed. */
+const CHANNEL_POST_TTL_DAYS = Math.min(
+  Math.max(Number(process.env.TELEGRAM_CHANNEL_TTL_DAYS) || 6, 5),
+  7,
+);
 
 /**
  * The persistent buttons under the message box. Telegram keeps a reply
@@ -1179,12 +1190,56 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             await this.sendText(chatId, `❌ No course matches “${arg}”.`, threadId);
             break;
           }
-          const r = await this.publishCourseToChannel(slug);
+          const r = await this.publishCourseToChannel(slug, { force: true });
           await this.sendText(
             chatId,
             r.posted
-              ? `${r.updated ? '♻️ Channel post updated' : '✅ Channel post published'}.`
+              ? r.unchanged && r.reason
+                ? `ℹ️ ${r.reason}`
+                : `${r.updated ? '♻️ Channel post updated' : '✅ Channel post published'}.`
               : `❌ ${r.reason ?? 'Could not publish the post.'}`,
+            threadId,
+          );
+        } else {
+          await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        }
+        break;
+      case '/channelsweep':
+        if (await this.isAdmin(fromId)) {
+          const [expired, deleted] = await Promise.all([
+            this.expireChannelCoursePosts(30),
+            this.removeDeletedCoursePosts(30),
+          ]);
+          await this.sendText(
+            chatId,
+            `🧹 <b>Channel sweep</b>\n\n` +
+              `⏳ Expired: <b>${expired.removed}</b> removed · <b>${expired.kept}</b> too old for the Bot API (run the channel-expire workflow).\n` +
+              `🗑 Deleted courses: <b>${deleted.removed}</b> removed · <b>${deleted.kept}</b> kept.`,
+            threadId,
+          );
+        } else {
+          await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        }
+        break;
+      case '/channeldoctor':
+        if (await this.isAdmin(fromId)) {
+          const d = await this.channelDoctor(arg === 'fix');
+          const roleIcon = (r: string) => (/administrator|creator/.test(r) ? '✅' : '❌');
+          await this.sendRich(
+            chatId,
+            `${this.brandHeader('Channel Doctor')}\n\n` +
+              `${roleIcon(d.channel)} <b>Channel</b> · <code>${esc(d.channel)}</code>\n` +
+              `${roleIcon(d.group)} <b>Group</b> · <code>${esc(d.group)}</code>\n` +
+              `${DIV}\n` +
+              `📚 <b>${d.total}</b> courses · 📣 <b>${d.announced}</b> announced · 🟢 <b>${d.live}</b> live\n` +
+              `⏳ <b>${d.dueToExpire}</b> due to expire · 🆕 <b>${d.neverAnnounced}</b> never announced\n` +
+              `🗄 <b>${d.missingGroupCopy}</b> missing a group copy\n` +
+              (d.fixed
+                ? `${DIV}\n✅ Repaired: ${d.fixed.posted} posted · ${d.fixed.updated} updated · ${d.fixed.expired} expired · ${d.fixed.deleted} removed\n`
+                : '') +
+              (roleIcon(d.channel) === '❌' || roleIcon(d.group) === '❌'
+                ? `${DIV}\n<i>Add @${BOT_USERNAME} as an administrator in both chats, then run /channeldoctor fix.</i>`
+                : `${DIV}\n<i>Run /channeldoctor fix to post pending courses and clear expired ones.</i>`),
             threadId,
           );
         } else {
@@ -1591,9 +1646,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           `<code>/drafts</code> — review courses auto-drafted from the group 📥\n` +
           `<code>/approve &lt;id&gt;</code> / <code>/discard &lt;id&gt;</code> — publish or drop a draft\n` +
           `<code>/broadcast &lt;text&gt;</code> — message all linked users 📢\n` +
-          `<code>/channelindex</code> — post or refresh the pinned A–Z index 🗂\n` +
+          `<code>/channelindex</code> — rebuild the A–Z letters and pinned index 🗂\n` +
           `<code>/channelpost &lt;slug&gt;</code> — publish or update one course post 📣\n` +
           `<code>/channelwelcome</code> — refresh the pinned channel guide 📌\n` +
+          `<code>/channelsweep</code> — clear expired channel posts 🧹\n` +
+          `<code>/channeldoctor</code> — check channel/group health, or <code>fix</code> 🩺\n` +
           `<code>/lockgroup</code> / <code>/unlockgroup</code> — stop or allow member files &amp; invite links in the group 🔒\n` +
           `<code>/tickets</code> — the support queue 🆘\n` +
           `<code>/reply &lt;id&gt; &lt;text&gt;</code> — answer a ticket\n` +
@@ -2365,7 +2422,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   async publishCourseToChannel(
     slug: string,
+    opts: { refreshIndex?: boolean; force?: boolean } = {},
   ): Promise<{ posted: boolean; updated?: boolean; unchanged?: boolean; reason?: string; messageId?: number }> {
+    const refreshIndex = opts.refreshIndex !== false;
     const course = await this.prisma.course.findUnique({
       where: { slug },
       include: {
@@ -2420,57 +2479,134 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       ],
     ];
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const image = course.bannerUrl ?? course.thumbnailUrl;
     const hash = this.channelHash(caption, kb);
-    if (course.channelMessageId && course.channelPostHash === hash) {
-      return { posted: true, unchanged: true, messageId: Number(course.channelMessageId) };
-    }
-    // A metadata edit must update the existing post, not post the course again.
-    if (course.channelMessageId) {
-      const edited = await this.editChannelPost(
+    // A course announced once keeps `channelAnnouncedAt` forever. After its
+    // channel copy expires, routine edits must not re-announce it and bump the
+    // channel; only an explicit /channelpost (force) does that.
+    const channelExpired = !!course.channelAnnouncedAt && !course.channelMessageId && !opts.force;
+    let channel: Awaited<ReturnType<TelegramService['upsertChannelPost']>> | null = null;
+    if (!channelExpired) {
+      channel = await this.upsertChannelPost(
         chat,
-        Number(course.channelMessageId),
-        course.channelPostKind,
+        { messageId: course.channelMessageId, kind: course.channelPostKind, hash: course.channelPostHash },
         caption,
         kb,
+        image,
+        hash,
       );
-      if (edited) {
+      if (!channel.posted) return { posted: false, reason: channel.reason ?? 'Telegram rejected the post' };
+      if (!channel.unchanged) {
         await this.prisma.course
           .update({
             where: { slug },
-            data: { channelPostHash: hash, channelPostedAt: new Date() },
+            data: {
+              channelMessageId: BigInt(channel.messageId!),
+              channelPostKind: channel.kind,
+              channelPostHash: hash,
+              // An edit keeps the original date, so refreshing metadata never
+              // extends how long the announcement sits in the channel.
+              ...(course.channelMessageId ? {} : { channelPostedAt: new Date() }),
+              channelAnnouncedAt: course.channelAnnouncedAt ?? new Date(),
+            },
           })
           .catch(() => undefined);
-        void this.publishChannelIndex().catch(() => undefined);
-        return { posted: true, updated: true, messageId: Number(course.channelMessageId) };
       }
-      // The old post was deleted or is no longer editable; fall through and
-      // publish a fresh one, then remember the new id.
     }
-    const image = course.thumbnailUrl ?? course.bannerUrl;
-    let kind: 'photo' | 'text' = 'text';
+    // The group is the permanent archive: the same card is posted once, edited
+    // when the course changes, and never expired. A failure here must not undo
+    // the channel post, so it is logged and ignored.
+    const group =
+      String(GROUP_CHAT_ID) === String(chat)
+        ? null
+        : await this.upsertChannelPost(
+            GROUP_CHAT_ID,
+            { messageId: course.groupMessageId, kind: course.groupPostKind, hash: course.groupPostHash },
+            caption,
+            kb,
+            image,
+            hash,
+            true,
+          ).catch(() => null);
+    if (group?.posted && !group.unchanged && group.messageId) {
+      await this.prisma.course
+        .update({
+          where: { slug },
+          data: {
+            groupMessageId: BigInt(group.messageId),
+            groupPostKind: group.kind,
+            groupPostHash: hash,
+          },
+        })
+        .catch(() => undefined);
+    }
+    // Keep the pinned index and letter lists in step with the catalogue.
+    if (channel && !channel.unchanged && refreshIndex) {
+      void this.publishChannelIndex().catch(() => undefined);
+    }
+    if (!channel) {
+      return { posted: true, unchanged: true, reason: 'channel post expired; group copy kept' };
+    }
+    return {
+      posted: true,
+      updated: channel.updated,
+      unchanged: channel.unchanged,
+      messageId: channel.messageId,
+    };
+  }
+
+  /**
+   * Post a card to one chat, editing the stored message when there is one.
+   *
+   * The fingerprint makes the cron idempotent: an unchanged caption and
+   * keyboard costs zero Telegram calls. If the old message was deleted by
+   * hand, the edit fails and a fresh post is created.
+   */
+  private async upsertChannelPost(
+    chat: string | number,
+    existing: { messageId: bigint | null; kind: string | null; hash: string | null },
+    caption: string,
+    kb: KbButton[][],
+    image: string | null,
+    hash: string,
+    silent = false,
+  ): Promise<{
+    posted: boolean;
+    updated: boolean;
+    unchanged: boolean;
+    messageId?: number;
+    kind: 'photo' | 'text';
+    reason?: string;
+  }> {
+    const kind = existing.kind === 'photo' ? 'photo' : 'text';
+    if (existing.messageId && existing.hash === hash) {
+      return { posted: true, updated: false, unchanged: true, messageId: Number(existing.messageId), kind };
+    }
+    if (existing.messageId) {
+      const edited = await this.editChannelPost(chat, Number(existing.messageId), existing.kind, caption, kb);
+      if (edited) {
+        return {
+          posted: true,
+          updated: true,
+          unchanged: false,
+          messageId: Number(existing.messageId),
+          kind,
+        };
+      }
+    }
+    let newKind: 'photo' | 'text' = 'text';
     let messageId: number | null = null;
     if (image) {
-      messageId = await this.sendPhoto(chat, image, caption, kb);
-      if (messageId) kind = 'photo';
+      messageId = await this.sendPhoto(chat, image, caption, kb, undefined, false, silent);
+      if (messageId) newKind = 'photo';
       // A t.me or private URL may not be fetchable by Telegram; the text post
       // below is still a complete announcement.
     }
-    if (!messageId) messageId = await this.sendChannelText(chat, caption, kb);
-    if (!messageId) return { posted: false, reason: 'Telegram rejected the post' };
-    await this.prisma.course
-      .update({
-        where: { slug },
-        data: {
-          channelMessageId: BigInt(messageId),
-          channelPostKind: kind,
-          channelPostHash: hash,
-          channelPostedAt: new Date(),
-        },
-      })
-      .catch(() => undefined);
-    // Keep the pinned index in place without blocking the course post.
-    void this.publishChannelIndex().catch(() => undefined);
-    return { posted: true, updated: false, messageId };
+    if (!messageId) messageId = await this.sendChannelText(chat, caption, kb, silent);
+    if (!messageId) {
+      return { posted: false, updated: false, unchanged: false, kind: 'text', reason: 'Telegram rejected the post' };
+    }
+    return { posted: true, updated: false, unchanged: false, messageId, kind: newKind };
   }
 
   /** Stable fingerprint of a channel post, so an unchanged course is not re-edited. */
@@ -2484,7 +2620,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /** Edit a channel post in place; returns false when Telegram no longer has it. */
   private async editChannelPost(
-    chat: string,
+    chat: string | number,
     messageId: number,
     kind: string | null,
     caption: string,
@@ -2516,21 +2652,158 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Post or refresh the pinned A–Z index. Channel inline buttons cannot run bot
-   * callbacks reliably for every reader, so each letter is a URL into the bot:
-   * tap a letter → the bot shows that letter's courses → tap a course → banner.
+   * One channel message per A–Z bucket. These are the lists the pinned
+   * alphabet jumps to; the master index stores their message ids as buttons.
+   *
+   * Idempotent: a letter whose content has not changed is left alone. A course
+   * moving from B to C updates both posts on the next run because each letter
+   * is rebuilt from the database.
+   */
+  async publishChannelLetterPosts(): Promise<{
+    letters: Array<{ letter: string; messageId: number; total: number; created: boolean }>;
+    failed: string[];
+  }> {
+    const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const bot = `https://t.me/${BOT_USERNAME}`;
+    const indexRow = await this.prisma.channelPost.findUnique({ where: { key: 'index' } }).catch(() => null);
+    const channelUrl = indexRow
+      ? `https://t.me/${CHANNEL_HANDLE}/${indexRow.messageId}`
+      : `https://t.me/${CHANNEL_HANDLE}`;
+    // A Telegram text message is capped at 4096 characters. A letter that ever
+    // grows past this still has its full list in the bot; the channel shows the
+    // first page and a search hint instead of silently truncating.
+    const MAX_ROWS = 60;
+    // One catalogue read for all 28 letters beats 28 count+findMany pairs and
+    // keeps the whole refresh inside a single serverless request.
+    const all = await this.prisma.course.findMany({
+      where: { deletedAt: null },
+      orderBy: [{ title: 'asc' }],
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        ratingAvg: true,
+        ratingCount: true,
+        isPremium: true,
+        contentType: true,
+      },
+    });
+    const summary = await this.fileSummaryByCourse(all.map((c) => c.id));
+    const buckets = new Map<string, typeof all>();
+    for (const course of all) {
+      const first = course.title.trim().charAt(0).toUpperCase();
+      const bucket = /^[0-9]$/.test(first) ? '0-9' : /^[A-Z]$/.test(first) ? first : '#';
+      const list = buckets.get(bucket) ?? [];
+      list.push(course);
+      buckets.set(bucket, list);
+    }
+    const letters: Array<{ letter: string; messageId: number; total: number; created: boolean }> = [];
+    const failed: string[] = [];
+    for (const letter of LETTERS) {
+      const bucketCourses = buckets.get(letter) ?? [];
+      const total = bucketCourses.length;
+      // Stop before Telegram's 4096-character ceiling, not at an arbitrary row
+      // count: a long title costs more than a short one.
+      const rowLines: string[] = [];
+      let rowLength = 0;
+      for (let i = 0; i < bucketCourses.length && rowLines.length < MAX_ROWS; i++) {
+        const c = bucketCourses[i];
+        const s = summary.get(c.id);
+        const file = s?.count
+          ? `📦 ${s.count > 1 ? `${s.count} files` : '1 file'} · ${fmtSize(s.sizeMb)}`
+          : '📭 <i>no file yet</i>';
+        const meta = [
+          file,
+          c.isPremium ? '👑 Premium' : null,
+          c.ratingCount > 0 ? `⭐ ${c.ratingAvg.toFixed(1)}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        const line = channelLetterRowHtml(
+          {
+            title: c.title,
+            // Open the card, not the raw file: the banner comes first.
+            url: `${bot}?start=view_${c.slug}`,
+            meta,
+          },
+          i + 1,
+        );
+        if (rowLength + line.length > 3400) break;
+        rowLines.push(line);
+        rowLength += line.length + 2;
+      }
+      const rows = rowLines.join('\n\n');
+      const extra = total - rowLines.length;
+      const html =
+        channelLetterHtml({
+          letter,
+          total,
+          rows: rows || '<i>No courses in this letter yet.</i>',
+          channelUrl,
+        }) + (extra > 0 ? `\n<i>…and ${extra} more — search them in the bot.</i>` : '');
+      const kb: KbButton[][] = [
+        [
+          { text: '🤖 Open the bot', url: bot, style: 'primary' },
+          { text: '🔍 Search', url: `${bot}?start=search`, style: 'success' },
+        ],
+      ];
+      const key = `letter:${letter}`;
+      const hash = this.channelHash(html, kb);
+      const existing = await this.prisma.channelPost.findUnique({ where: { key } }).catch(() => null);
+      if (existing && existing.hash === hash) {
+        letters.push({ letter, messageId: Number(existing.messageId), total, created: false });
+        continue;
+      }
+      if (existing) {
+        const edited = await this.editChannelPost(chat, Number(existing.messageId), existing.kind, html, kb);
+        if (edited) {
+          await this.prisma.channelPost
+            .update({ where: { key }, data: { hash } })
+            .catch(() => undefined);
+          letters.push({ letter, messageId: Number(existing.messageId), total, created: false });
+          continue;
+        }
+      }
+      const messageId = await this.sendChannelText(chat, html, kb);
+      if (!messageId) {
+        failed.push(letter);
+        continue;
+      }
+      await this.prisma.channelPost
+        .upsert({
+          where: { key },
+          create: { key, messageId: BigInt(messageId), kind: 'text', hash },
+          update: { messageId: BigInt(messageId), kind: 'text', hash },
+        })
+        .catch(() => undefined);
+      letters.push({ letter, messageId, total, created: true });
+    }
+    return { letters, failed };
+  }
+
+  /**
+   * Post or refresh the pinned A–Z index. Each letter button is a link to that
+   * letter's own post in this channel, so one tap jumps straight to the list.
    */
   async publishChannelIndex(): Promise<{ posted: boolean; updated: boolean; messageId?: number; reason?: string }> {
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
     const total = await this.prisma.course.count({ where: { deletedAt: null } });
     const bot = `https://t.me/${BOT_USERNAME}`;
+    // The letter posts have to exist before the alphabet can point at them.
+    const { letters, failed } = await this.publishChannelLetterPosts();
+    const byLetter = new Map(letters.map((l) => [l.letter, l]));
     const kb: KbButton[][] = [];
     let row: KbButton[] = [];
     for (const letter of LETTERS) {
-      const payload = letter === '#' ? 'OTHER' : letter;
+      const posted = byLetter.get(letter);
+      const label = letter === '0-9' ? '0–9' : letter;
       row.push({
-        text: letter === '0-9' ? '0–9' : letter,
-        url: `${bot}?start=letter_${payload}`,
+        text: label,
+        // A letter that failed to post falls back to the bot so the button is
+        // never dead.
+        url: posted
+          ? `https://t.me/${CHANNEL_HANDLE}/${posted.messageId}`
+          : `${bot}?start=letter_${letter === '#' ? 'OTHER' : letter}`,
       });
       if (row.length === 3) {
         kb.push(row);
@@ -2558,7 +2831,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
     }
     const messageId = await this.sendChannelText(chat, html, kb);
-    if (!messageId) return { posted: false, updated: false, reason: 'Telegram rejected the index' };
+    if (!messageId) {
+      return {
+        posted: false,
+        updated: false,
+        reason: failed.length ? `Telegram rejected the index (letters failed: ${failed.join(', ')})` : 'Telegram rejected the index',
+      };
+    }
     await this.prisma.channelPost
       .upsert({
         where: { key: 'index' },
@@ -2587,6 +2866,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `🎓 <b>How this channel works</b>\n` +
       `${DIV}\n\n` +
       `Every post is one course or resource. Tap <b>Open in bot</b> to see its modules, rating and price, then download the files in a direct chat.\n\n` +
+      `• The pinned <b>A–Z index</b> jumps to each letter's full list.\n` +
+      `• New courses stay here for a few days, then the channel is cleared.\n` +
+      `• The <a href="${GROUP_URL}">community group</a> keeps every post as the archive.\n` +
       `• Files are delivered by the bot, never posted here.\n` +
       `• Premium packs are marked 👑 and need a pass.\n` +
       `• Ask for anything with /search in the bot.\n` +
@@ -2629,6 +2911,193 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Remove channel announcements older than the TTL. The group copy stays.
+   *
+   * The Bot API refuses deletions older than 48 hours, so anything the bot
+   * cannot remove is reported as `kept` and left for the MTProto worker, which
+   * is not bound by that limit.
+   */
+  async expireChannelCoursePosts(limit = 30): Promise<{ checked: number; removed: number; kept: number }> {
+    const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const cutoff = new Date(Date.now() - CHANNEL_POST_TTL_DAYS * 24 * 60 * 60 * 1000);
+    const courses = await this.prisma.course
+      .findMany({
+        where: { deletedAt: null, channelMessageId: { not: null }, channelPostedAt: { lte: cutoff } },
+        select: { id: true, channelMessageId: true, channelPostedAt: true },
+        orderBy: { channelPostedAt: 'asc' },
+        take: Math.min(Math.max(limit, 1), 50),
+      })
+      .catch(() => []);
+    // The Bot API refuses anything older than 48 hours. Do not burn a call on
+    // posts the MTProto worker has to remove anyway.
+    const botDeleteFloor = Date.now() - 47 * 60 * 60 * 1000;
+    let removed = 0;
+    let kept = 0;
+    for (const course of courses) {
+      if (!course.channelPostedAt || course.channelPostedAt.getTime() < botDeleteFloor) {
+        kept++;
+        continue;
+      }
+      const ok = await this.deleteChannelMessage(chat, Number(course.channelMessageId));
+      if (!ok) {
+        kept++;
+        continue;
+      }
+      await this.prisma.course
+        .update({
+          where: { id: course.id },
+          data: {
+            channelMessageId: null,
+            channelPostKind: null,
+            channelPostHash: null,
+            channelPostedAt: null,
+          },
+        })
+        .catch(() => undefined);
+      removed++;
+    }
+    return { checked: courses.length, removed, kept };
+  }
+
+  /**
+   * A soft-deleted course must disappear from the channel. The group post is
+   * the archive and is intentionally left alone.
+   */
+  async removeDeletedCoursePosts(limit = 20): Promise<{ checked: number; removed: number; kept: number }> {
+    const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const courses = await this.prisma.course
+      .findMany({
+        where: { deletedAt: { not: null }, channelMessageId: { not: null } },
+        select: { id: true, channelMessageId: true },
+        take: Math.min(Math.max(limit, 1), 50),
+      })
+      .catch(() => []);
+    let removed = 0;
+    let kept = 0;
+    for (const course of courses) {
+      const ok = await this.deleteChannelMessage(chat, Number(course.channelMessageId));
+      if (!ok) {
+        kept++;
+        continue;
+      }
+      await this.prisma.course
+        .update({
+          where: { id: course.id },
+          data: {
+            channelMessageId: null,
+            channelPostKind: null,
+            channelPostHash: null,
+            channelPostedAt: null,
+          },
+        })
+        .catch(() => undefined);
+      removed++;
+    }
+    return { checked: courses.length, removed, kept };
+  }
+
+  /** Best-effort delete; false means Telegram refused or the bot lost access. */
+  private async deleteChannelMessage(chat: string | number, messageId: number): Promise<boolean> {
+    if (!this.enabled) return false;
+    try {
+      const res = await this.api('deleteMessage', { chat_id: chat, message_id: messageId });
+      const json = (await res.json()) as { ok: boolean; description?: string };
+      if (json.ok) return true;
+      this.logger.warn(`channel delete refused (${messageId}): ${json.description ?? 'unknown'}`);
+      return false;
+    } catch (err) {
+      this.logger.warn(`channel delete failed (${messageId}): ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /**
+   * A read-only health check for the channel automation. It answers the two
+   * questions an operator actually has: can the bot post, and is anything out
+   * of sync? `/channeldoctor fix` runs the repair pass when both roles are OK.
+   */
+  async channelDoctor(fix = false): Promise<{
+    channel: string;
+    group: string;
+    botId: number | null;
+    total: number;
+    announced: number;
+    live: number;
+    dueToExpire: number;
+    neverAnnounced: number;
+    missingGroupCopy: number;
+    fixed?: { posted: number; updated: number; expired: number; deleted: number };
+  }> {
+    const channel = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const group = GROUP_CHAT_ID;
+    let botId: number | null = null;
+    try {
+      const me = (await (await this.api('getMe')).json()) as { ok: boolean; result?: { id?: number } };
+      botId = me.result?.id ?? null;
+    } catch {
+      botId = null;
+    }
+    const role = async (chat: string | number): Promise<string> => {
+      if (!botId) return 'bot disabled';
+      try {
+        const res = await this.api('getChatMember', { chat_id: chat, user_id: botId });
+        const json = (await res.json()) as {
+          ok: boolean;
+          result?: { status?: string };
+          description?: string;
+        };
+        if (!json.ok) return `not a member (${json.description ?? 'no access'})`;
+        return json.result?.status ?? 'unknown';
+      } catch (err) {
+        return `check failed (${(err as Error).message})`;
+      }
+    };
+    const [channelRole, groupRole] = await Promise.all([role(channel), role(group)]);
+    const settled = ['clean', 'cleaned', 'media-only'];
+    const settledWhere = {
+      deletedAt: null,
+      telegramFiles: { some: {}, none: { scanStatus: { notIn: settled } } },
+    } as const;
+    const cutoff = new Date(Date.now() - CHANNEL_POST_TTL_DAYS * 24 * 60 * 60 * 1000);
+    const [total, announced, live, dueToExpire, neverAnnounced, missingGroupCopy] = await Promise.all([
+      this.prisma.course.count({ where: { deletedAt: null } }),
+      this.prisma.course.count({ where: { deletedAt: null, channelAnnouncedAt: { not: null } } }),
+      this.prisma.course.count({ where: { deletedAt: null, channelMessageId: { not: null } } }),
+      this.prisma.course.count({
+        where: { deletedAt: null, channelMessageId: { not: null }, channelPostedAt: { lte: cutoff } },
+      }),
+      this.prisma.course.count({ where: { ...settledWhere, channelAnnouncedAt: null } }),
+      this.prisma.course.count({
+        where: { ...settledWhere, groupMessageId: null, channelAnnouncedAt: { not: null } },
+      }),
+    ]);
+    let fixed: { posted: number; updated: number; expired: number; deleted: number } | undefined;
+    const canFix =
+      /administrator|creator/.test(channelRole) && /administrator|creator|member/.test(groupRole);
+    if (fix && canFix) {
+      const run = await this.publishPendingChannelPosts(20);
+      fixed = {
+        posted: run.posted,
+        updated: run.updated,
+        expired: run.expired.removed,
+        deleted: run.deleted.removed,
+      };
+    }
+    return {
+      channel: channelRole,
+      group: groupRole,
+      botId,
+      total,
+      announced,
+      live,
+      dueToExpire,
+      neverAnnounced,
+      missingGroupCopy,
+      fixed,
+    };
+  }
+
+  /**
    * Scheduler entry point: publish or refresh the newest settled packs.
    *
    * `publishCourseToChannel` is idempotent (same caption + keyboard = no edit),
@@ -2641,6 +3110,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     skipped: number;
     failed: number;
     errors: Array<{ slug: string; reason: string }>;
+    expired: { checked: number; removed: number; kept: number };
+    deleted: { checked: number; removed: number; kept: number };
     index: { posted: boolean; updated?: boolean; reason?: string };
   }> {
     const settled = ['clean', 'cleaned', 'media-only'];
@@ -2653,7 +3124,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // newest-first-only query would starve older courses forever.
     const unposted = await this.prisma.course
       .findMany({
-        where: { ...settledWhere, channelMessageId: null },
+        where: { ...settledWhere, channelAnnouncedAt: null },
         select: { slug: true },
         orderBy: { createdAt: 'asc' },
         take: Math.min(Math.max(limit, 1), 30),
@@ -2671,7 +3142,32 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             })
             .catch(() => [])
         : [];
-    const courses = [...unposted, ...changed];
+    // Courses announced before the group mirror existed still need their
+    // permanent archive copy. They are filled in with whatever budget is left,
+    // oldest first, so nothing is starved.
+    const mirrorBudget = Math.max(0, remaining - changed.length);
+    const alreadyQueued = [...unposted, ...changed].map((c) => c.slug);
+    const unmirrored =
+      mirrorBudget > 0
+        ? await this.prisma.course
+            .findMany({
+              where: {
+                ...settledWhere,
+                groupMessageId: null,
+                channelAnnouncedAt: { not: null },
+                slug: { notIn: alreadyQueued },
+              },
+              select: { slug: true },
+              orderBy: { channelPostedAt: 'asc' },
+              take: mirrorBudget,
+            })
+            .catch(() => [])
+        : [];
+    const courses = [...unposted, ...changed, ...unmirrored];
+    // Clean up first: expired announcements and soft-deleted courses leave the
+    // channel before new ones arrive, so the feed stays tidy.
+    const expired = await this.expireChannelCoursePosts(limit).catch(() => ({ checked: 0, removed: 0, kept: 0 }));
+    const deleted = await this.removeDeletedCoursePosts(limit).catch(() => ({ checked: 0, removed: 0, kept: 0 }));
     let posted = 0;
     let updated = 0;
     let skipped = 0;
@@ -2679,7 +3175,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const errors: Array<{ slug: string; reason: string }> = [];
     for (const course of courses) {
       try {
-        const r = await this.publishCourseToChannel(course.slug);
+        const r = await this.publishCourseToChannel(course.slug, { refreshIndex: false });
         if (!r.posted) {
           failed++;
           errors.push({ slug: course.slug, reason: r.reason ?? 'unknown' });
@@ -2695,11 +3191,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       posted: false,
       reason: err.message,
     }));
-    return { checked: courses.length, posted, updated, skipped, failed, errors, index };
+    return { checked: courses.length, posted, updated, skipped, failed, errors, expired, deleted, index };
   }
 
   /** Channel posts have no thread and no per-user navigation row. */
-  private async sendChannelText(chat: string, html: string, keyboard: KbButton[][]): Promise<number | null> {
+  private async sendChannelText(
+    chat: string | number,
+    html: string,
+    keyboard: KbButton[][],
+    silent = false,
+  ): Promise<number | null> {
     if (!this.enabled) return null;
     try {
       const body: Record<string, unknown> = {
@@ -2707,6 +3208,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         text: html,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
+        ...(silent ? { disable_notification: true } : {}),
       };
       const safeKb = this.safeKeyboard(keyboard);
       if (safeKb) body.reply_markup = { inline_keyboard: safeKb };
@@ -5167,6 +5669,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ratingAvg: true,
         price: true,
         isPremium: true,
+        bannerUrl: true,
+        thumbnailUrl: true,
       },
     });
     if (!course) return this.sendText(chatId, `Course “${slug}” not found. Try /courses.`);
@@ -5215,8 +5719,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     kb.push([{ text: `⬇️ Send everything (${fmtSize(totalMb)})`, callback_data: `dlall:${course.id}`, style: 'success' }]);
     kb.push([{ text: '📚 All courses', callback_data: 'courses' }, { text: '🏠 Home', callback_data: 'home' }]);
     const inside = this.manifestSummary(modules.flatMap((m) => m.files));
-    return this.sendRich(
+    return this.sendDownloadBanner(
       chatId,
+      course,
       `${this.brandHeader('Download')}\n\n` +
         `🎴 <b>${esc(course.title)}</b>\n` +
         `${DIV}\n` +
@@ -5224,8 +5729,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         `<b>${modules.length}</b> module${modules.length === 1 ? '' : 's'}\n` +
         (inside ? `${inside}\n` : '') +
         `\nPick a module below, or grab the whole course at once.`,
-      threadId,
       kb,
+      threadId,
     );
   }
 
@@ -5240,7 +5745,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async sendModuleParts(chatId: number, courseId: string, moduleIndex: number, threadId?: number | null) {
     const course = await this.prisma.course.findUnique({
       where: { id: courseId },
-      select: { id: true, title: true, slug: true },
+      select: { id: true, title: true, slug: true, bannerUrl: true, thumbnailUrl: true },
     });
     if (!course) return this.sendText(chatId, 'That course is no longer available.', threadId);
     const modules = await this.courseModules(course.id);
@@ -5275,8 +5780,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           ],
     );
     const inside = this.manifestSummary(mod.files);
-    return this.sendRich(
+    // The banner is the header for the part list; tapping a part then sends the
+    // file without repeating the same banner a second time.
+    return this.sendDownloadBanner(
       chatId,
+      course,
       `${this.brandHeader('Download')}\n\n` +
         `🎴 <b>${esc(course.title)}</b>\n` +
         (mod.title ? `📂 <b>${esc(mod.title)}</b>\n` : '') +
@@ -5284,8 +5792,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         `📦 <b>${mod.files.length}</b> parts · ${fmtSize(mod.sizeMb)}\n` +
         (inside ? `${inside}\n` : '') +
         `\nTap a part to get just that file, or send them all at once.`,
-      threadId,
       kb,
+      threadId,
     );
   }
 
@@ -5299,7 +5807,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ) {
     const course = await this.prisma.course.findUnique({
       where: { id: courseId },
-      select: { id: true, title: true, slug: true, ratingAvg: true, isPremium: true },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        ratingAvg: true,
+        isPremium: true,
+        bannerUrl: true,
+        thumbnailUrl: true,
+      },
     });
     if (!course) return this.sendText(chatId, 'That course is no longer available.', threadId);
     const modules = await this.courseModules(course.id);
@@ -5307,7 +5823,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!file) {
       return this.sendText(chatId, 'That part is no longer attached — open the course again.', threadId);
     }
-    return this.deliverFiles(chatId, course, [file], threadId, modules[moduleIndex].title);
+    // The part list already showed the banner, so do not repeat it here.
+    return this.deliverFiles(chatId, course, [file], threadId, modules[moduleIndex].title, false);
   }
 
   /**
@@ -5336,7 +5853,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     const course = await this.prisma.course.findUnique({
       where: { id: link.courseId },
-      select: { id: true, title: true, slug: true, ratingAvg: true, isPremium: true },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        ratingAvg: true,
+        isPremium: true,
+        bannerUrl: true,
+        thumbnailUrl: true,
+      },
     });
     if (!course) return this.sendText(chatId, 'That course is no longer available.', threadId);
     // Grouping goes through courseModules so a part sent from the website gets
@@ -5388,7 +5913,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       (media.fileName ? `📦 ${esc(media.fileName)}\n` : '') +
       (media.fileSizeMb ? `⚖️ ${media.fileSizeMb} MB\n` : '') +
       `${DIV}\n` +
-      `More at <a href="${APP_URL}/resources/${media.resource.slug}">syncourse.pages.dev</a>`;
+      `🔗 <a href="${APP_URL}/resources/${media.resource.slug}">View resource page</a>`;
 
     const outcome = await this.sendOneFile(
       chatId,
@@ -5483,6 +6008,29 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * The branded header that sits above a download screen.
+   *
+   * Telegram cannot put a photo inside a text message, so the course banner is
+   * sent as its own message immediately above the file list. When a course has
+   * no image, the same caption goes out as text so the header is never missing.
+   */
+  private async sendDownloadBanner(
+    chatId: number,
+    course: { title: string; slug: string; bannerUrl?: string | null; thumbnailUrl?: string | null },
+    caption: string,
+    keyboard?: KbButton[][],
+    threadId?: number | null,
+  ) {
+    const image = course.bannerUrl ?? course.thumbnailUrl;
+    if (image) {
+      const mid = await this.sendPhoto(chatId, image, caption, keyboard, threadId);
+      if (mid) return;
+      // Telegram could not fetch the image; the caption is still complete.
+    }
+    await this.sendRich(chatId, caption, threadId, keyboard);
+  }
+
+  /**
    * Send a set of files in order.
    *
    * Telegram rate-limits messages to a chat, so a 6-part module sent in a tight
@@ -5491,10 +6039,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   private async deliverFiles(
     chatId: number,
-    course: { id: string; title: string; slug: string; ratingAvg: number; isPremium?: boolean },
+    course: {
+      id: string;
+      title: string;
+      slug: string;
+      ratingAvg: number;
+      isPremium?: boolean;
+      bannerUrl?: string | null;
+      thumbnailUrl?: string | null;
+    },
     files: TelegramFileRow[],
     threadId?: number | null,
     moduleTitle?: string | null,
+    banner = true,
   ) {
     // The one place every delivery passes through. An unlinked Telegram user
     // gets the connect prompt; a group chat (negative id) has no identity to
@@ -5505,6 +6062,27 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // so they fail closed rather than dumping paid files into a shared room.
     if (course.isPremium && !(await this.canDownloadPremium(chatId))) {
       return this.denyPremiumDownload(chatId, course.title, threadId);
+    }
+    // The banner stays at the top of the chat while the files land below it.
+    // Pickers pass `banner = false` because their own header is already visible.
+    if (banner && files.length) {
+      const totalMb = files.reduce((n, f) => n + (f.fileSizeMb ?? 0), 0);
+      const courseUrl = `${APP_URL}/courses/${course.slug}`;
+      await this.sendDownloadBanner(
+        chatId,
+        course,
+        `${this.brandHeader('Download')}\n\n` +
+          `🎓 <b>${esc(course.title)}</b>\n` +
+          (moduleTitle ? `📂 ${esc(moduleTitle)}\n` : '') +
+          `${DIV}\n` +
+          `📦 <b>${files.length}</b> file${files.length === 1 ? '' : 's'} · ${fmtSize(totalMb)}\n` +
+          `🔗 <a href="${courseUrl}">View course page</a>`,
+        [
+          [{ text: '🌐 Course page', url: courseUrl, style: 'primary' }],
+          [{ text: '📚 All courses', callback_data: 'courses' }],
+        ],
+        threadId,
+      );
     }
     // In a DM the chat id *is* the Telegram user id; group ids are negative and
     // match nobody. The username is printed on every premium file so a leaked
@@ -5537,7 +6115,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         (this.manifestSummary([f]) ? `${this.manifestSummary([f])}\n` : '') +
         license +
         `${DIV}\n` +
-        `More at <a href="${APP_URL}/courses/${course.slug}">syncourse.pages.dev</a>`;
+        `🔗 <a href="${APP_URL}/courses/${course.slug}">View course page</a>`;
       const outcome = await this.sendOneFile(chatId, f, caption, threadId);
       if (outcome.status === 'sent') {
         sent++;
@@ -5703,7 +6281,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async sendCourseModule(chatId: number, courseId: string, moduleIndex: number | null, threadId?: number | null) {
     const course = await this.prisma.course.findUnique({
       where: { id: courseId },
-      select: { id: true, title: true, slug: true, ratingAvg: true, isPremium: true },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        ratingAvg: true,
+        isPremium: true,
+        bannerUrl: true,
+        thumbnailUrl: true,
+      },
     });
     if (!course) return this.sendText(chatId, 'That course is no longer available.', threadId);
     const modules = await this.courseModules(course.id);
@@ -5711,18 +6297,27 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     if (moduleIndex === null) {
       const all = modules.flatMap((m) => m.files);
-      await this.sendRich(
+      const totalMb = modules.reduce((n, m) => n + m.sizeMb, 0);
+      const courseUrl = `${APP_URL}/courses/${course.slug}`;
+      // One banner says "sending everything"; the files follow underneath.
+      await this.sendDownloadBanner(
         chatId,
+        course,
         `${this.brandHeader('Download')}\n\n` +
-          `⬇️ Sending <b>${all.length}</b> files for <b>“${esc(course.title)}”</b>…\n` +
+          `🎓 <b>${esc(course.title)}</b>\n` +
+          `${DIV}\n` +
+          `⬇️ Sending <b>${all.length}</b> files · ${fmtSize(totalMb)}\n` +
+          `🔗 <a href="${courseUrl}">View course page</a>\n` +
           `<i>They arrive one at a time — give it a minute.</i>`,
+        [[{ text: '📚 All courses', callback_data: 'courses' }]],
         threadId,
       );
-      return this.deliverFiles(chatId, course, all, threadId);
+      return this.deliverFiles(chatId, course, all, threadId, undefined, false);
     }
     const mod = modules[moduleIndex];
     if (!mod) return this.sendText(chatId, 'That module no longer exists — open the course again.', threadId);
-    return this.deliverFiles(chatId, course, mod.files, threadId, mod.title);
+    // The module picker's banner is already above; the files land under it.
+    return this.deliverFiles(chatId, course, mod.files, threadId, mod.title, false);
   }
 
   /**
@@ -6984,6 +7579,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     keyboard?: KbButton[][],
     threadId?: number | null,
     replyKeyboard = false,
+    silent = false,
   ): Promise<number | null> {
     if (!this.enabled) return null;
     try {
@@ -6993,6 +7589,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         caption,
         parse_mode: 'HTML',
         protect_content: true,
+        ...(silent ? { disable_notification: true } : {}),
       };
       if (threadId) body.message_thread_id = threadId;
       if (replyKeyboard) {

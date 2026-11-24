@@ -5,6 +5,8 @@ import {
   catalogRowHtml,
   channelCaptionHtml,
   channelIndexHtml,
+  channelLetterHtml,
+  channelLetterRowHtml,
   compact,
   courseCardHtml,
   hashtags,
@@ -114,7 +116,9 @@ test('the channel caption stays under the 1024-character caption cap', () => {
   });
   assert.ok(caption.length <= 1000, `caption was ${caption.length} characters`);
   assert.match(caption, /📦 3 files · 700 MB/);
-  assert.match(caption, /syncourse\.pages\.dev/);
+  // The domain stays in the href, but readers see a sentence, not a raw URL.
+  assert.match(caption, /Browse every course →/);
+  assert.match(caption, /https:\/\/syncourse\.pages\.dev/);
 });
 
 test('a catalog row links its title and names the file', () => {
@@ -180,7 +184,7 @@ test('the search prompt offers examples, not a wall of text', () => {
   assert.match(html, /topic/);
 });
 
-test('the channel index is a map into the bot', () => {
+test('the channel index is a map into the channel letters', () => {
   const html = channelIndexHtml({
     courses: 500,
     letters: 28,
@@ -188,5 +192,30 @@ test('the channel index is a map into the bot', () => {
   });
   assert.match(html, /Course Index/);
   assert.match(html, /Browse every course by letter/);
+  assert.match(html, /jump to its list in this channel/);
   assert.match(html, /https:\/\/t\.me\/syncourse_bot/);
+});
+
+test('a channel letter post lists linked titles and a way back', () => {
+  const row = channelLetterRowHtml(
+    {
+      title: 'Angular 4 <Beginner>',
+      url: 'https://t.me/syncourse_bot?start=view_angular-4',
+      meta: '📦 3 files · 425 MB · 👑 Premium',
+    },
+    1,
+  );
+  assert.match(row, /01<\/b> ▸ <a href="https:\/\/t\.me\/syncourse_bot\?start=view_angular-4">/);
+  assert.match(row, /Angular 4 &lt;Beginner&gt;/);
+  assert.match(row, /425 MB/);
+
+  const html = channelLetterHtml({
+    letter: 'A',
+    total: 12,
+    rows: row,
+    channelUrl: 'https://t.me/syncourse1',
+  });
+  assert.match(html, /Letter A/);
+  assert.match(html, /12<\/b> courses/);
+  assert.match(html, /Back to the A–Z index/);
 });

@@ -235,7 +235,7 @@ export function channelCaptionHtml(f: ChannelFacts): string {
     `${priceLine(f)}\n` +
     `${BOT_DIV}\n` +
     (tags ? `${tags}\n` : '') +
-    `🔗 <a href="${esc(f.appUrl)}">syncourse.pages.dev</a>`;
+    `🌐 <a href="${esc(f.appUrl)}">Browse every course →</a>`;
 
   const story = storyFor(f.description, f.title);
   for (const max of [220, 160, 120, 80, 40, 0]) {
@@ -306,14 +306,45 @@ export function searchPromptHtml(): string {
   );
 }
 
-/** The channel's pinned index. It is a map, not a sales pitch. */
+/** The channel's pinned A–Z map. Buttons jump to the letter posts below. */
 export function channelIndexHtml(f: { courses: number; letters: number; botUrl: string }): string {
   return (
     `${botHeader('Course Index')}\n\n` +
     `🗂 <b>Browse every course by letter.</b>\n` +
-    `Tap a letter to open its list in the bot, then tap a course for its banner and files.\n\n` +
+    `Tap a letter below to jump to its list in this channel, then tap a course to open it in the bot.\n\n` +
     `📚 <b>${compact(f.courses)}</b> courses · 🔤 <b>${f.letters}</b> letters\n` +
     `${BOT_DIV}\n` +
     `🤖 <a href="${esc(f.botUrl)}">Open @syncourse_bot →</a>`
+  );
+}
+
+export interface ChannelLetterRow {
+  title: string;
+  url: string;
+  meta: string;
+}
+
+/** One title in a channel letter post. */
+export function channelLetterRowHtml(row: ChannelLetterRow, index: number): string {
+  return (
+    `<b>${String(index).padStart(2, '0')}</b> ▸ <a href="${esc(row.url)}"><b>${esc(row.title)}</b></a>\n` +
+    `${row.meta}`
+  );
+}
+
+/** One letter's post in the channel, with the rows appended by the caller. */
+export function channelLetterHtml(f: {
+  letter: string;
+  total: number;
+  rows: string;
+  channelUrl: string;
+}): string {
+  const label = f.letter === '0-9' ? '0–9' : f.letter === '#' ? '#' : f.letter;
+  return (
+    `${botHeader(`Letter ${label}`)}\n\n` +
+    `📚 <b>${compact(f.total)}</b> course${f.total === 1 ? '' : 's'} starting with <b>${esc(label)}</b>\n\n` +
+    `${f.rows}\n\n${BOT_DIV}\n` +
+    `<i>Tap a title to open its banner, price and files in the bot.</i>\n` +
+    `🔙 <a href="${esc(f.channelUrl)}">Back to the A–Z index</a>`
   );
 }

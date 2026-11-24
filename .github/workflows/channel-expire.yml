@@ -1,0 +1,54 @@
+name: channel-expire
+
+# Keep the public channel a rotating storefront.
+#
+# The half-hourly channel-sync job can only delete messages the Bot API still
+# allows (under 48 hours). This job logs in over MTProto as the bot, which has
+# no such limit, and removes announcements older than the TTL (5–7 days).
+#
+# The community-group mirror is never touched: the group is the permanent
+# archive, so the information stays searchable after the channel post is gone.
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Channel posts to remove in this run'
+        required: false
+        default: '100'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: channel-expire
+  cancel-in-progress: false
+
+jobs:
+  expire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Remove expired channel posts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          TELEGRAM_CHANNEL_TTL_DAYS: '6'
+          LIMIT: ${{ github.event.inputs.limit || '100' }}
+        run: npx tsx apps/api/prisma/channel-expire.ts "$LIMIT"
