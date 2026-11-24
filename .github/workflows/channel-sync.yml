@@ -42,3 +42,7 @@ jobs:
             -d "{\"limit\":$LIMIT}")
           echo "$body"
           echo "$body" | grep -q '"checked"'
+          if echo "$body" | grep -qE '"failed":[1-9]'; then
+            echo "::error::Some channel posts were rejected. Confirm @syncourse_bot is an administrator in both the channel and the group (Post, Edit, Delete, Pin)."
+            exit 1
+          fi

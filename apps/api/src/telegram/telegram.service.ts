@@ -321,6 +321,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private lastError: { at: string; message: string; stack?: string } | null = null;
   /** `getMe` is stable for the life of a deploy; cache it for the scanner. */
   private cachedBotId: number | null = null;
+  /** Last rejection Telegram gave for a channel write, surfaced in cron output. */
+  private lastChannelError: string | null = null;
   /** Per-user cache of the most recent file the user forwarded/sent to the bot —
    *  keyed by Telegram user id so `/link` works from any chat (DM, group, topic). */
   private lastFileByUser = new Map<
@@ -2579,6 +2581,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     reason?: string;
   }> {
     const kind = existing.kind === 'photo' ? 'photo' : 'text';
+    this.lastChannelError = null;
     if (existing.messageId && existing.hash === hash) {
       return { posted: true, updated: false, unchanged: true, messageId: Number(existing.messageId), kind };
     }
@@ -2604,7 +2607,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     if (!messageId) messageId = await this.sendChannelText(chat, caption, kb, silent);
     if (!messageId) {
-      return { posted: false, updated: false, unchanged: false, kind: 'text', reason: 'Telegram rejected the post' };
+      return {
+        posted: false,
+        updated: false,
+        unchanged: false,
+        kind: 'text',
+        reason: this.lastChannelError
+          ? `Telegram rejected the post (${this.lastChannelError})`
+          : 'Telegram rejected the post',
+      };
     }
     return { posted: true, updated: false, unchanged: false, messageId, kind: newKind };
   }
@@ -2832,10 +2843,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     const messageId = await this.sendChannelText(chat, html, kb);
     if (!messageId) {
+      const detail = this.lastChannelError ? ` — ${this.lastChannelError}` : '';
       return {
         posted: false,
         updated: false,
-        reason: failed.length ? `Telegram rejected the index (letters failed: ${failed.join(', ')})` : 'Telegram rejected the index',
+        reason: failed.length
+          ? `Telegram rejected the index (letters failed: ${failed.join(', ')})${detail}`
+          : `Telegram rejected the index${detail}`,
       };
     }
     await this.prisma.channelPost
@@ -2889,7 +2903,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (edited) return { posted: true, pinned: true, updated: true };
     }
     const messageId = await this.sendChannelText(chat, html, kb);
-    if (!messageId) return { posted: false, pinned: false, reason: 'Telegram rejected the post' };
+    if (!messageId) {
+      return {
+        posted: false,
+        pinned: false,
+        reason: this.lastChannelError
+          ? `Telegram rejected the post (${this.lastChannelError})`
+          : 'Telegram rejected the post',
+      };
+    }
     await this.prisma.channelPost
       .upsert({
         where: { key: 'welcome' },
@@ -3215,11 +3237,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const res = await this.api('sendMessage', body);
       const json = (await res.json()) as { ok: boolean; description?: string; result?: { message_id?: number } };
       if (!json.ok) {
+        this.lastChannelError = json.description ?? 'unknown error';
         this.logger.warn(`Channel post rejected (${chat}): ${json.description ?? 'unknown'}`);
         return null;
       }
       return json.result?.message_id ?? null;
     } catch (err) {
+      this.lastChannelError = (err as Error).message;
       this.logger.error(`Channel post failed: ${(err as Error).message}`);
       return null;
     }
