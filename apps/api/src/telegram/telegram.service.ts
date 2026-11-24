@@ -2642,17 +2642,34 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     failed: number;
   }> {
     const settled = ['clean', 'cleaned', 'media-only'];
-    const courses = await this.prisma.course
+    const settledWhere = {
+      deletedAt: null,
+      telegramFiles: { some: {}, none: { scanStatus: { notIn: settled } } },
+    } as const;
+    // First fill the channel with courses that were never posted; only then
+    // spend the remaining budget refreshing posts that may have changed. A
+    // newest-first-only query would starve older courses forever.
+    const unposted = await this.prisma.course
       .findMany({
-        where: {
-          deletedAt: null,
-          telegramFiles: { some: {}, none: { scanStatus: { notIn: settled } } },
-        },
+        where: { ...settledWhere, channelMessageId: null },
         select: { slug: true },
-        orderBy: { updatedAt: 'desc' },
+        orderBy: { createdAt: 'asc' },
         take: Math.min(Math.max(limit, 1), 30),
       })
       .catch(() => []);
+    const remaining = Math.max(0, Math.min(Math.max(limit, 1), 30) - unposted.length);
+    const changed =
+      remaining > 0
+        ? await this.prisma.course
+            .findMany({
+              where: { ...settledWhere, channelMessageId: { not: null } },
+              select: { slug: true },
+              orderBy: { updatedAt: 'desc' },
+              take: remaining,
+            })
+            .catch(() => [])
+        : [];
+    const courses = [...unposted, ...changed];
     let posted = 0;
     let updated = 0;
     let skipped = 0;
