@@ -43,6 +43,10 @@ jobs:
           echo "$body"
           echo "$body" | grep -q '"checked"'
           if echo "$body" | grep -qE '"failed":[1-9]'; then
-            echo "::error::Some channel posts were rejected. Confirm @syncourse_bot is an administrator in both the channel and the group (Post, Edit, Delete, Pin)."
-            exit 1
+            echo "::warning::Some channel posts were rejected. Confirm @syncourse_bot is an administrator in both the channel and the group (Post, Edit, Delete, Pin)."
+            # A manual run should fail loudly; the scheduled run stays green to
+            # avoid a failure email every 30 minutes while access is fixed.
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              exit 1
+            fi
           fi

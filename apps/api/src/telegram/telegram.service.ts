@@ -1240,7 +1240,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
                 ? `${DIV}\n✅ Repaired: ${d.fixed.posted} posted · ${d.fixed.updated} updated · ${d.fixed.expired} expired · ${d.fixed.deleted} removed\n`
                 : '') +
               (roleIcon(d.channel) === '❌' || roleIcon(d.group) === '❌'
-                ? `${DIV}\n<i>Add @${BOT_USERNAME} as an administrator in both chats, then run /channeldoctor fix.</i>`
+                ? `${DIV}\n<b>Fix access</b>\n` +
+                  `1. <a href="https://t.me/${BOT_USERNAME}?startchannel=true">Add @${BOT_USERNAME} to the channel</a>\n` +
+                  `2. <a href="https://t.me/${BOT_USERNAME}?startgroup=true">Add @${BOT_USERNAME} to the group</a>\n` +
+                  `3. Grant <b>Post, Edit, Delete and Pin</b> in both.\n` +
+                  `4. Run <code>/channeldoctor fix</code>.`
                 : `${DIV}\n<i>Run /channeldoctor fix to post pending courses and clear expired ones.</i>`),
             threadId,
           );
