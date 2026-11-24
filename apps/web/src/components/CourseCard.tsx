@@ -67,7 +67,7 @@ export function CoverArt({
           {course.isPremium && (
             <div
               aria-label="Premium course"
-              className="pointer-events-none absolute left-0 top-0 z-[2] h-24 w-24 overflow-hidden"
+              className="pointer-events-none absolute left-0 top-0 z-[10] h-24 w-24 overflow-hidden"
             >
               <div className="absolute -left-12 top-5 w-40 -rotate-45 border-y border-amber-300/60 bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-500 py-1 text-center text-[10px] font-extrabold uppercase tracking-[0.14em] text-amber-950 shadow-[0_2px_10px_rgba(0,0,0,.35)]">
                 <Crown size={10} className="mr-1 inline-block align-[-1px]" aria-hidden />
@@ -147,12 +147,14 @@ export function CourseCard({
     <Link href={`/courses/${course.slug}`} className={`course-card ${fill ? "course-card-fill" : ""}`} data-testid={`card-course-${course.slug}`}>
       <div className="cover-wrap" style={{ position: "relative" }}>
         <CoverArt course={course} large={wide} />
-        <span className="poster-mark" aria-hidden>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-            <circle cx="12" cy="12" r="9" />
-            <circle cx="13.5" cy="13.5" r="3.2" />
-          </svg>
-        </span>
+        {!course.isPremium && (
+          <span className="poster-mark" aria-hidden>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+              <circle cx="12" cy="12" r="9" />
+              <circle cx="13.5" cy="13.5" r="3.2" />
+            </svg>
+          </span>
+        )}
         {rank !== undefined && (
           <span
             className="cover-badge rank"

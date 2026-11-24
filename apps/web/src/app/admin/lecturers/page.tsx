@@ -166,7 +166,7 @@ function AdminLecturers() {
               <span className="admin-field__hint">Shown in full on the lecturer page, clamped to two lines in lists.</span>
             </label>
           </div>
-          <div className="admin-form-actions">
+          <div className="admin-form-actions admin-form-actions--sticky">
             <button type="button" className="admin-btn admin-btn--primary" onClick={save} disabled={saving}>
               {saving ? "Saving…" : editing ? "Save changes" : "Create lecturer"}
             </button>

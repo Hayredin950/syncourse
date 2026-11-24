@@ -360,7 +360,7 @@ export default function AdminBatchPage() {
             <strong>{result.value}</strong> on {plural(result.applied, "course")}. If that was not what you meant, undo
             it now — the previous values were captured for exactly these rows.
           </p>
-          <div className="admin-form-actions">
+          <div className="admin-form-actions admin-form-actions--sticky">
             <button type="button" className="admin-btn admin-btn--ghost" onClick={undo} disabled={undoing}>
               <RotateCcw size={13} /> {undoing ? "Undoing…" : "Undo this batch"}
             </button>
@@ -501,7 +501,7 @@ export default function AdminBatchPage() {
               })}
             </tbody>
           </table>
-          <div className="admin-form-actions" style={{ padding: 14 }}>
+          <div className="admin-form-actions admin-form-actions--sticky">
             <button type="button" className="admin-btn admin-btn--ghost" onClick={() => setStep(1)}>
               <ArrowLeft size={13} /> Back
             </button>
@@ -611,7 +611,7 @@ export default function AdminBatchPage() {
             )}
           </div>
 
-          <div className="admin-form-actions">
+          <div className="admin-form-actions admin-form-actions--sticky">
             <button type="button" className="admin-btn admin-btn--ghost" onClick={() => setStep(2)}>
               <ArrowLeft size={13} /> Back
             </button>

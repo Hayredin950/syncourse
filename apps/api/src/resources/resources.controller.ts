@@ -27,6 +27,7 @@ export class ResourcesController {
     @Query('tag') tag?: string,
     @Query('q') q?: string,
     @Query('sort') sort?: string,
+    @Query('year') year?: string,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
   ) {
@@ -38,6 +39,7 @@ export class ResourcesController {
       tag,
       q,
       sort,
+      year: year ? Number(year) : undefined,
       limit: limit ? Number(limit) : undefined,
       offset: offset ? Number(offset) : undefined,
     });

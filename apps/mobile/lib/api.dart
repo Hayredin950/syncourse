@@ -166,6 +166,12 @@ class Api {
 
   static Future<void> unlinkGoogle() => post('/users/me/unlink-google');
 
+  static Future<void> unlinkGithub() => post('/users/me/unlink-github');
+
+  /// "For your year" — courses and study material for the reader's profile.
+  static Future<Map<String, dynamic>> forYear({int limit = 10}) async =>
+      await get('/recommendations/for-year?limit=$limit') as Map<String, dynamic>;
+
   /// Raw bytes for an authenticated file (receipt and certificate PDFs), which
   /// `request` cannot return because it expects JSON.
   static Future<List<int>> downloadBytes(String path) async {

@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
-import { Check, Crown, Send, Sparkles, X } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Check, Crown, Send, Sparkles } from "lucide-react";
 import Modal from "@/components/Modal";
 import { get, post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -39,11 +39,14 @@ const STEPS = ["Interests", "Telegram", "Plan"] as const;
 
 export default function Onboarding() {
   const pathname = usePathname();
+  const router = useRouter();
   const { user, token, refresh, isPremium } = useAuth();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [topics, setTopics] = useState<TopicRow[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
+  /** The plan step is a real choice: Premium takes the reader to checkout. */
+  const [wantsPremium, setWantsPremium] = useState(false);
   const [saving, setSaving] = useState(false);
   const [linking, setLinking] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -122,6 +125,7 @@ export default function Onboarding() {
       await post("/users/me/onboarding", { interests: skipped ? [] : picked });
       await refresh();
       setOpen(false);
+      if (!skipped && wantsPremium) router.push("/premium");
     } catch {
       // Closing is better than a dialog that cannot be dismissed; the next
       // visit simply asks again.
@@ -232,41 +236,59 @@ export default function Onboarding() {
             Both plans browse the same catalogue. Premium adds the parts that cost us money to keep
             running — not a different library.
           </p>
-          <div className="dark-panel dark-panel--pad" style={{ display: "flex", gap: 12 }}>
+          <button
+            type="button"
+            className="dark-panel dark-panel--pad"
+            aria-pressed={!wantsPremium}
+            onClick={() => setWantsPremium(false)}
+            style={{
+              display: "flex",
+              gap: 12,
+              textAlign: "left",
+              color: "inherit",
+              border: !wantsPremium ? "1px solid hsl(var(--primary))" : "1px solid transparent",
+              cursor: "pointer",
+            }}
+          >
             <Sparkles size={20} style={{ flexShrink: 0 }} />
             <div style={{ fontSize: 13 }}>
-              <strong>Free</strong>
+              <strong>Free {!wantsPremium && <Check size={12} />}</strong>
               <p className="muted" style={{ margin: "4px 0 0" }}>
                 Browse, search, save, review and download every free pack.
               </p>
             </div>
-          </div>
-          <div className="dark-panel dark-panel--pad" style={{ display: "flex", gap: 12 }}>
+          </button>
+          <button
+            type="button"
+            className="dark-panel dark-panel--pad"
+            aria-pressed={wantsPremium}
+            onClick={() => setWantsPremium(true)}
+            style={{
+              display: "flex",
+              gap: 12,
+              textAlign: "left",
+              color: "inherit",
+              border: wantsPremium ? "1px solid hsl(var(--primary))" : "1px solid transparent",
+              cursor: "pointer",
+            }}
+          >
             <Crown size={20} className="rating" style={{ flexShrink: 0 }} />
             <div style={{ fontSize: 13 }}>
-              <strong>Premium</strong>
+              <strong>Premium {wantsPremium && <Check size={12} />}</strong>
               <p className="muted" style={{ margin: "4px 0 0" }}>
                 Unlocks Premium packs, one-tap vault delivery, resume and offline library.
                 {isPremium ? " Your pass is already active." : ""}
               </p>
               {!isPremium && (
-                <a href="/premium" className="btn" style={{ marginTop: 8, display: "inline-flex" }}>
-                  See Premium
-                </a>
+                <span className="mono" style={{ fontSize: 11, display: "inline-block", marginTop: 8 }}>
+                  Choosing this finishes the welcome and opens the Premium page.
+                </span>
               )}
             </div>
-          </div>
+          </button>
         </div>
       )}
 
-      <button
-        type="button"
-        aria-label="Close"
-        onClick={() => void finish(true)}
-        style={{ position: "absolute", right: 10, top: 10, background: "none", border: 0, color: "inherit", cursor: "pointer" }}
-      >
-        <X size={14} />
-      </button>
     </Modal>
   );
 }

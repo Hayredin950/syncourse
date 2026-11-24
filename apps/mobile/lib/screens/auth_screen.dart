@@ -20,6 +20,8 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _loading = false;
   bool _googleBusy = false;
   bool? _googleEnabled;
+  bool _githubBusy = false;
+  bool? _githubEnabled;
 
   @override
   void initState() {
@@ -34,7 +36,10 @@ class _AuthScreenState extends State<AuthScreen> {
     try {
       final providers = await Api.authProviders();
       if (mounted) {
-        setState(() => _googleEnabled = providers['google'] == true);
+        setState(() {
+          _googleEnabled = providers['google'] == true;
+          _githubEnabled = providers['github'] == true;
+        });
       }
     } catch (_) {
       if (mounted) setState(() => _googleEnabled = false);
@@ -54,6 +59,30 @@ class _AuthScreenState extends State<AuthScreen> {
         const SnackBar(content: Text('Could not open the browser for Google')),
       );
     }
+  }
+
+  Future<void> _startGithub() async {
+    setState(() => _githubBusy = true);
+    final redirect = Uri.encodeComponent('syncourse://auth');
+    final url = '$apiBase/api/auth/github?redirect=$redirect';
+    final opened =
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    if (!mounted) return;
+    setState(() => _githubBusy = false);
+    if (!opened) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the browser for GitHub')),
+      );
+    }
+  }
+
+  void _githubUnavailable() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+            'GitHub sign-in is not configured on this server yet. Use your email and password.'),
+      ),
+    );
   }
 
   void _googleUnavailable() {
@@ -179,6 +208,17 @@ class _AuthScreenState extends State<AuthScreen> {
                 icon: const Icon(Icons.g_mobiledata, size: 26),
                 label: Text(
                     _googleBusy ? 'Opening Google…' : 'Continue with Google'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _githubBusy
+                    ? null
+                    : _githubEnabled == true
+                        ? _startGithub
+                        : _githubUnavailable,
+                icon: const Icon(Icons.code, size: 20),
+                label: Text(
+                    _githubBusy ? 'Opening GitHub…' : 'Continue with GitHub'),
               ),
               const SizedBox(height: 8),
               TextButton(

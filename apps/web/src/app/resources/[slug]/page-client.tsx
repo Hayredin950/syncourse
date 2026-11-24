@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   ArrowLeft,
+  BookMarked,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -300,9 +301,24 @@ export function ResourceDetailView({ slug }: { slug: string }) {
           <h1 className="display res-hero__title">{r.title}</h1>
           {r.summary && <p className="res-hero__lede">{r.summary}</p>}
           <div className="res-meta mono">
-            <span>
-              <Clock3 size={12} /> {r.readMinutes} min read
-            </span>
+            {r.type === "book" ? (
+              <span>
+                <BookMarked size={12} /> {r.bookAuthor || "Book"}
+                {r.bookEdition ? ` · ${r.bookEdition}` : ""}
+                {r.bookYear ? ` · ${r.bookYear}` : ""}
+              </span>
+            ) : (
+              <span>
+                <Clock3 size={12} /> {r.readMinutes} min read
+              </span>
+            )}
+            {(r.yearOfStudy || r.courseCode) && (
+              <span>
+                {[r.yearOfStudy ? `Year ${r.yearOfStudy}` : null, r.courseCode]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
             {media.length > 0 && (
               <span>
                 <Paperclip size={12} /> {plural(media.length, "file")}
@@ -557,8 +573,57 @@ export function ResourceDetailView({ slug }: { slug: string }) {
                   </dd>
                 </>
               )}
-              <dt>Reading time</dt>
-              <dd>{r.readMinutes} min</dd>
+              {r.type === "book" ? (
+                <>
+                  {r.bookAuthor && (
+                    <>
+                      <dt>Author</dt>
+                      <dd>{r.bookAuthor}</dd>
+                    </>
+                  )}
+                  {r.bookPublisher && (
+                    <>
+                      <dt>Publisher</dt>
+                      <dd>{r.bookPublisher}</dd>
+                    </>
+                  )}
+                  {r.bookEdition && (
+                    <>
+                      <dt>Edition</dt>
+                      <dd>{r.bookEdition}</dd>
+                    </>
+                  )}
+                  {r.bookYear && (
+                    <>
+                      <dt>Year</dt>
+                      <dd>{r.bookYear}</dd>
+                    </>
+                  )}
+                  {r.bookIsbn && (
+                    <>
+                      <dt>ISBN</dt>
+                      <dd className="mono">{r.bookIsbn}</dd>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <dt>Reading time</dt>
+                  <dd>{r.readMinutes} min</dd>
+                </>
+              )}
+              {r.yearOfStudy && (
+                <>
+                  <dt>Study year</dt>
+                  <dd>Year {r.yearOfStudy}</dd>
+                </>
+              )}
+              {r.courseCode && (
+                <>
+                  <dt>Course</dt>
+                  <dd className="mono">{r.courseCode}</dd>
+                </>
+              )}
               <dt>Published</dt>
               <dd>{formatDate(r.publishedAt)}</dd>
               {updated && (

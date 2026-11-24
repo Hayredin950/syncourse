@@ -13,6 +13,13 @@ interface Feed {
   notifications: AppNotification[];
 }
 
+interface PanelBox {
+  top: number;
+  right: number;
+  width: number;
+  maxHeight: number;
+}
+
 function when(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   const mins = Math.round(diff / 60_000);
@@ -31,6 +38,12 @@ function when(iso: string): string {
  * The API module already stored rows for reminders and system messages; there
  * was simply no way to see them. This is the one reader for both the desktop
  * bar and the phone header, so an unread count cannot disagree between them.
+ *
+ * The panel is positioned from the button's measured rect rather than by CSS
+ * `top: 100%`: in the phone header the bell sits near the top-right corner, and
+ * an absolutely-positioned 320px panel ran off the right edge and below the
+ * viewport. Measured `fixed` placement keeps every edge inside the screen and
+ * gives the list whatever height is actually left, so nothing is clipped.
  */
 export default function NotificationBell({ compact = false }: { compact?: boolean }) {
   const router = useRouter();
@@ -39,7 +52,9 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
   const [open, setOpen] = useState(false);
   const [feed, setFeed] = useState<Feed>({ unread: 0, notifications: [] });
   const [loading, setLoading] = useState(false);
+  const [box, setBox] = useState<PanelBox | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
 
   const load = useCallback(() => {
     if (!token) return;
@@ -58,17 +73,51 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
     return () => clearInterval(timer);
   }, [token, user, load]);
 
+  /**
+   * Anchor the panel to the bell and keep it on screen. `right` is measured
+   * from the viewport, so the panel's right edge lines up with the button's
+   * right edge while `maxWidth` guarantees an 8px gutter on narrow phones.
+   */
+  const place = useCallback(() => {
+    const el = button.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const margin = 8;
+    const width = Math.min(340, vw - margin * 2);
+    const right = Math.max(margin, Math.min(vw - r.right, vw - width - margin));
+    // Never start lower than the button, and always leave a usable strip of
+    // feed above the bottom edge of the screen.
+    const top = Math.min(r.bottom + 8, Math.max(margin, vh - 180));
+    setBox({ top, right, width, maxHeight: Math.max(160, vh - top - margin) });
+  }, []);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setBox(null);
+      return;
+    }
     setLoading(true);
     load();
     setLoading(false);
+    place();
     const onClick = (e: MouseEvent) => {
       if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false);
     };
+    const reposition = () => place();
     document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, [open, load]);
+    window.addEventListener("resize", reposition);
+    // Capture phase catches the page scroller as well as inner panes.
+    window.addEventListener("scroll", reposition, true);
+    window.visualViewport?.addEventListener("resize", reposition);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+      window.visualViewport?.removeEventListener("resize", reposition);
+    };
+  }, [open, load, place]);
 
   useEffect(() => setOpen(false), [pathname]);
 
@@ -92,6 +141,7 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
   return (
     <div className="notif-wrap" ref={wrap} style={{ position: "relative" }}>
       <button
+        ref={button}
         type="button"
         className={compact ? "icon-btn" : `nav-pill ${open ? "active" : ""}`}
         aria-label={`Notifications${feed.unread ? ` (${feed.unread} unread)` : ""}`}
@@ -125,18 +175,21 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
         )}
       </button>
 
-      {open && (
+      {open && box && (
         <div
           className="dark-panel"
           style={{
-            position: "absolute",
-            right: 0,
-            top: "calc(100% + 8px)",
-            width: 320,
-            maxWidth: "86vw",
-            zIndex: 70,
+            position: "fixed",
+            top: box.top,
+            right: box.right,
+            width: box.width,
+            maxHeight: box.maxHeight,
+            display: "flex",
+            flexDirection: "column",
+            zIndex: 90,
             boxShadow: "0 18px 50px -18px #000",
             overflow: "hidden",
+            paddingBottom: "env(safe-area-inset-bottom, 0px)",
           }}
         >
           <div
@@ -146,6 +199,7 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
               justifyContent: "space-between",
               padding: "10px 12px",
               borderBottom: "1px solid hsl(var(--border))",
+              flexShrink: 0,
             }}
           >
             <strong style={{ fontSize: 12.5 }}>Notifications</strong>
@@ -155,7 +209,7 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
               </button>
             )}
           </div>
-          <div style={{ maxHeight: 360, overflowY: "auto" }}>
+          <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" }}>
             {loading && feed.notifications.length === 0 ? (
               <p className="muted" style={{ padding: 14, fontSize: 12 }}>
                 Loading…
@@ -201,7 +255,13 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
           <Link
             href="/updates"
             onClick={() => setOpen(false)}
-            style={{ display: "block", padding: "9px 12px", fontSize: 11.5, borderTop: "1px solid hsl(var(--border))" }}
+            style={{
+              display: "block",
+              padding: "9px 12px",
+              fontSize: 11.5,
+              borderTop: "1px solid hsl(var(--border))",
+              flexShrink: 0,
+            }}
           >
             What&apos;s new →
           </Link>

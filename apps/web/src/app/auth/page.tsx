@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail, User, UserRound } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import Modal from "@/components/Modal";
-import { apiUrl, post, setToken } from "@/lib/api";
+import { apiUrl, get, post, setToken } from "@/lib/api";
 import { Wordmark } from "@/components/Wordmark";
 
 function AuthInner() {
@@ -24,6 +24,10 @@ function AuthInner() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [githubBusy, setGithubBusy] = useState(false);
+  // Only draw a provider this deployment can actually start. Google stays
+  // visible while the probe is in flight so the page never jumps.
+  const [providers, setProviders] = useState<{ google?: boolean; github?: boolean } | null>(null);
 
   // email verification (hard verify: sign-in blocked until confirmed)
   const [verifying, setVerifying] = useState(false);
@@ -44,7 +48,13 @@ function AuthInner() {
   const [resetErr, setResetErr] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
 
-  // Google OAuth bounce-back: the API redirects here with ?token=...
+  useEffect(() => {
+    get<{ google?: boolean; github?: boolean }>("/auth/providers")
+      .then(setProviders)
+      .catch(() => undefined);
+  }, []);
+
+  // OAuth bounce-back: the API redirects here with ?token=...
   useEffect(() => {
     const token = params.get("token");
     if (!token) return;
@@ -56,11 +66,19 @@ function AuthInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
+  const oauthRedirect = () => {
+    const current = window.location.origin + window.location.pathname;
+    return `${current}${window.location.search || `?next=${encodeURIComponent(next)}`}`;
+  };
+
   const startGoogle = () => {
     setGoogleBusy(true);
-    const current = window.location.origin + window.location.pathname;
-    const redirect = `${current}${window.location.search || `?next=${encodeURIComponent(next)}`}`;
-    window.location.href = `${apiUrl()}/api/auth/google?redirect=${encodeURIComponent(redirect)}`;
+    window.location.href = `${apiUrl()}/api/auth/google?redirect=${encodeURIComponent(oauthRedirect())}`;
+  };
+
+  const startGithub = () => {
+    setGithubBusy(true);
+    window.location.href = `${apiUrl()}/api/auth/github?redirect=${encodeURIComponent(oauthRedirect())}`;
   };
 
   const submit = async () => {
@@ -399,6 +417,20 @@ function AuthInner() {
               </svg>
               {googleBusy ? "Redirecting to Google…" : "Continue with Google"}
             </button>
+
+            {providers?.github && (
+              <button
+                type="button"
+                onClick={startGithub}
+                disabled={githubBusy}
+                className="auth-google"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+                  <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+                </svg>
+                {githubBusy ? "Redirecting to GitHub…" : "Continue with GitHub"}
+              </button>
+            )}
 
             <button
               type="button"

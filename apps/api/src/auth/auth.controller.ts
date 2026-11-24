@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import {
+  GithubExchangeDto,
   GoogleExchangeDto,
   LinkTelegramDto,
   LoginDto,
@@ -185,6 +186,35 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   googleExchange(@Body() dto: GoogleExchangeDto) {
     return this.auth.googleExchange(dto.code, dto.redirectUri ?? '');
+  }
+
+  /** Step 1 (web + app): bounce the browser to GitHub's consent screen. */
+  @Public()
+  @Get('github')
+  @Redirect()
+  githubAuth(@Query('redirect') redirect?: string) {
+    return { url: this.auth.githubAuthUrl(this.safeRedirect(redirect)) };
+  }
+
+  /** Step 2: GitHub redirects here with a code; bounce back with a token. */
+  @Public()
+  @Get('github/callback')
+  @Redirect()
+  async githubCallback(@Query('code') code?: string, @Query('state') state?: string) {
+    if (!code) throw new UnauthorizedException('Missing GitHub authorization code');
+    const { redirect, token } = await this.auth.githubCallback(code, state ?? '');
+    const safe = this.safeRedirect(redirect);
+    const separator = safe.includes('?') ? '&' : '?';
+    return { url: `${safe}${separator}token=${encodeURIComponent(token)}` };
+  }
+
+  /** Mobile flow: exchange the GitHub code for a session token directly. */
+  @Public()
+  @Throttle(LIMIT_LOGIN)
+  @Post('github/exchange')
+  @HttpCode(HttpStatus.OK)
+  githubExchange(@Body() dto: GithubExchangeDto) {
+    return this.auth.githubExchange(dto.code, dto.redirectUri ?? '');
   }
 
   @Get('me')

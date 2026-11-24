@@ -230,7 +230,7 @@ export default function AdminPromotionsPage() {
               <span>Active</span>
             </label>
           </div>
-          <div className="admin-form-actions" style={{ marginTop: 4 }}>
+          <div className="admin-form-actions admin-form-actions--sticky">
             <button type="button" className="admin-btn" onClick={() => setEditing(undefined)} disabled={saving}>
               Cancel
             </button>

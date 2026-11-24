@@ -148,6 +148,15 @@ export interface AdminResourceInput {
   isFeatured?: boolean;
   sourceUrl?: string;
   readMinutes?: number;
+  /** Book shelf metadata (type `book`). */
+  bookAuthor?: string;
+  bookIsbn?: string;
+  bookEdition?: string;
+  bookPublisher?: string;
+  bookYear?: number;
+  /** Study material metadata (notes, slides, tests, mids, exams). */
+  yearOfStudy?: number;
+  courseCode?: string;
   /** Whole list, replacing whatever is stored — same contract as course sections. */
   media?: AdminResourceMediaInput[];
 }
@@ -1348,6 +1357,13 @@ export class AdminService {
       isFeatured: r.isFeatured,
       sourceUrl: r.sourceUrl ?? '',
       readMinutes: r.readMinutes,
+      bookAuthor: r.bookAuthor ?? '',
+      bookIsbn: r.bookIsbn ?? '',
+      bookEdition: r.bookEdition ?? '',
+      bookPublisher: r.bookPublisher ?? '',
+      bookYear: r.bookYear,
+      yearOfStudy: r.yearOfStudy,
+      courseCode: r.courseCode ?? '',
       viewCount: r.viewCount,
       downloadCount: r.downloadCount,
       publishedAt: r.publishedAt,
@@ -1388,6 +1404,13 @@ export class AdminService {
         isFeatured: dto.isFeatured ?? false,
         sourceUrl: dto.sourceUrl?.trim() || null,
         readMinutes: Math.max(0, Math.round(dto.readMinutes ?? 0)),
+        bookAuthor: dto.bookAuthor?.trim() || null,
+        bookIsbn: dto.bookIsbn?.trim() || null,
+        bookEdition: dto.bookEdition?.trim() || null,
+        bookPublisher: dto.bookPublisher?.trim() || null,
+        bookYear: yearOrNull(dto.bookYear),
+        yearOfStudy: yearOrNull(dto.yearOfStudy),
+        courseCode: dto.courseCode?.trim() || null,
         tags: { create: cleanTags(dto.tags).map((tag) => ({ tag })) },
         media: { create: mediaRows(dto.media) },
       },
@@ -1417,6 +1440,13 @@ export class AdminService {
           ...(dto.isFeatured !== undefined ? { isFeatured: dto.isFeatured } : {}),
           ...(dto.sourceUrl !== undefined ? { sourceUrl: dto.sourceUrl.trim() || null } : {}),
           ...(dto.readMinutes !== undefined ? { readMinutes: Math.max(0, Math.round(dto.readMinutes)) } : {}),
+          ...(dto.bookAuthor !== undefined ? { bookAuthor: dto.bookAuthor.trim() || null } : {}),
+          ...(dto.bookIsbn !== undefined ? { bookIsbn: dto.bookIsbn.trim() || null } : {}),
+          ...(dto.bookEdition !== undefined ? { bookEdition: dto.bookEdition.trim() || null } : {}),
+          ...(dto.bookPublisher !== undefined ? { bookPublisher: dto.bookPublisher.trim() || null } : {}),
+          ...(dto.bookYear !== undefined ? { bookYear: yearOrNull(dto.bookYear) } : {}),
+          ...(dto.yearOfStudy !== undefined ? { yearOfStudy: yearOrNull(dto.yearOfStudy) } : {}),
+          ...(dto.courseCode !== undefined ? { courseCode: dto.courseCode.trim() || null } : {}),
         },
       });
       // Tags and media are replaced wholesale: the form always posts the full
@@ -2434,6 +2464,13 @@ function slugify(title: string): string {
 const RESOURCE_TYPES = ['cheat-sheet', 'roadmap', 'note'];
 
 /** Anything unrecognised becomes a cheat-sheet rather than a row nothing lists. */
+/** 1–7 is a real study year; anything else is stored as "not set". */
+function yearOrNull(value?: number): number | null {
+  return Number.isFinite(value) && (value as number) > 0 && (value as number) <= 7
+    ? Math.trunc(value as number)
+    : null;
+}
+
 function resourceType(type?: string): string {
   const t = type?.trim();
   return t && RESOURCE_TYPES.includes(t) ? t : 'cheat-sheet';

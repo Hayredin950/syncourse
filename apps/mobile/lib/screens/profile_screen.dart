@@ -205,6 +205,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final username = TextEditingController(text: p.username);
     final avatar = TextEditingController(text: p.avatarUrl ?? '');
     var gender = p.gender ?? '';
+    var year = p.yearOfStudy ?? 0;
+    final department = TextEditingController(text: p.department ?? '');
+    final university = TextEditingController(text: p.university ?? '');
     var saving = false;
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -260,6 +263,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                 ],
               ),
+              const SizedBox(height: 18),
+              const _FieldLabel('Study profile'),
+              const Text('Used only for the “For your year” shelf.',
+                  style: TextStyle(fontSize: 11, color: AppColors.dim)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (var y = 0; y <= 7; y++)
+                    ChoiceChip(
+                      label: Text(y == 0 ? 'No year' : 'Year $y'),
+                      selected: year == y,
+                      onSelected: (_) => setSheet(() => year = y),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const _FieldLabel('Department or programme'),
+              TextField(
+                controller: department,
+                decoration: const InputDecoration(
+                    hintText: 'e.g. Electrical engineering'),
+              ),
+              const SizedBox(height: 10),
+              const _FieldLabel('University or college'),
+              TextField(
+                controller: university,
+                decoration:
+                    const InputDecoration(hintText: 'e.g. Addis Ababa University'),
+              ),
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
@@ -285,6 +319,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ? null
                                   : avatar.text.trim(),
                               'gender': gender.isEmpty ? null : gender,
+                              'yearOfStudy': year,
+                              'department': department.text.trim(),
+                              'university': university.text.trim(),
                             });
                             if (context.mounted) {
                               Navigator.pop(context, true);
@@ -308,6 +345,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     name.dispose();
     username.dispose();
     avatar.dispose();
+    department.dispose();
+    university.dispose();
     if (ok == true) {
       _toast('Profile updated');
       _load();
@@ -401,6 +440,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       await Api.updateProfile(body);
       _toast('Saved');
+      _load();
+    } catch (e) {
+      _toast('$e');
+    }
+  }
+
+  Future<void> _unlinkGithub() async {
+    try {
+      await Api.unlinkGithub();
+      _toast('GitHub unlinked');
       _load();
     } catch (e) {
       _toast('$e');
@@ -1246,12 +1295,54 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     style: TextStyle(fontSize: 12.5)),
                 const SizedBox(height: 2),
                 Text(
-                  p.hasGoogle && p.hasPassword
-                      ? 'Google · Password — both linked'
-                      : p.hasGoogle
-                          ? 'Google — Google only'
-                          : 'Password — Password only',
+                  [
+                    if (p.hasGoogle) 'Google',
+                    if (p.hasGithub) 'GitHub',
+                    if (p.hasPassword) 'Password',
+                  ].join(' · '),
                   style: const TextStyle(fontSize: 10.5, color: AppColors.dim),
+                ),
+              ],
+            ),
+          ),
+          _PlainRow(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Study profile',
+                          style: TextStyle(fontSize: 12.5)),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          if (p.yearOfStudy != null) 'Year ${p.yearOfStudy}',
+                          if ((p.department ?? '').isNotEmpty) p.department!,
+                          if ((p.university ?? '').isNotEmpty) p.university!,
+                        ].join(' · ').isEmpty
+                            ? 'Not set — powers the “For your year” shelf'
+                            : [
+                                if (p.yearOfStudy != null)
+                                  'Year ${p.yearOfStudy}',
+                                if ((p.department ?? '').isNotEmpty)
+                                  p.department!,
+                                if ((p.university ?? '').isNotEmpty)
+                                  p.university!,
+                              ].join(' · '),
+                        style: const TextStyle(
+                            fontSize: 10.5, color: AppColors.dim),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: _editProfile,
+                  child: Text(p.yearOfStudy != null ||
+                          (p.department ?? '').isNotEmpty ||
+                          (p.university ?? '').isNotEmpty
+                      ? 'Edit'
+                      : 'Set up'),
                 ),
               ],
             ),
@@ -1277,6 +1368,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 if (p.hasGoogle)
                   OutlinedButton(
                     onPressed: _unlinkGoogle,
+                    style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 7),
+                        textStyle: const TextStyle(fontSize: 11)),
+                    child: const Text('Unlink'),
+                  ),
+              ],
+            ),
+          ),
+          _PlainRow(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('GitHub', style: TextStyle(fontSize: 12.5)),
+                      const SizedBox(height: 2),
+                      Text(
+                        p.hasGithub
+                            ? 'Linked'
+                            : 'Not linked — sign in with GitHub once to link it',
+                        style: const TextStyle(
+                            fontSize: 10.5, color: AppColors.dim),
+                      ),
+                    ],
+                  ),
+                ),
+                if (p.hasGithub)
+                  OutlinedButton(
+                    onPressed: _unlinkGithub,
                     style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 7),

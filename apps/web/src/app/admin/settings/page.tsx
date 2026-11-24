@@ -206,7 +206,7 @@ export default function AdminSettings() {
                   placeholder="Anything else users should know before writing."
                 />
               </label>
-              <div>
+              <div className="admin-form-actions admin-form-actions--sticky">
                 <button
                   type="button"
                   className="admin-btn admin-btn--primary"

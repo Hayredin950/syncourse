@@ -43,6 +43,13 @@ const RESOURCE_TYPES = [
   { value: "cheat-sheet", label: "Cheat-sheet", hint: "A reference you keep open while working." },
   { value: "roadmap", label: "Roadmap", hint: "An ordered path through a subject." },
   { value: "note", label: "Useful note", hint: "A short write-up, tip or explainer." },
+  { value: "book", label: "Book", hint: "A full title. Fill the author, edition and ISBN so the shelf is usable." },
+  { value: "notes", label: "Notes", hint: "Course notes for one year and course." },
+  { value: "lecture-notes", label: "Lecture notes", hint: "Notes taken in lectures, usually by chapter." },
+  { value: "slides", label: "Slides", hint: "A deck from a lecture or revision session." },
+  { value: "test", label: "Test", hint: "A quiz or worksheet with answers where available." },
+  { value: "mid", label: "Mid exam", hint: "A mid-semester exam paper." },
+  { value: "exam", label: "Final exam", hint: "A final exam paper." },
 ] as const;
 
 /**
@@ -297,6 +304,13 @@ export function ResourceForm({ initial }: { initial?: AdminResourceDetail }) {
   const [isFeatured, setIsFeatured] = useState(initial?.isFeatured ?? false);
   const [sourceUrl, setSourceUrl] = useState(initial?.sourceUrl ?? "");
   const [readMinutes, setReadMinutes] = useState(initial?.readMinutes ? String(initial.readMinutes) : "");
+  const [bookAuthor, setBookAuthor] = useState(initial?.bookAuthor ?? "");
+  const [bookIsbn, setBookIsbn] = useState(initial?.bookIsbn ?? "");
+  const [bookEdition, setBookEdition] = useState(initial?.bookEdition ?? "");
+  const [bookPublisher, setBookPublisher] = useState(initial?.bookPublisher ?? "");
+  const [bookYear, setBookYear] = useState(initial?.bookYear ? String(initial.bookYear) : "");
+  const [studyYear, setStudyYear] = useState(initial?.yearOfStudy ? String(initial.yearOfStudy) : "");
+  const [courseCode, setCourseCode] = useState(initial?.courseCode ?? "");
   const [media, setMedia] = useState<AdminResourceMedia[]>(initial?.media ?? []);
 
   const [options, setOptions] = useState<{
@@ -413,6 +427,13 @@ export function ResourceForm({ initial }: { initial?: AdminResourceDetail }) {
       isFeatured,
       sourceUrl: sourceUrl.trim(),
       readMinutes: readMinutes ? Number(readMinutes) : 0,
+      bookAuthor: bookAuthor.trim(),
+      bookIsbn: bookIsbn.trim(),
+      bookEdition: bookEdition.trim(),
+      bookPublisher: bookPublisher.trim(),
+      bookYear: bookYear ? Number(bookYear) : 0,
+      yearOfStudy: studyYear ? Number(studyYear) : 0,
+      courseCode: courseCode.trim(),
       media: media
         .filter((m) => m.url.trim() || m.caption.trim())
         .map((m) => ({
@@ -479,6 +500,56 @@ export function ResourceForm({ initial }: { initial?: AdminResourceDetail }) {
               </label>
             </div>
           </div>
+
+          {(type === "book" || ["notes", "lecture-notes", "slides", "test", "mid", "exam"].includes(type)) && (
+            <div className="admin-card">
+              <h3>{type === "book" ? "Book details" : "Study material details"}</h3>
+              {type === "book" ? (
+                <div className="admin-form-grid" style={{ marginBottom: 0 }}>
+                  <label className="admin-field">
+                    <span className="admin-label">Author</span>
+                    <input className="admin-input admin-input--full" value={bookAuthor} onChange={(e) => setBookAuthor(e.target.value)} placeholder="e.g. Daniel Kahneman" />
+                  </label>
+                  <label className="admin-field">
+                    <span className="admin-label">Publisher</span>
+                    <input className="admin-input admin-input--full" value={bookPublisher} onChange={(e) => setBookPublisher(e.target.value)} />
+                  </label>
+                  <label className="admin-field">
+                    <span className="admin-label">Edition</span>
+                    <input className="admin-input admin-input--full" value={bookEdition} onChange={(e) => setBookEdition(e.target.value)} placeholder="e.g. 2nd" />
+                  </label>
+                  <label className="admin-field">
+                    <span className="admin-label">Year</span>
+                    <input className="admin-input admin-input--full" type="number" min={0} max={2100} value={bookYear} onChange={(e) => setBookYear(e.target.value)} />
+                  </label>
+                  <label className="admin-field admin-field--wide">
+                    <span className="admin-label">ISBN</span>
+                    <input className="admin-input admin-input--full" value={bookIsbn} onChange={(e) => setBookIsbn(e.target.value)} placeholder="978-…" />
+                    <span className="admin-field__hint">Shown on the book page. Only host a title you may distribute.</span>
+                  </label>
+                </div>
+              ) : (
+                <div className="admin-form-grid" style={{ marginBottom: 0 }}>
+                  <label className="admin-field">
+                    <span className="admin-label">Year of study</span>
+                    <select className="admin-input admin-input--full" value={studyYear} onChange={(e) => setStudyYear(e.target.value)}>
+                      <option value="">Not set</option>
+                      {[1, 2, 3, 4, 5, 6, 7].map((y) => (
+                        <option key={y} value={y}>Year {y}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="admin-field">
+                    <span className="admin-label">Course code</span>
+                    <input className="admin-input admin-input--full" value={courseCode} onChange={(e) => setCourseCode(e.target.value)} placeholder="e.g. ECEG 2102" />
+                  </label>
+                  <p className="page-desc" style={{ gridColumn: "1 / -1", margin: 0 }}>
+                    Pick the Ethiopian category in the sidebar (for example Freshman year 1) so the shelf files it correctly.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="admin-card">
             <div className="admin-panel__head">

@@ -81,3 +81,11 @@ export class GoogleExchangeDto {
   @IsString()
   redirectUri?: string;
 }
+
+export class GithubExchangeDto {
+  @IsString()
+  code: string;
+
+  @IsString()
+  redirectUri?: string;
+}

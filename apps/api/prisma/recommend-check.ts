@@ -21,8 +21,9 @@ import { warmUp } from './lib/db-warmup';
 
 const prisma = new PrismaClient();
 const catalog = new CatalogService(prisma as never);
-const recommendations = new RecommendationsService(prisma as never, catalog);
-const search = new SearchService(prisma as never, new ResourcesService(prisma as never));
+const resources = new ResourcesService(prisma as never);
+const recommendations = new RecommendationsService(prisma as never, catalog, resources);
+const search = new SearchService(prisma as never, resources);
 
 const STAMP = new Date().toISOString().replace(/[:.]/g, '-');
 const TEST_EMAIL = `recommend-check-${STAMP}@example.invalid`;

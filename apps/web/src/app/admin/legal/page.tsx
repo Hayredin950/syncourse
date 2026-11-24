@@ -313,7 +313,7 @@ export default function AdminLegalPage() {
             </div>
           )}
 
-          <div className="admin-form-actions">
+          <div className="admin-form-actions admin-form-actions--sticky">
             {editing && republishing && willNotify > 0 ? (
               <ConfirmButton
                 label={`Publish and notify ${willNotify.toLocaleString("en-US")}`}

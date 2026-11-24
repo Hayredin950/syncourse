@@ -21,17 +21,24 @@ datasource db {
 // ---------------------------------------------------------------
 
 model Category {
-  id         String   @id @default(cuid())
+  id         String     @id @default(cuid())
   name       String
-  slug       String   @unique
-  icon       String   @default("📚")
+  slug       String     @unique
+  icon       String     @default("📚")
   coverImage String?
-  sortOrder  Int      @default(0)
-  createdAt  DateTime @default(now())
+  sortOrder  Int        @default(0)
+  /// Parent for the Ethiopian taxonomy (`Ethiopian > Freshman > Year 1`).
+  /// Topic categories keep it null; a reader can still browse everything.
+  parentId   String?
+  parent     Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children   Category[] @relation("CategoryTree")
+  createdAt  DateTime   @default(now())
 
   courses   CourseCategory[]
   taste     TasteProfile[]
   resources Resource[]
+
+  @@index([parentId, sortOrder])
 }
 
 model Lecturer {
@@ -279,12 +286,23 @@ model Attachment {
 // post itself instead of pointing at Telegram.
 model Resource {
   id             String        @id @default(cuid())
-  type           String        @default("cheat-sheet") // cheat-sheet | roadmap | note
+  /// cheat-sheet | roadmap | note | book | notes | lecture-notes | slides |
+  /// test | mid | exam
+  type           String        @default("cheat-sheet")
   title          String
   slug           String        @unique
   summary        String? // one line for cards, previews and meta descriptions
   bodyMd         String        @default("") // rendered by the shared markdown component
   coverUrl       String?
+  /// Book shelf metadata. Null for non-book resources.
+  bookAuthor     String?
+  bookIsbn       String?
+  bookEdition    String?
+  bookPublisher  String?
+  bookYear       Int?
+  /// Study material metadata: the year/course a note or exam belongs to.
+  yearOfStudy    Int?
+  courseCode     String?
   categoryId     String?
   category       Category?     @relation(fields: [categoryId], references: [id])
   organizationId String?
@@ -323,29 +341,29 @@ model ResourceTag {
 // or archive gets a download row — so it is stored once at authoring time
 // rather than re-guessed from the file extension on every render.
 model ResourceMedia {
-  id             String   @id @default(cuid())
-  resourceId     String
-  kind           String   @default("other") // image | video | audio | pdf | doc | sheet | slide | archive | code | link | other
-  url            String?
-  telegramFileId String? // reusable file_id when the bot holds the original
-  fileName       String?
-  fileSizeMb     Float?
-  caption        String?
-  orderIndex     Int      @default(0)
+  id                String    @id @default(cuid())
+  resourceId        String
+  kind              String    @default("other") // image | video | audio | pdf | doc | sheet | slide | archive | code | link | other
+  url               String?
+  telegramFileId    String? // reusable file_id when the bot holds the original
+  fileName          String?
+  fileSizeMb        Float?
+  caption           String?
+  orderIndex        Int       @default(0)
   /// Durable vault copy, same idea as TelegramCourseLink.vaultFileId.
-  vaultChatId    BigInt?
-  vaultMessageId BigInt?
-  vaultFileId    String?
-  vaultedAt      DateTime?
+  vaultChatId       BigInt?
+  vaultMessageId    BigInt?
+  vaultFileId       String?
+  vaultedAt         DateTime?
   /// Content guard state, see TelegramCourseLink.
-  scanStatus     String   @default("pending")
-  scanFindings   String?
-  scannedAt      DateTime?
-  reviewNeeded   Boolean  @default(false)
-  reviewAlertedAt DateTime?
+  scanStatus        String    @default("pending")
+  scanFindings      String?
+  scannedAt         DateTime?
+  reviewNeeded      Boolean   @default(false)
+  reviewAlertedAt   DateTime?
   scanRemoveEntries String?
   scanReviewAction  String?
-  resource       Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  resource          Resource  @relation(fields: [resourceId], references: [id], onDelete: Cascade)
 
   @@index([resourceId, orderIndex])
   @@index([scanStatus])
@@ -386,42 +404,48 @@ model User {
   /// Chosen interests (topic slugs). Used to seed the home shelves, never as a
   /// hard filter: a reader can still browse everything.
   interests        String[]  @default([])
+  /// Optional study profile: drives the "For your year" shelf and Ethiopian
+  /// study material. All three are free text/small ints the reader sets.
+  yearOfStudy      Int?
+  department       String?
+  university       String?
   telegramId       BigInt?   @unique
   telegramUsername String?
   googleId         String?   @unique
+  githubId         String?   @unique
   settings         Json? // autoplayNext etc.
   privacy          Json? // visibility: watchHistory | reviews | watchlist | likes
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  ratings          Rating[]
-  reviews          Review[]
-  lists            CollectionList[]
-  savedLists       SavedList[]
-  savedCourses     SavedCourse[]
-  likedCourses     LikedCourse[]
-  following        Follow[]           @relation("following")
-  followers        Follow[]           @relation("followers")
-  ownedCircles     Circle[]           @relation("circleOwner")
-  circleMembers    CircleMember[]
-  circlePosts      CirclePost[]
-  sessions         Session[]
-  taste            TasteProfile[]
-  downloads        DownloadEvent[]
-  subscriptions    Subscription[]
-  reviewUpvotes    ReviewUpvote[]
-  notifications    Notification[]
-  legalAcceptances LegalAcceptance[]
-  legalEdits       LegalDocument[]    @relation("legalEditor")
-  lessonProgress   LessonProgress[]
-  fileProgress     CourseFileProgress[]
-  certificates     Certificate[]
-  redemptions      RedeemRedemption[]
+  ratings            Rating[]
+  reviews            Review[]
+  lists              CollectionList[]
+  savedLists         SavedList[]
+  savedCourses       SavedCourse[]
+  likedCourses       LikedCourse[]
+  following          Follow[]             @relation("following")
+  followers          Follow[]             @relation("followers")
+  ownedCircles       Circle[]             @relation("circleOwner")
+  circleMembers      CircleMember[]
+  circlePosts        CirclePost[]
+  sessions           Session[]
+  taste              TasteProfile[]
+  downloads          DownloadEvent[]
+  subscriptions      Subscription[]
+  reviewUpvotes      ReviewUpvote[]
+  notifications      Notification[]
+  legalAcceptances   LegalAcceptance[]
+  legalEdits         LegalDocument[]      @relation("legalEditor")
+  lessonProgress     LessonProgress[]
+  fileProgress       CourseFileProgress[]
+  certificates       Certificate[]
+  redemptions        RedeemRedemption[]
   telegramLinkTokens TelegramLinkToken[]
   telegramDeliveries TelegramDelivery[]
-  supportTickets   SupportTicket[]    @relation("supportTickets")
-  supportReplies   SupportTicket[]    @relation("supportReplier")
-  supportEdits     SupportSetting[]   @relation("supportEditor")
+  supportTickets     SupportTicket[]      @relation("supportTickets")
+  supportReplies     SupportTicket[]      @relation("supportReplier")
+  supportEdits       SupportSetting[]     @relation("supportEditor")
 }
 
 /// One-time, short-lived token behind a Connect/Move Telegram deep link. A
@@ -614,14 +638,14 @@ model Notification {
 /// A shipped change, written by staff and shown on /updates and in the app's
 /// "What's new" card. Drafts stay hidden until `published` is set.
 model ReleaseNote {
-  id          String    @id @default(cuid())
+  id          String   @id @default(cuid())
   version     String
   title       String
   body        String
-  published   Boolean   @default(true)
-  publishedAt DateTime  @default(now())
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  published   Boolean  @default(true)
+  publishedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   @@index([published, publishedAt])
 }
@@ -864,58 +888,58 @@ model AppVersion {
 // many ZIPs — one (or several "Part 01/02/03" files) per module — so this is a
 // LIST per course, optionally grouped by the Section it belongs to.
 model TelegramCourseLink {
-  id              String         @id @default(cuid())
-  courseId        String
-  sectionId       String? // the module this file belongs to (null = ungrouped)
-  moduleTitle     String? // module name parsed from the filename, kept for display
-  moduleOrder     Int            @default(0) // module position within the course
-  partIndex       Int            @default(1) // 1-based part within the module
-  chatId          BigInt
-  chatUsername    String?
-  messageThreadId BigInt? // forum topic id
-  fileMessageId   BigInt
-  fileId          String? // reusable Telegram file_id of the attached document
-  fileName        String?
-  fileSizeMb      Float?
-  caption         String?
+  id                String               @id @default(cuid())
+  courseId          String
+  sectionId         String? // the module this file belongs to (null = ungrouped)
+  moduleTitle       String? // module name parsed from the filename, kept for display
+  moduleOrder       Int                  @default(0) // module position within the course
+  partIndex         Int                  @default(1) // 1-based part within the module
+  chatId            BigInt
+  chatUsername      String?
+  messageThreadId   BigInt? // forum topic id
+  fileMessageId     BigInt
+  fileId            String? // reusable Telegram file_id of the attached document
+  fileName          String?
+  fileSizeMb        Float?
+  caption           String?
   /// Durable copy in the private vault chat. Deliveries prefer this over the
   /// source message, so deleting a post in the group cannot break a download
   /// that someone already paid for.
-  vaultChatId     BigInt?
-  vaultMessageId  BigInt?
-  vaultFileId     String?
-  vaultedAt       DateTime?
+  vaultChatId       BigInt?
+  vaultMessageId    BigInt?
+  vaultFileId       String?
+  vaultedAt         DateTime?
   /// Content guard state: pending → clean | flagged | cleaned | too-large |
   /// no-file | failed. `scanFindings` is a JSON array of what was found.
-  scanStatus      String         @default("pending")
+  scanStatus        String               @default("pending")
   /// Residual findings on the *cleaned* copy. Empty for a clean pack; a row
   /// can be `cleaned` and still need review when an ad is embedded in a real
   /// course file and cannot be removed without deleting course material.
-  scanFindings    String?
-  scannedAt       DateTime?
+  scanFindings      String?
+  scannedAt         DateTime?
   /// True when a cleaned copy still has an ad a person should look at. The
   /// cleaned pack stays deliverable; this only drives the admin review list.
-  reviewNeeded    Boolean        @default(false)
+  reviewNeeded      Boolean              @default(false)
   /// When the operator was last alerted, so a row is not announced repeatedly.
-  reviewAlertedAt DateTime?
+  reviewAlertedAt   DateTime?
   /// JSON array of archive entries an admin explicitly asked to remove.
   scanRemoveEntries String?
   /// Admin review action: remove | keep | replace.
   scanReviewAction  String?
   /// Set when a reader asks for an archive that has not been cleaned yet, so
   /// the worker picks it before the rest of the backlog.
-  scanPriorityAt  DateTime?
-  createdById     String?
-  createdAt       DateTime       @default(now())
+  scanPriorityAt    DateTime?
+  createdById       String?
+  createdAt         DateTime             @default(now())
   /// Indexer state, so a long backfill is resumable and observable:
   /// pending (default) → indexed | skipped (too large / no text) | failed.
-  indexStatus     String         @default("pending")
-  indexedAt       DateTime?
-  indexError      String?
-  course          Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  section         Section?       @relation(fields: [sectionId], references: [id], onDelete: SetNull)
-  contentChunks   ContentChunk[]
-  progress        CourseFileProgress[]
+  indexStatus       String               @default("pending")
+  indexedAt         DateTime?
+  indexError        String?
+  course            Course               @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  section           Section?             @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  contentChunks     ContentChunk[]
+  progress          CourseFileProgress[]
 
   @@index([courseId, moduleOrder, partIndex])
   @@index([sectionId])
@@ -1149,22 +1173,22 @@ model SupportSetting {
 /// the earlier context. `telegramId` is the delivery address; a ticket from the
 /// web without a linked Telegram account is answered in the admin inbox only.
 model SupportTicket {
-  id               String   @id @default(cuid())
+  id               String           @id @default(cuid())
   userId           String?
   telegramId       BigInt?
   telegramUsername String?
   name             String?
   contactEmail     String?
   subject          String?
-  status           String   @default("open") // open | answered | closed
-  priority         String   @default("normal") // normal | high
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
-  lastMessageAt    DateTime @default(now())
+  status           String           @default("open") // open | answered | closed
+  priority         String           @default("normal") // normal | high
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  lastMessageAt    DateTime         @default(now())
   repliedAt        DateTime?
   repliedById      String?
-  user             User?    @relation("supportTickets", fields: [userId], references: [id], onDelete: SetNull)
-  repliedBy        User?    @relation("supportReplier", fields: [repliedById], references: [id], onDelete: SetNull)
+  user             User?            @relation("supportTickets", fields: [userId], references: [id], onDelete: SetNull)
+  repliedBy        User?            @relation("supportReplier", fields: [repliedById], references: [id], onDelete: SetNull)
   messages         SupportMessage[]
 
   @@index([status, lastMessageAt])

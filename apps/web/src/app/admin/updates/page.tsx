@@ -150,7 +150,7 @@ export default function AdminUpdatesPage() {
               <span>Published (visible on /updates)</span>
             </label>
           </div>
-          <div className="admin-form-actions" style={{ marginTop: 4 }}>
+          <div className="admin-form-actions admin-form-actions--sticky">
             <button type="button" className="admin-btn" onClick={() => setEditing(undefined)} disabled={saving}>
               Cancel
             </button>

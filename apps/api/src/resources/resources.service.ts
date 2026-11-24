@@ -11,8 +11,30 @@ import { PrismaService } from '../prisma/prisma.service';
  * body travels with the row and the clients render all of it.
  */
 
-export const RESOURCE_TYPES = ['cheat-sheet', 'roadmap', 'note'] as const;
+/**
+ * Every kind of resource the library holds.
+ *
+ * `book` is a shelf, not a format: it renders with author/ISBN/edition instead
+ * of a reading time. The Ethiopian study types (`notes` … `exam`) are the
+ * material a student uploads per course, so they carry `yearOfStudy` and
+ * `courseCode` and are browsable by category (university → year → course).
+ */
+export const RESOURCE_TYPES = [
+  'cheat-sheet',
+  'roadmap',
+  'note',
+  'book',
+  'notes',
+  'lecture-notes',
+  'slides',
+  'test',
+  'mid',
+  'exam',
+] as const;
 export type ResourceType = (typeof RESOURCE_TYPES)[number];
+
+/** Types that belong to the Ethiopian study shelves. */
+export const STUDY_TYPES = ['notes', 'lecture-notes', 'slides', 'test', 'mid', 'exam'] as const;
 
 const resourceInclude = {
   category: true,
@@ -90,6 +112,15 @@ export class ResourcesService {
       viewCount: r.viewCount,
       downloadCount: r.downloadCount,
       publishedAt: r.publishedAt,
+      // Book shelf + study material metadata. Null for the older types, so a
+      // card only renders the line it actually has.
+      bookAuthor: r.bookAuthor,
+      bookIsbn: r.bookIsbn,
+      bookEdition: r.bookEdition,
+      bookPublisher: r.bookPublisher,
+      bookYear: r.bookYear,
+      yearOfStudy: r.yearOfStudy,
+      courseCode: r.courseCode,
       category: r.category ? { name: r.category.name, slug: r.category.slug, icon: r.category.icon } : null,
       organization: r.organization ? { name: r.organization.name, slug: r.organization.slug } : null,
       lecturer: r.lecturer ? { name: r.lecturer.name, slug: r.lecturer.slug } : null,
@@ -183,6 +214,29 @@ export class ResourcesService {
     return { resources: rows.map((r) => this.summary(r)), total };
   }
 
+  /**
+   * Cards for the "For your year" shelf: the categories that match a reader's
+   * university/department/year plus their study-type tags. Same shape as the
+   * library, so a shelf tile and a library tile cannot drift apart.
+   */
+  async shelf(slugs: string[], tags: string[], limit = 8) {
+    if (slugs.length === 0 && tags.length === 0) return [];
+    const where: Prisma.ResourceWhereInput = {
+      deletedAt: null,
+      OR: [
+        ...(slugs.length ? [{ category: { slug: { in: slugs } } }] : []),
+        ...(tags.length ? [{ tags: { some: { tag: { in: tags } } } }] : []),
+      ],
+    };
+    const rows = await this.prisma.resource.findMany({
+      where,
+      include: resourceInclude,
+      orderBy: [{ publishedAt: 'desc' }],
+      take: Math.min(Math.max(limit, 1), 24),
+    });
+    return rows.map((r) => this.summary(r));
+  }
+
   async list(filters: {
     type?: string;
     category?: string;
@@ -191,12 +245,14 @@ export class ResourcesService {
     tag?: string;
     q?: string;
     sort?: string;
+    year?: number;
     limit?: number;
     offset?: number;
   }) {
     const where: Prisma.ResourceWhereInput = { deletedAt: null };
     if (filters.type && RESOURCE_TYPES.includes(filters.type as ResourceType)) where.type = filters.type;
     if (filters.category) where.category = { slug: filters.category };
+    if (Number.isFinite(filters.year)) where.yearOfStudy = filters.year;
     if (filters.organization) where.organization = { slug: filters.organization };
     if (filters.lecturer) where.lecturer = { slug: filters.lecturer };
     if (filters.tag) where.tags = { some: { tag: filters.tag } };

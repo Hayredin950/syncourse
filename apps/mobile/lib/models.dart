@@ -377,8 +377,10 @@ class UserProfile {
   final DateTime memberSince;
   final DateTime? onboardedAt;
   final List<String> interests;
+  final int? yearOfStudy;
+  final String? department, university;
   final Map<String, int> stats;
-  final bool isStaff, isVerified, hasGoogle, hasPassword;
+  final bool isStaff, isVerified, hasGoogle, hasGithub, hasPassword;
   final Map<String, dynamic>? pendingPayment;
   final Map<String, dynamic>? settings;
   final Map<String, dynamic>? privacy;
@@ -398,11 +400,15 @@ class UserProfile {
             DateTime.now(),
         onboardedAt = DateTime.tryParse(j['onboardedAt'] as String? ?? ''),
         interests = ((j['interests'] as List?) ?? []).map((e) => '$e').toList(),
+        yearOfStudy = (j['yearOfStudy'] as num?)?.toInt(),
+        department = j['department'] as String?,
+        university = j['university'] as String?,
         stats = ((j['stats'] as Map<String, dynamic>?) ?? {})
             .map((k, v) => MapEntry(k, (v as num).toInt())),
         isStaff = j['isStaff'] as bool? ?? false,
         isVerified = j['isVerified'] as bool? ?? false,
         hasGoogle = j['hasGoogle'] as bool? ?? false,
+        hasGithub = j['hasGithub'] as bool? ?? false,
         hasPassword = j['hasPassword'] as bool? ?? false,
         pendingPayment = j['pendingPayment'] as Map<String, dynamic>?,
         settings = j['settings'] as Map<String, dynamic>?,

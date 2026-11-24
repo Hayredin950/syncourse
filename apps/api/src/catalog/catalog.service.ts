@@ -52,6 +52,19 @@ function lecturersOf(c: CourseWith) {
   return c.lecturers.map((cl) => cl.lecturer);
 }
 
+/** One branch of GET /categories/tree. Exported so Nest can name the return type. */
+export interface CategoryTreeNode {
+  id: string;
+  name: string;
+  slug: string;
+  icon: string;
+  coverImage: string | null;
+  parentId: string | null;
+  courseCount: number;
+  resourceCount: number;
+  children: CategoryTreeNode[];
+}
+
 @Injectable()
 export class CatalogService {
   /**
@@ -211,6 +224,56 @@ export class CatalogService {
         coverImage: c.coverImage,
         courseCount: c.courses.length,
       }));
+  }
+
+  /**
+   * The whole category tree, with both course and resource counts.
+   *
+   * `categories()` deliberately hides a category with no courses (an empty
+   * shelf is a dead end). The Ethiopian and book shelves hold resources, not
+   * courses, so the taxonomy page needs this view instead — and it still hides
+   * a shelf that is empty in both, so no branch leads nowhere.
+   */
+  async categoryTree() {
+    const cats = await this.prisma.category.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        icon: true,
+        coverImage: true,
+        parentId: true,
+        _count: { select: { courses: true, resources: true } },
+      },
+    });
+    const rows: CategoryTreeNode[] = cats.map((c) => ({
+      id: c.id,
+      name: c.name,
+      slug: c.slug,
+      icon: c.icon,
+      coverImage: c.coverImage,
+      parentId: c.parentId,
+      courseCount: c._count.courses,
+      resourceCount: c._count.resources,
+      children: [],
+    }));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const roots: CategoryTreeNode[] = [];
+    for (const row of rows) {
+      const parent = row.parentId ? byId.get(row.parentId) : null;
+      if (parent) parent.children.push(row);
+      else roots.push(row);
+    }
+    // Keep a branch when anything inside it is non-empty. Filtering before
+    // the tree was built dropped parents that only hold sub-shelves (the
+    // Ethiopian root has no direct resources), which pushed year pages up to
+    // the top level and left /ethiopian with no root to render.
+    const prune = (node: CategoryTreeNode): boolean => {
+      node.children = node.children.filter(prune);
+      return node.courseCount > 0 || node.resourceCount > 0 || node.children.length > 0;
+    };
+    return roots.filter(prune);
   }
 
   async categoryCourses(slug: string, userId?: string) {

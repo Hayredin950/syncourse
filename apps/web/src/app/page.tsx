@@ -14,13 +14,14 @@ import {
   Zap,
 } from "lucide-react";
 import { get } from "@/lib/api";
-import type { CourseSummary, HomeData, LibraryData } from "@/lib/types";
+import type { CourseSummary, HomeData, LibraryData, ResourceSummary } from "@/lib/types";
 import { CourseCard } from "@/components/CourseCard";
 import { CourseDownloadSheet } from "@/components/CourseDownloadSheet";
 import { CoverImage } from "@/components/CoverImage";
 import { LecturerCard, PublisherCard } from "@/components/EntityCard";
 import { HomeCollections } from "@/components/HomeCollections";
 import { HomeResources } from "@/components/HomeResources";
+import { ResourceCard } from "@/components/ResourceCard";
 import PromoBanner from "@/components/PromoBanner";
 import { MobileHeader } from "@/components/Nav";
 import { Rail } from "@/components/Rail";
@@ -39,6 +40,11 @@ export default function HomePage() {
   const [home, setHome] = useState<HomeData | null>(null);
   const [library, setLibrary] = useState<LibraryData | null>(null);
   const [forYou, setForYou] = useState<{ source: string; courses: CourseSummary[] } | null>(null);
+  const [forYear, setForYear] = useState<{
+    year: number | null;
+    courses: CourseSummary[];
+    resources: ResourceSummary[];
+  } | null>(null);
   /** Last courses opened on this device; useful before sign-in too. */
   const [recent, setRecent] = useState<RecentCourse[]>([]);
   const [error, setError] = useState(false);
@@ -127,6 +133,27 @@ export default function HomePage() {
     get<{ source: string; courses: CourseSummary[] }>("/recommendations/for-you?limit=12")
       .then((r) => setForYou(r.courses.length > 0 ? r : null))
       .catch(() => setForYou(null));
+  }, [user]);
+
+  // "For your year" only exists once the reader has set a study profile; until
+  // then the endpoint answers with popularity, which the rails below already
+  // show, so nothing is rendered.
+  useEffect(() => {
+    if (!user) {
+      setForYear(null);
+      return;
+    }
+    get<{ year: number | null; courses: CourseSummary[]; resources: ResourceSummary[] }>(
+      "/recommendations/for-year?limit=10",
+    )
+      .then((r) =>
+        setForYear(
+          r.year || r.resources.length > 0
+            ? { year: r.year, courses: r.courses, resources: r.resources }
+            : null,
+        ),
+      )
+      .catch(() => setForYear(null));
   }, [user]);
 
   /**
@@ -523,6 +550,22 @@ export default function HomePage() {
 
       {/* Cheat-sheets, roadmaps and notes — the library beside the catalogue. */}
       <HomeResources />
+
+      {/* For your year — only when the reader set a study profile. */}
+      {forYear && forYear.courses.length > 0 && (
+        <Rail title={forYear.year ? `For your year · Year ${forYear.year}` : "For your year"} href="/recommendations">
+          {forYear.courses.slice(0, 12).map((c) => (
+            <CourseCard key={c.id} course={c} />
+          ))}
+        </Rail>
+      )}
+      {forYear && forYear.resources.length > 0 && (
+        <Rail title="Study material for your year" href="/ethiopian">
+          {forYear.resources.slice(0, 12).map((r) => (
+            <ResourceCard key={r.id} resource={r} />
+          ))}
+        </Rail>
+      )}
 
       {/* Your next course — personalized nudge */}
       {!user ? (

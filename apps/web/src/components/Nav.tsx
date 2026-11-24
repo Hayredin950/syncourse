@@ -7,12 +7,14 @@ import { Suspense, useEffect, useMemo, useState, useRef, useCallback, type FormE
 import {
   ArrowRight,
   ArrowUpRight,
+  BookMarked,
   Bookmark,
   BookOpen,
   CircleUserRound,
   Crown,
   Download,
   FileText,
+  GraduationCap,
   Home,
   LayoutGrid,
   MessageCircle,
@@ -47,6 +49,8 @@ const CATS = [
   { key: "all", label: "All Courses", href: "/browse", icon: LayoutGrid },
   { key: "mini", label: "Mini-courses", href: "/browse?type=mini-course", icon: Zap },
   { key: "resources", label: "Resources", href: "/resources", icon: FileText },
+  { key: "ethiopian", label: "Ethiopian", href: "/ethiopian", icon: GraduationCap },
+  { key: "books", label: "Books", href: "/books", icon: BookMarked },
 ];
 
 /* Category chips read `?type=` so the active pill matches the filter. They live
@@ -60,6 +64,8 @@ function CatLinks({ pathname, type }: { pathname: string; type: string }) {
     if (key === "all") return pathname === "/browse" && type !== "mini-course";
     if (key === "mini") return pathname === "/browse" && type === "mini-course";
     if (key === "resources") return pathname.startsWith("/resources");
+    if (key === "ethiopian") return pathname.startsWith("/ethiopian");
+    if (key === "books") return pathname.startsWith("/books");
     return false;
   };
   return (
@@ -541,6 +547,9 @@ export function Footer() {
           <Link href="/support">Contact support</Link> · <Link href="/legal/terms">Terms</Link> ·{" "}
           <Link href="/legal/privacy">Privacy</Link> · <Link href="/legal/refund">Refunds</Link> ·{" "}
           <Link href="/updates">What&apos;s new</Link>
+        </div>
+        <div style={{ marginTop: 6 }}>
+          <Link href="/ethiopian">Ethiopian study material</Link> · <Link href="/books">Books</Link>
         </div>
       </div>
     </footer>

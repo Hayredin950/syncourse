@@ -22,6 +22,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CatalogService } from '../catalog/catalog.service';
+import { ResourcesService } from '../resources/resources.service';
 
 /**
  * Only the columns scoring needs. Sections and lessons are deliberately absent:
@@ -96,6 +97,12 @@ const SIGNAL = {
   save: 3,
   like: 4,
   click: 1,
+  /**
+   * An explicitly chosen topic from onboarding. It has to beat "no history"
+   * (so a new reader gets a real shelf) but lose to behaviour (so the topics
+   * the reader actually opens eventually win). One download is 2, a save 3.
+   */
+  interest: 1.5,
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -111,6 +118,7 @@ export class RecommendationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalog: CatalogService,
+    private readonly resources: ResourcesService,
   ) {}
 
   /**
@@ -161,6 +169,10 @@ export class RecommendationsService {
     if (!userId) return this.popular(undefined, take, []);
 
     const profile = await this.profileFor(userId);
+    // Onboarding topics are the only signal a brand-new reader has. They are
+    // folded into the same profile as downloads/saves so the rail is genuinely
+    // personalised from the first visit instead of showing popularity again.
+    await this.seedInterests(userId, profile);
     const hasTaste =
       profile.maxima.categories > 0 ||
       profile.maxima.tags > 0 ||
@@ -185,6 +197,108 @@ export class RecommendationsService {
       source: picked.length > 0 ? 'personalised' : 'popular',
       courses: await this.catalog.summariesByIds(ids, userId),
     };
+  }
+
+  /**
+   * "For your year" — courses and study material that match the reader's
+   * university, department and year.
+   *
+   * This is the explainable recommender, not a new black box: the reader's own
+   * three fields become the profile (categories whose slug contains the
+   * university/department/year, plus those words as tags), and the existing
+   * scoring picks the courses. Without a study profile the shelf falls back to
+   * the popular list, which is what a new reader would see anyway.
+   */
+  async forYear(
+    userId?: string,
+    limit = 10,
+  ): Promise<
+    RecommendationResult & {
+      year: number | null;
+      resources: Awaited<ReturnType<ResourcesService['shelf']>>;
+    }
+  > {
+    const take = clampLimit(limit);
+    if (!userId) {
+      const popular = await this.popular(undefined, take, []);
+      return { ...popular, year: null, resources: [] };
+    }
+    const user = await this.prisma.user
+      .findUnique({
+        where: { id: userId },
+        select: { yearOfStudy: true, department: true, university: true },
+      })
+      .catch(() => null);
+    const year = user?.yearOfStudy ?? null;
+    const tokens = [user?.university, user?.department]
+      .map((v) => (v ?? '').trim().toLowerCase().replace(/\s+/g, '-'))
+      .filter((v) => v.length > 1);
+    if (year) tokens.push(`year-${year}`);
+    if (tokens.length === 0) {
+      const popular = await this.popular(userId, take, []);
+      return { ...popular, year: null, resources: [] };
+    }
+
+    const cats = await this.prisma.category.findMany({
+      where: { OR: tokens.map((t) => ({ slug: { contains: t } })) },
+      select: { id: true, slug: true },
+      take: 12,
+    });
+    const profile = emptyProfile();
+    for (const c of cats) profile.categories.set(c.id, SCORE.category);
+    for (const t of tokens) profile.tags.set(t, SCORE.tag);
+    finishProfile(profile);
+
+    const where = this.relatedWhere(profile, []);
+    const rows = where
+      ? await this.prisma.course.findMany({
+          where,
+          select: featureSelect,
+          orderBy: [{ downloadCount: 'desc' }],
+          take: CANDIDATE_LIMIT,
+        })
+      : [];
+    const picked = where ? rank(profile, rows, take) : [];
+    // No popular padding here: the heading says "For your year", so a course
+    // that does not match the profile would be a lie. A short shelf (or none)
+    // is the honest answer until material for that year exists.
+    const [courses, resources] = await Promise.all([
+      this.catalog.summariesByIds(picked, userId),
+      this.resources.shelf(cats.map((c) => c.slug), tokens, Math.min(take, 8)),
+    ]);
+    return {
+      source: picked.length > 0 || resources.length > 0 ? 'personalised' : 'popular',
+      courses,
+      year,
+      resources,
+    };
+  }
+
+  /**
+   * Turn the reader's chosen topic slugs into profile weight. A slug is looked
+   * up as a category and also kept as a tag, because some courses carry the
+   * topic only as a tag and some only as a category; matching either is the
+   * point. Unknown slugs (an old taxonomy, a deleted category) are ignored
+   * rather than throwing, so onboarding can never break the home page.
+   */
+  private async seedInterests(userId: string, profile: Profile): Promise<void> {
+    const user = await this.prisma.user
+      .findUnique({ where: { id: userId }, select: { interests: true } })
+      .catch(() => null);
+    const slugs = [...new Set((user?.interests ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, 12);
+    if (slugs.length === 0) return;
+
+    const cats = await this.prisma.category.findMany({
+      where: { slug: { in: slugs } },
+      select: { id: true },
+    });
+    for (const c of cats) {
+      profile.categories.set(c.id, (profile.categories.get(c.id) ?? 0) + SIGNAL.interest);
+    }
+    for (const slug of slugs) {
+      profile.tags.set(slug, (profile.tags.get(slug) ?? 0) + SIGNAL.interest);
+    }
+    finishProfile(profile);
   }
 
   // ---------------------------------------------------------------

@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
-import { IsArray, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsInt, IsOptional, IsString } from 'class-validator';
 
 class UpdateProfileDto {
   @IsOptional()
@@ -22,6 +22,25 @@ class UpdateProfileDto {
   @IsOptional()
   @IsString()
   avatarUrl?: string;
+
+  /** 1–7; 0/null clears the year. */
+  @IsOptional()
+  @IsInt()
+  yearOfStudy?: number | null;
+
+  @IsOptional()
+  @IsString()
+  department?: string | null;
+
+  @IsOptional()
+  @IsString()
+  university?: string | null;
+
+  /** Topic slugs from onboarding, editable later so the shelves stay useful. */
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  interests?: string[];
 
   @IsOptional()
   settings?: Record<string, unknown>;
@@ -74,6 +93,11 @@ export class UsersController {
   @Post('me/unlink-google')
   unlinkGoogle(@CurrentUser() user: AuthUser) {
     return this.users.unlinkGoogle(user.id);
+  }
+
+  @Post('me/unlink-github')
+  unlinkGithub(@CurrentUser() user: AuthUser) {
+    return this.users.unlinkGithub(user.id);
   }
 
   @Post(':id/follow')

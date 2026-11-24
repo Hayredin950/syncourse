@@ -425,6 +425,11 @@
   max-width: 1520px;
   width: 100%;
 }
+/* The sticky save pill floats over the page, so the last field needs room to
+   scroll clear of it instead of sitting underneath. */
+.admin-content:has(.admin-form-actions--sticky) {
+  padding-bottom: 120px;
+}
 .admin-content h1 {
   margin: 0;
   font-family: var(--app-font-heading);
@@ -857,6 +862,23 @@ a.admin-tile:hover {
 .admin-field > .admin-label { cursor: default; }
 .admin-field__hint { font-size: 10.5px; color: var(--adm-ink-4); }
 .admin-form-actions { display: flex; gap: 8px; align-items: center; }
+/* Save is the one action an operator should never have to hunt for. A course
+   form can run to fifty fields and a batch can select 400 courses, so the
+   primary action floats at the bottom-right of the viewport while the editor
+   is open — always in the same place, on every admin form. */
+.admin-form-actions--sticky {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 70;
+  max-width: calc(100vw - 48px);
+  padding: 10px 12px;
+  border: 1px solid var(--adm-line-strong);
+  border-radius: var(--adm-r);
+  background: var(--adm-overlay);
+  box-shadow: var(--adm-shadow-lg);
+  backdrop-filter: blur(10px);
+}
 /* Fills its column and drops the 200px floor — for inputs inside narrow grid
    cells, where a min-width would blow the grid out sideways. */
 .admin-input--full { width: 100%; min-width: 0; }
@@ -1034,11 +1056,15 @@ a.admin-tile:hover {
   box-shadow: var(--adm-shadow);
   padding: 16px;
   margin-bottom: 14px;
-  animation: adm-expand var(--adm-slow) both;
+  /* No transform and no fill mode: a lingering transform (from a `both` fill)
+     makes this panel the containing block for the fixed save pill inside it,
+     pinning the pill to the panel instead of the viewport. The reveal is pure
+     opacity + clip, and the base state after it is the natural one. */
+  animation: adm-expand var(--adm-slow);
 }
 @keyframes adm-expand {
-  from { opacity: 0; transform: translateY(-4px); clip-path: inset(0 0 100% 0); }
-  to { opacity: 1; transform: none; clip-path: inset(0 0 0 0); }
+  from { opacity: 0; clip-path: inset(0 0 100% 0); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
 }
 .admin-panel__head {
   display: flex;
@@ -1837,15 +1863,12 @@ a.admin-tile:hover {
      hovering over the next page, and a floating pill rather than a full-bleed bar
      so it reads as the form's own footer. */
   .admin-form-actions--sticky {
-    position: sticky;
-    bottom: 8px;
-    z-index: 4;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
     flex-wrap: wrap;
     padding: 9px 11px;
-    border: 1px solid var(--adm-line-strong);
-    border-radius: var(--adm-r);
-    background: var(--adm-overlay);
-    box-shadow: var(--adm-shadow-lg);
   }
   .admin-form-actions--sticky .admin-btn { flex: 1 1 auto; justify-content: center; }
   /* The caption drops below the buttons rather than competing with them for the

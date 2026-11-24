@@ -23,7 +23,18 @@ import { tabKeyDown } from "@/lib/tabKeys";
  */
 
 const PER_PAGE = 24;
-const TYPE_ORDER = ["cheat-sheet", "roadmap", "note"];
+const TYPE_ORDER = [
+  "cheat-sheet",
+  "roadmap",
+  "note",
+  "book",
+  "notes",
+  "lecture-notes",
+  "slides",
+  "test",
+  "mid",
+  "exam",
+];
 const TYPE_TAB_VALUES = ["", ...TYPE_ORDER];
 const SORTS = [
   { value: "newest", label: "Newest" },

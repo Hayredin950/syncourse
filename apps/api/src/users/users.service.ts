@@ -78,9 +78,13 @@ export class UsersService {
       telegramUsername: user.telegramId != null ? user.telegramUsername : null,
       onboardedAt: user.onboardedAt,
       interests: user.interests,
+      yearOfStudy: user.yearOfStudy,
+      department: user.department,
+      university: user.university,
       settings: user.settings as Record<string, unknown> | null,
       privacy: user.privacy as Record<string, string> | null,
       hasGoogle: !!user.googleId,
+      hasGithub: !!user.githubId,
       hasPassword: !!user.passwordHash,
       pendingPayment: payablePending
         ? { id: payablePending.id, planName: payablePending.planName, paymentMethod: payablePending.paymentMethod, amount: payablePending.amount }
@@ -104,6 +108,10 @@ export class UsersService {
       username?: string;
       gender?: string | null;
       avatarUrl?: string;
+      yearOfStudy?: number | null;
+      department?: string | null;
+      university?: string | null;
+      interests?: string[];
       settings?: Record<string, unknown>;
       privacy?: Record<string, string>;
     },
@@ -127,6 +135,16 @@ export class UsersService {
         // column; skipping it left the old value stuck forever.
         ...(data.gender !== undefined ? { gender: data.gender || null } : {}),
         ...(data.avatarUrl ? { avatarUrl: data.avatarUrl } : {}),
+        // Study profile: 1–7 is a real year; anything else clears it. The shelf
+        // treats a missing value as "no year", never as year 0.
+        ...(data.yearOfStudy !== undefined
+          ? { yearOfStudy: Number.isFinite(data.yearOfStudy) && data.yearOfStudy! > 0 && data.yearOfStudy! <= 7 ? data.yearOfStudy : null }
+          : {}),
+        ...(data.department !== undefined ? { department: data.department?.trim() || null } : {}),
+        ...(data.university !== undefined ? { university: data.university?.trim() || null } : {}),
+        // Same normalisation as onboarding, so a topic cannot be stored twice
+        // or in a different case from the one the recommender looks up.
+        ...(data.interests !== undefined ? { interests: cleanInterests(data.interests) } : {}),
         ...(data.settings !== undefined ? { settings: data.settings as Prisma.InputJsonValue } : {}),
         ...(data.privacy !== undefined ? { privacy: data.privacy as Prisma.InputJsonValue } : {}),
       },
@@ -137,6 +155,9 @@ export class UsersService {
       username: user.username,
       gender: user.gender,
       avatarUrl: user.avatarUrl,
+      yearOfStudy: user.yearOfStudy,
+      department: user.department,
+      university: user.university,
       settings: user.settings as Record<string, unknown> | null,
       privacy: user.privacy as Record<string, string> | null,
     };
@@ -360,6 +381,17 @@ export class UsersService {
     return { unlinked: true };
   }
 
+  async unlinkGithub(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+    if (!user.githubId) throw new BadRequestException('GitHub is not linked to this account');
+    if (!user.passwordHash) {
+      throw new BadRequestException('Set a password first so you can still sign in');
+    }
+    await this.prisma.user.update({ where: { id: userId }, data: { githubId: null } });
+    return { unlinked: true };
+  }
+
   async changePassword(
     userId: string,
     currentSessionId: string | undefined,
@@ -424,4 +456,9 @@ export class UsersService {
     await this.prisma.session.updateMany({ where: { userId }, data: { active: false } });
     return { terminated: true };
   }
+}
+
+/** Topic slugs are lowercase, unique and capped so one request cannot bloat the row. */
+function cleanInterests(values: string[]): string[] {
+  return [...new Set(values.map((v) => v.trim().toLowerCase()).filter(Boolean))].slice(0, 12);
 }

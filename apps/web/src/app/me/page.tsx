@@ -176,6 +176,19 @@ export default function MePage() {
   const [uploading, setUploading] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
+  // study profile modal (year/department/university)
+  const [studyOpen, setStudyOpen] = useState(false);
+  const [studyYear, setStudyYear] = useState("0");
+  const [studyDept, setStudyDept] = useState("");
+  const [studyUni, setStudyUni] = useState("");
+  const [studyBusy, setStudyBusy] = useState(false);
+
+  // interests modal — the same topic slugs onboarding saves, editable later
+  const [interestsOpen, setInterestsOpen] = useState(false);
+  const [interestOptions, setInterestOptions] = useState<{ slug: string; name: string }[]>([]);
+  const [interestPicked, setInterestPicked] = useState<string[]>([]);
+  const [interestsBusy, setInterestsBusy] = useState(false);
+
   // change-password modal
   const [pwOpen, setPwOpen] = useState(false);
   const [pwCurrent, setPwCurrent] = useState("");
@@ -383,6 +396,77 @@ export default function MePage() {
       setToast(e.message);
     } finally {
       setTgBusy(false);
+    }
+  };
+
+  const openStudy = () => {
+    setStudyYear(String(user?.yearOfStudy ?? 0));
+    setStudyDept(user?.department ?? "");
+    setStudyUni(user?.university ?? "");
+    setStudyOpen(true);
+  };
+
+  const saveStudy = async () => {
+    setStudyBusy(true);
+    try {
+      await patch("/users/me", {
+        yearOfStudy: Number(studyYear) || 0,
+        department: studyDept.trim(),
+        university: studyUni.trim(),
+      });
+      await refresh();
+      setStudyOpen(false);
+      setToast("Study profile saved — your year shelf will use it");
+    } catch (e: any) {
+      setToast(e.message);
+    } finally {
+      setStudyBusy(false);
+    }
+  };
+
+  const openInterests = async () => {
+    setInterestPicked(user?.interests ?? []);
+    setInterestsOpen(true);
+    if (interestOptions.length === 0) {
+      try {
+        const rows = await get<{ slug: string; name: string }[]>("/categories");
+        setInterestOptions(rows.map((c) => ({ slug: c.slug, name: c.name })));
+      } catch {
+        setInterestOptions([]);
+      }
+    }
+  };
+
+  const toggleInterest = (slug: string) =>
+    setInterestPicked((current) =>
+      current.includes(slug)
+        ? current.filter((s) => s !== slug)
+        : current.length >= 8
+          ? current
+          : [...current, slug],
+    );
+
+  const saveInterests = async () => {
+    setInterestsBusy(true);
+    try {
+      await patch("/users/me", { interests: interestPicked });
+      await refresh();
+      setInterestsOpen(false);
+      setToast("Interests saved — the home shelves will use them");
+    } catch (e: any) {
+      setToast(e.message);
+    } finally {
+      setInterestsBusy(false);
+    }
+  };
+
+  const unlinkGithub = async () => {
+    try {
+      await post("/users/me/unlink-github");
+      setToast("GitHub unlinked");
+      await refresh();
+    } catch (e: any) {
+      setToast(e.message);
     }
   };
 
@@ -992,7 +1076,13 @@ export default function MePage() {
                 <div className="setting-info">
                   Sign-in provider
                   <span className="muted">
-                    {user.hasGoogle && user.hasPassword ? "Google · Password" : user.hasPassword ? "Password" : "Google"} — {user.hasGoogle && user.hasPassword ? "both linked" : user.hasGoogle ? "Google only" : "Password only"}
+                    {[
+                      user.hasGoogle ? "Google" : null,
+                      user.hasGithub ? "GitHub" : null,
+                      user.hasPassword ? "Password" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "None"}
                   </span>
                 </div>
               </div>
@@ -1014,11 +1104,70 @@ export default function MePage() {
               </div>
               <div className="setting-row">
                 <div className="setting-info">
+                  GitHub
+                  <span className="muted">
+                    {user.hasGithub
+                      ? "Linked"
+                      : "Not linked — link it by signing in with GitHub once"}
+                  </span>
+                </div>
+                {user.hasGithub && (
+                  <button className="btn ghost" style={{ padding: "7px 12px", fontSize: 11 }} onClick={unlinkGithub}>
+                    Unlink
+                  </button>
+                )}
+              </div>
+              <div className="setting-row">
+                <div className="setting-info">
                   Password
                   <span className="muted">{user.hasPassword ? "Set" : "Not set — add one to sign in without Google"}</span>
                 </div>
                 <button className="btn" style={{ padding: "7px 12px", fontSize: 11 }} onClick={() => setPwOpen(true)}>
                   {user.hasPassword ? "Change" : "Set password"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* study profile */}
+          <div className="rail">
+            <div className="section-head"><h2>Study profile</h2></div>
+            <div className="dark-panel dark-panel--pad-xs">
+              <div className="setting-row">
+                <div className="setting-info">
+                  Year, department and university
+                  <span className="muted">
+                    {[
+                      user.yearOfStudy ? `Year ${user.yearOfStudy}` : null,
+                      user.department,
+                      user.university,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "Not set — the “For your year” shelf uses this"}
+                  </span>
+                </div>
+                <button className="btn" style={{ padding: "7px 12px", fontSize: 11 }} onClick={openStudy}>
+                  {user.yearOfStudy || user.department || user.university ? "Edit" : "Set up"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* interests */}
+          <div className="rail">
+            <div className="section-head"><h2>Interests</h2></div>
+            <div className="dark-panel dark-panel--pad-xs">
+              <div className="setting-row">
+                <div className="setting-info">
+                  Topics for your home shelves
+                  <span className="muted">
+                    {(user.interests ?? []).length > 0
+                      ? (user.interests ?? []).length + " selected — the “For you” rail uses them"
+                      : "Not set — the home page falls back to what is popular"}
+                  </span>
+                </div>
+                <button className="btn" style={{ padding: "7px 12px", fontSize: 11 }} onClick={openInterests}>
+                  {(user.interests ?? []).length > 0 ? "Edit" : "Choose"}
                 </button>
               </div>
             </div>
@@ -1209,6 +1358,92 @@ export default function MePage() {
               ))}
             </div>
 
+        </Modal>
+      )}
+
+      {interestsOpen && (
+        <Modal
+          open
+          onClose={() => setInterestsOpen(false)}
+          title="Your interests"
+          subtitle="Pick up to eight topics. They seed the “For you” rail until your own activity takes over."
+          width={480}
+        >
+          <div style={{ display: "grid", gap: 14 }}>
+            {interestOptions.length === 0 ? (
+              <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
+                No topics are available right now. Try again in a moment.
+              </p>
+            ) : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {interestOptions.map((topic) => {
+                  const on = interestPicked.includes(topic.slug);
+                  return (
+                    <button
+                      key={topic.slug}
+                      type="button"
+                      onClick={() => toggleInterest(topic.slug)}
+                      className={`btn ${on ? "primary" : ""}`}
+                      style={{ borderRadius: 999, padding: "8px 14px", fontSize: 12.5 }}
+                      aria-pressed={on}
+                    >
+                      {on && <Check size={12} />} {topic.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <p className="muted" style={{ fontSize: 11.5, margin: 0 }}>
+              {interestPicked.length}/8 selected
+            </p>
+            <button className="btn primary" onClick={saveInterests} disabled={interestsBusy}>
+              {interestsBusy ? "Saving…" : "Save interests"}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {studyOpen && (
+        <Modal
+          open
+          onClose={() => setStudyOpen(false)}
+          title="Study profile"
+          subtitle="Only used to choose what the “For your year” shelf shows."
+          width={440}
+        >
+          <div style={{ display: "grid", gap: 12 }}>
+            <label className="field-label" htmlFor="study-year">Year of study</label>
+            <select
+              id="study-year"
+              className="form-input"
+              value={studyYear}
+              onChange={(e) => setStudyYear(e.target.value)}
+            >
+              <option value="0">Not set</option>
+              {[1, 2, 3, 4, 5, 6, 7].map((y) => (
+                <option key={y} value={y}>Year {y}</option>
+              ))}
+            </select>
+            <label className="field-label" htmlFor="study-dept">Department or programme</label>
+            <input
+              id="study-dept"
+              className="form-input"
+              value={studyDept}
+              onChange={(e) => setStudyDept(e.target.value)}
+              placeholder="e.g. Electrical engineering"
+            />
+            <label className="field-label" htmlFor="study-uni">University or college</label>
+            <input
+              id="study-uni"
+              className="form-input"
+              value={studyUni}
+              onChange={(e) => setStudyUni(e.target.value)}
+              placeholder="e.g. Addis Ababa University"
+            />
+            <button className="btn primary" onClick={saveStudy} disabled={studyBusy}>
+              {studyBusy ? "Saving…" : "Save study profile"}
+            </button>
+          </div>
         </Modal>
       )}
 

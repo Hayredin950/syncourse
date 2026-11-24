@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   Archive,
+  BookMarked,
   BookOpen,
   Clock3,
   Code2,
@@ -14,8 +15,10 @@ import {
   ImageIcon,
   Link2,
   Map,
+  NotebookPen,
   Paperclip,
   Presentation,
+  ScrollText,
   StickyNote,
   type LucideIcon,
 } from "lucide-react";
@@ -37,6 +40,13 @@ export const RESOURCE_TYPE_META: Record<string, { label: string; plural: string;
   "cheat-sheet": { label: "Cheat-sheet", plural: "Cheat-sheets", icon: FileText },
   roadmap: { label: "Roadmap", plural: "Roadmaps", icon: Map },
   note: { label: "Useful note", plural: "Useful notes", icon: StickyNote },
+  book: { label: "Book", plural: "Books", icon: BookMarked },
+  notes: { label: "Notes", plural: "Notes", icon: NotebookPen },
+  "lecture-notes": { label: "Lecture notes", plural: "Lecture notes", icon: NotebookPen },
+  slides: { label: "Slides", plural: "Slides", icon: Presentation },
+  test: { label: "Test", plural: "Tests", icon: ScrollText },
+  mid: { label: "Mid exam", plural: "Mid exams", icon: ScrollText },
+  exam: { label: "Final exam", plural: "Final exams", icon: ScrollText },
 };
 
 export const typeMeta = (type: string) =>

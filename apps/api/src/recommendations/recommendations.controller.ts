@@ -23,6 +23,12 @@ export class RecommendationsController {
     return this.recommendations.similar(slug, user?.id, limit !== undefined ? Number(limit) : 8);
   }
 
+  /** The study-profile shelf: matches the reader's university/department/year. */
+  @Get('for-year')
+  forYear(@CurrentUser() user?: AuthUser, @Query('limit') limit?: string) {
+    return this.recommendations.forYear(user?.id, limit !== undefined ? Number(limit) : 10);
+  }
+
   @Get('for-you')
   forYou(@CurrentUser() user?: AuthUser, @Query('limit') limit?: string) {
     return this.recommendations.forYou(user?.id, limit !== undefined ? Number(limit) : 10);

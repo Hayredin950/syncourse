@@ -104,6 +104,19 @@ export interface CourseDetail extends CourseSummary {
   telegramFiles: TelegramFile[];
 }
 
+/** One branch of the category tree, with course and resource counts. */
+export interface CategoryNode {
+  id: string;
+  name: string;
+  slug: string;
+  icon: string;
+  coverImage: string | null;
+  parentId: string | null;
+  courseCount: number;
+  resourceCount: number;
+  children: CategoryNode[];
+}
+
 export interface LecturerRow {
   id: string;
   name: string;
@@ -653,6 +666,15 @@ export interface ResourceSummary {
   tags: string[];
   mediaCount: number;
   mediaKinds: string[];
+  /** Book shelf metadata — null unless `type === "book"`. */
+  bookAuthor?: string | null;
+  bookIsbn?: string | null;
+  bookEdition?: string | null;
+  bookPublisher?: string | null;
+  bookYear?: number | null;
+  /** Study material metadata (notes, slides, tests, mids, exams). */
+  yearOfStudy?: number | null;
+  courseCode?: string | null;
 }
 
 export interface ResourceDetail extends ResourceSummary {
@@ -723,6 +745,13 @@ export interface AdminResourceDetail {
   isFeatured: boolean;
   sourceUrl: string;
   readMinutes: number;
+  bookAuthor?: string;
+  bookIsbn?: string;
+  bookEdition?: string;
+  bookPublisher?: string;
+  bookYear?: number | null;
+  yearOfStudy?: number | null;
+  courseCode?: string;
   viewCount: number;
   downloadCount: number;
   publishedAt: string;
@@ -845,8 +874,13 @@ export interface UserProfile {
   telegramUsername: string | null;
   onboardedAt?: string | null;
   interests?: string[];
+  /** Optional study profile: drives the "For your year" shelf. */
+  yearOfStudy?: number | null;
+  department?: string | null;
+  university?: string | null;
   memberSince: string;
   hasGoogle: boolean;
+  hasGithub?: boolean;
   hasPassword: boolean;
   pendingPayment: { id: string; planName: string; paymentMethod: string; amount: number } | null;
   settings: { autoplayNext?: boolean; previewAutoplay?: boolean } | null;

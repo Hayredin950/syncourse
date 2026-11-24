@@ -24,6 +24,15 @@ interface GoogleProfile {
   email_verified?: boolean;
 }
 
+interface GithubProfile {
+  id: number;
+  login: string;
+  name: string | null;
+  email: string | null;
+  avatar_url: string | null;
+  emailVerified?: boolean;
+}
+
 /** A verification code is valid for 15 minutes. */
 const VERIFY_TTL_MS = 15 * 60 * 1000;
 /** Max wrong attempts before the code is invalidated. */
@@ -60,10 +69,23 @@ export class AuthService {
     return this.config.get<string>('GOOGLE_REDIRECT_URI', '');
   }
 
+  private get githubClientId() {
+    return this.config.get<string>('GITHUB_CLIENT_ID', '');
+  }
+
+  private get githubClientSecret() {
+    return this.config.get<string>('GITHUB_CLIENT_SECRET', '');
+  }
+
+  private get githubRedirectUri() {
+    return this.config.get<string>('GITHUB_REDIRECT_URI', '');
+  }
+
   /** What the clients are allowed to promise. Both halves are needed. */
   providers() {
     return {
       google: Boolean(this.googleClientId && this.googleClientSecret),
+      github: Boolean(this.githubClientId && this.githubClientSecret),
     };
   }
 
@@ -149,16 +171,7 @@ export class AuthService {
         },
       });
     } else {
-      const base = (profile.name || email.split('@')[0])
-        .toLowerCase()
-        .replace(/[^a-z0-9_.]/g, '')
-        .slice(0, 20) || 'user';
-      let username = base;
-      let n = 1;
-      while (await this.prisma.user.findUnique({ where: { username } })) {
-        username = `${base}${n++}`;
-        if (n > 50) username = `user${Date.now().toString(36)}`;
-      }
+      const username = await this.uniqueUsername(profile.name || email.split('@')[0]);
       user = await this.prisma.user.create({
         data: {
           name: profile.name || email.split('@')[0],
@@ -172,6 +185,163 @@ export class AuthService {
     }
     const session = await this.openSession(user.id, 'google-oauth');
     return { user: this.publicUser(user), raw: user, sessionId: session.id };
+  }
+
+  // ---------------------------------------------------------------
+  // GitHub — developers and contributors. `read:user user:email` only, never
+  // a repo scope: this sign-in must not be able to read anyone's code.
+  // ---------------------------------------------------------------
+
+  /** Build the GitHub consent URL. Same `state` contract as Google. */
+  githubAuthUrl(redirect: string) {
+    const clientId = this.githubClientId;
+    if (!clientId) throw new BadRequestException('GitHub sign-in is not configured');
+    const state = Buffer.from(JSON.stringify({ redirect })).toString('base64url');
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: this.githubRedirectUri,
+      scope: 'read:user user:email',
+      allow_signup: 'true',
+      state,
+    });
+    return `https://github.com/login/oauth/authorize?${params.toString()}`;
+  }
+
+  async githubCallback(code: string, state: string) {
+    let redirect = '';
+    try {
+      const parsed = JSON.parse(Buffer.from(state, 'base64url').toString('utf8'));
+      redirect = typeof parsed.redirect === 'string' ? parsed.redirect : '';
+    } catch {
+      redirect = '';
+    }
+    const profile = await this.exchangeGithubCode(code, this.githubRedirectUri);
+    const auth = await this.upsertGithubUser(profile);
+    const token = this.signToken(auth.user, auth.sessionId);
+    return { redirect, token };
+  }
+
+  async githubExchange(code: string, redirectUri: string) {
+    const profile = await this.exchangeGithubCode(code, redirectUri || this.githubRedirectUri);
+    const auth = await this.upsertGithubUser(profile);
+    const token = this.signToken(auth.user, auth.sessionId);
+    return { accessToken: token, user: auth.user };
+  }
+
+  private async exchangeGithubCode(code: string, redirectUri: string): Promise<GithubProfile> {
+    if (!this.githubClientId || !this.githubClientSecret) {
+      throw new BadRequestException('GitHub sign-in is not configured');
+    }
+    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: new URLSearchParams({
+        code,
+        client_id: this.githubClientId,
+        client_secret: this.githubClientSecret,
+        redirect_uri: redirectUri,
+      }),
+    });
+    if (!tokenRes.ok) throw new UnauthorizedException('GitHub rejected the authorization code');
+    const tokens = (await tokenRes.json()) as { access_token?: string; error?: string };
+    if (!tokens.access_token) throw new UnauthorizedException('GitHub rejected the authorization code');
+
+    const headers = {
+      Authorization: `Bearer ${tokens.access_token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'syncourse',
+    };
+    const infoRes = await fetch('https://api.github.com/user', { headers });
+    if (!infoRes.ok) throw new UnauthorizedException('Could not fetch the GitHub profile');
+    const info = (await infoRes.json()) as {
+      id: number;
+      login: string;
+      name: string | null;
+      email: string | null;
+      avatar_url: string | null;
+    };
+
+    let email = info.email ?? null;
+    let emailVerified = false;
+    if (!email) {
+      // A private email is hidden from /user, not from /user/emails. Prefer a
+      // verified primary address; never trust an unverified one.
+      const mailRes = await fetch('https://api.github.com/user/emails', { headers });
+      if (mailRes.ok) {
+        const mails = (await mailRes.json()) as {
+          email: string;
+          primary: boolean;
+          verified: boolean;
+        }[];
+        const best =
+          mails.find((m) => m.primary && m.verified) ??
+          mails.find((m) => m.verified) ??
+          null;
+        if (best) {
+          email = best.email;
+          emailVerified = true;
+        }
+      }
+    } else {
+      emailVerified = true;
+    }
+
+    return {
+      id: info.id,
+      login: info.login,
+      name: info.name,
+      email,
+      avatar_url: info.avatar_url,
+      emailVerified,
+    };
+  }
+
+  private async upsertGithubUser(profile: GithubProfile) {
+    const email = (profile.email || '').toLowerCase();
+    if (!email) throw new UnauthorizedException('GitHub account has no verified email');
+    const githubId = String(profile.id);
+    let user = await this.prisma.user.findUnique({ where: { githubId } });
+    if (!user) user = await this.prisma.user.findUnique({ where: { email } });
+    if (user) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          githubId: user.githubId || githubId,
+          name: user.name || profile.name || profile.login || email.split('@')[0],
+          avatarUrl: user.avatarUrl || profile.avatar_url || null,
+          isVerified: user.isVerified || profile.emailVerified === true,
+        },
+      });
+    } else {
+      const username = await this.uniqueUsername(profile.name || profile.login || email.split('@')[0]);
+      user = await this.prisma.user.create({
+        data: {
+          name: profile.name || profile.login || email.split('@')[0],
+          username,
+          email,
+          githubId,
+          avatarUrl: profile.avatar_url || null,
+          isVerified: profile.emailVerified === true,
+        },
+      });
+    }
+    const session = await this.openSession(user.id, 'github-oauth');
+    return { user: this.publicUser(user), raw: user, sessionId: session.id };
+  }
+
+  /** A free username from a display name, bounded so the column cannot overflow. */
+  private async uniqueUsername(raw: string) {
+    const base = raw
+      .toLowerCase()
+      .replace(/[^a-z0-9_.]/g, '')
+      .slice(0, 20) || 'user';
+    let username = base;
+    let n = 1;
+    while (await this.prisma.user.findUnique({ where: { username } })) {
+      username = `${base}${n++}`;
+      if (n > 50) username = `user${Date.now().toString(36)}`;
+    }
+    return username;
   }
 
   /**
@@ -393,6 +563,12 @@ export class AuthService {
       telegramLinked: user.telegramId != null,
       telegramUsername: user.telegramId != null ? user.telegramUsername : null,
       isStaff: user.isStaff,
+      hasGoogle: !!user.googleId,
+      hasGithub: !!user.githubId,
+      hasPassword: !!user.passwordHash,
+      yearOfStudy: user.yearOfStudy,
+      department: user.department,
+      university: user.university,
     };
   }
 
