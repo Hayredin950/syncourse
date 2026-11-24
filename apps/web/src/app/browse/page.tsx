@@ -183,17 +183,20 @@ function BrowseInner() {
     router.push(`/browse?${next.toString()}`);
   };
 
+  const lecturerName = lecturers.find((l) => l.slug === lecturer)?.name ?? "";
   const heading = category
     ? category.replaceAll("-", " ")
-    : premium === "premium"
-      ? "Premium courses"
-      : premium === "free"
-        ? "Free courses"
-        : type
-          ? `${type}s`
-          : sort === "top-rated"
-            ? "Top rated"
-            : "Courses";
+    : lecturerName
+      ? lecturerName
+      : premium === "premium"
+        ? "Premium courses"
+        : premium === "free"
+          ? "Free courses"
+          : type
+            ? `${type}s`
+            : sort === "top-rated"
+              ? "Top rated"
+              : "Courses";
 
   return (
     <main className="page">
@@ -202,7 +205,7 @@ function BrowseInner() {
 
       <div className="page-head">
         <div className="page-head__main">
-          <span className="eyebrow">{category ? "Topic index" : "Library index"}</span>
+          <span className="eyebrow">{category ? "Topic index" : lecturerName ? "Instructor" : "Library index"}</span>
           <h1 className="display page-head__title" style={{ textTransform: "capitalize" }}>{heading}</h1>
           <p className="muted mono" style={{ fontSize: 11, margin: 0 }}>{plural(total, "result")}</p>
         </div>
