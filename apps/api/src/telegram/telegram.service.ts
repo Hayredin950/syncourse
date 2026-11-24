@@ -2640,6 +2640,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     updated: number;
     skipped: number;
     failed: number;
+    errors: Array<{ slug: string; reason: string }>;
+    index: { posted: boolean; updated?: boolean; reason?: string };
   }> {
     const settled = ['clean', 'cleaned', 'media-only'];
     const settledWhere = {
@@ -2674,19 +2676,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     let updated = 0;
     let skipped = 0;
     let failed = 0;
+    const errors: Array<{ slug: string; reason: string }> = [];
     for (const course of courses) {
       try {
         const r = await this.publishCourseToChannel(course.slug);
-        if (!r.posted) failed++;
-        else if (r.unchanged) skipped++;
+        if (!r.posted) {
+          failed++;
+          errors.push({ slug: course.slug, reason: r.reason ?? 'unknown' });
+        } else if (r.unchanged) skipped++;
         else if (r.updated) updated++;
         else posted++;
-      } catch {
+      } catch (err) {
         failed++;
+        errors.push({ slug: course.slug, reason: (err as Error).message });
       }
     }
-    await this.publishChannelIndex().catch(() => undefined);
-    return { checked: courses.length, posted, updated, skipped, failed };
+    const index = await this.publishChannelIndex().catch((err: Error) => ({
+      posted: false,
+      reason: err.message,
+    }));
+    return { checked: courses.length, posted, updated, skipped, failed, errors, index };
   }
 
   /** Channel posts have no thread and no per-user navigation row. */
