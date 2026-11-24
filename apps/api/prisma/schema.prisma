@@ -358,6 +358,9 @@ model ResourceMedia {
   /// Content guard state, see TelegramCourseLink.
   scanStatus        String    @default("pending")
   scanFindings      String?
+  /// Cached ZIP table of contents for the "what's inside" preview.
+  manifestJson      String?
+  manifestAt        DateTime?
   scannedAt         DateTime?
   reviewNeeded      Boolean   @default(false)
   reviewAlertedAt   DateTime?
@@ -926,6 +929,10 @@ model TelegramCourseLink {
   scanRemoveEntries String?
   /// Admin review action: remove | keep | replace.
   scanReviewAction  String?
+  /// Cached ZIP table of contents for the "what's inside" preview (JSON
+  /// ArchiveManifest). Written by the guard, read-only for clients.
+  manifestJson      String?
+  manifestAt        DateTime?
   /// Set when a reader asks for an archive that has not been cleaned yet, so
   /// the worker picks it before the rest of the backlog.
   scanPriorityAt    DateTime?

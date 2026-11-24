@@ -22,6 +22,7 @@ import {
   GuardFinding,
   GuardReport,
   analyzeContent,
+  type ArchiveManifest,
   classifyUninspectable,
   stripContent,
 } from './content-guard';
@@ -340,6 +341,7 @@ export class ContentGuardService {
       reviewNeeded?: boolean;
       scanRemoveEntries?: string | null;
       scanReviewAction?: string | null;
+      manifest?: ArchiveManifest | null;
     },
   ): Promise<void> {
     const ref = data.ref;
@@ -355,6 +357,9 @@ export class ContentGuardService {
         ...(reviewNeeded ? {} : { reviewAlertedAt: null }),
         scanRemoveEntries: data.scanRemoveEntries ?? null,
         scanReviewAction: data.scanReviewAction ?? null,
+        ...(data.manifest
+          ? { manifestJson: JSON.stringify(data.manifest), manifestAt: new Date() }
+          : {}),
         ...(ref
           ? {
               vaultChatId: BigInt(ref.chatId),
@@ -376,6 +381,7 @@ export class ContentGuardService {
       reviewNeeded?: boolean;
       scanRemoveEntries?: string | null;
       scanReviewAction?: string | null;
+      manifest?: ArchiveManifest | null;
     },
   ): Promise<void> {
     const ref = data.ref;
@@ -390,6 +396,9 @@ export class ContentGuardService {
         ...(reviewNeeded ? {} : { reviewAlertedAt: null }),
         scanRemoveEntries: data.scanRemoveEntries ?? null,
         scanReviewAction: data.scanReviewAction ?? null,
+        ...(data.manifest
+          ? { manifestJson: JSON.stringify(data.manifest), manifestAt: new Date() }
+          : {}),
         ...(ref
           ? {
               vaultChatId: BigInt(ref.chatId),
@@ -708,17 +717,19 @@ export class ContentGuardService {
         if (uploaded) {
           // Re-scan the copy we are about to deliver. Only findings that
           // survived the strip belong in the review list.
-          const residual = analyzeContent(
+          const residualReport = analyzeContent(
             link.fileName ?? 'course.zip',
             cleaned,
             { allowed: this.allowed() },
-          ).findings;
+          );
+          const residual = residualReport.findings;
           await this.recordCourse(link.id, {
             status: 'cleaned',
             findings: residual,
             reviewNeeded: residual.length > 0,
             scanRemoveEntries: null,
             scanReviewAction: null,
+            manifest: residualReport.manifest,
             ref: uploaded,
           });
           if (residual.length) {
@@ -735,6 +746,7 @@ export class ContentGuardService {
             reviewNeeded: false,
             scanRemoveEntries: null,
             scanReviewAction: null,
+            manifest: report.manifest,
           });
           return { status: 'failed', findings: report.findings };
         }
@@ -747,6 +759,7 @@ export class ContentGuardService {
       findings: report.findings,
       reviewNeeded: report.findings.length > 0,
       scanRemoveEntries: null,
+      manifest: report.manifest,
       scanReviewAction: null,
       ref: ref ?? undefined,
     });
@@ -853,17 +866,19 @@ export class ContentGuardService {
       if (cleaned) {
         const uploaded = await this.upload(media.fileName ?? 'resource.zip', cleaned);
         if (uploaded) {
-          const residual = analyzeContent(
+          const residualReport = analyzeContent(
             media.fileName ?? 'resource',
             cleaned,
             { allowed: this.allowed() },
-          ).findings;
+          );
+          const residual = residualReport.findings;
           await this.recordResource(media.id, {
             status: 'cleaned',
             findings: residual,
             reviewNeeded: residual.length > 0,
             scanRemoveEntries: null,
             scanReviewAction: null,
+            manifest: residualReport.manifest,
             ref: uploaded,
           });
           if (residual.length) {
@@ -878,6 +893,7 @@ export class ContentGuardService {
             reviewNeeded: false,
             scanRemoveEntries: null,
             scanReviewAction: null,
+            manifest: report.manifest,
           });
           return { status: 'failed', findings: report.findings };
         }
@@ -890,6 +906,7 @@ export class ContentGuardService {
       findings: report.findings,
       reviewNeeded: report.findings.length > 0,
       scanRemoveEntries: null,
+      manifest: report.manifest,
       scanReviewAction: null,
     });
     if (report.findings.length) {

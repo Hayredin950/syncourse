@@ -31,6 +31,7 @@ import { StarPicker } from "@/components/StarRating";
 import { formatDuration, formatSec, compact, formatDate, plural, isOpaqueFileName, mediaTitle } from "@/lib/format";
 import { hueFromString, CourseCard } from "@/components/CourseCard";
 import { CoverImage } from "@/components/CoverImage";
+import { ArchivePreview } from "@/components/ArchivePreview";
 import Modal from "@/components/Modal";
 import { AddToListSheet } from "@/components/AddToListSheet";
 import { MobileHeader } from "@/components/Nav";
@@ -1228,24 +1229,26 @@ export function CourseDetailView({ slug }: { slug: string }) {
               <div style={{ marginTop: 16 }}>
                 <h4 style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: "hsl(var(--muted-foreground))" }}>Linked files from Telegram</h4>
                 {course.telegramFiles.map((f) => (
-                  <a
-                    key={f.id}
-                    href={botLink(`dlf_${f.id}`)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="dark-panel dark-panel--pad-sm"
-                    style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}
-                  >
-                    <Download size={14} className="rating" />
-                    <span style={{ flex: 1 }}>
-                      {f.moduleTitle ? `${f.moduleTitle} · Part ${f.partIndex}` : `Part ${f.partIndex}`}
-                      {f.fileName && !isOpaqueFileName(f.fileName) && (
-                        <span className="muted mono" style={{ marginLeft: 6, fontSize: 10 }}>{f.fileName}</span>
-                      )}
-                      {f.fileSizeMb && <span className="muted mono" style={{ marginLeft: 4, fontSize: 10 }}>{f.fileSizeMb} MB</span>}
-                    </span>
-                    <ChevronRight size={14} className="muted" />
-                  </a>
+                  <div key={f.id}>
+                    <a
+                      href={botLink(`dlf_${f.id}`)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="dark-panel dark-panel--pad-sm"
+                      style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}
+                    >
+                      <Download size={14} className="rating" />
+                      <span style={{ flex: 1 }}>
+                        {f.moduleTitle ? `${f.moduleTitle} · Part ${f.partIndex}` : `Part ${f.partIndex}`}
+                        {f.fileName && !isOpaqueFileName(f.fileName) && (
+                          <span className="muted mono" style={{ marginLeft: 6, fontSize: 10 }}>{f.fileName}</span>
+                        )}
+                        {f.fileSizeMb && <span className="muted mono" style={{ marginLeft: 4, fontSize: 10 }}>{f.fileSizeMb} MB</span>}
+                      </span>
+                      <ChevronRight size={14} className="muted" />
+                    </a>
+                    {f.manifest && <ArchivePreview manifest={f.manifest} />}
+                  </div>
                 ))}
               </div>
             )}

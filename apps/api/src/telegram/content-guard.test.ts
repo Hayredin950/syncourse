@@ -238,3 +238,34 @@ test('media and unopenable containers are classified, not called clean', () => {
   assert.equal(classifyUninspectable('guide.pdf'), null);
   assert.equal(classifyUninspectable(null), null);
 });
+
+test('builds a table of contents without extracting anything', () => {
+  const z = new AdmZip();
+  z.addFile('Module 01/01 Welcome.mp4', Buffer.from('video bytes'));
+  z.addFile('Module 01/02 Notes.pdf', Buffer.from('%PDF-1.4 notes'));
+  z.addFile('Module 01/03 Worksheet.xlsx', Buffer.from('sheet bytes'));
+  z.addFile('Module 02/../../escape.txt', Buffer.from('ignore me'));
+  const report = analyzeContent('pack.zip', z.toBuffer());
+
+  assert.ok(report.manifest, 'a readable ZIP always has a manifest');
+  assert.equal(report.manifest!.entryCount, 4);
+  assert.equal(report.manifest!.truncated, false);
+  assert.deepEqual(
+    [...report.manifest!.entries.map((e) => e.name)].sort(),
+    ['Module 01/01 Welcome.mp4', 'Module 01/02 Notes.pdf', 'Module 01/03 Worksheet.xlsx', 'escape.txt'].sort(),
+  );
+  const byName = Object.fromEntries(report.manifest!.entries.map((e) => [e.name, e.kind]));
+  assert.equal(byName['Module 01/01 Welcome.mp4'], 'video');
+  assert.equal(byName['Module 01/02 Notes.pdf'], 'pdf');
+  assert.equal(byName['Module 01/03 Worksheet.xlsx'], 'sheet');
+  // Traversal segments never reach a reader.
+  assert.ok(!report.manifest!.entries.some((e) => e.name.includes('..')));
+  const kinds = Object.fromEntries(report.manifest!.kinds.map((k) => [k.label, k.count]));
+  assert.equal(kinds.video, 1);
+  assert.equal(kinds.pdf, 1);
+});
+
+test('a non-archive has no manifest', () => {
+  const report = analyzeContent('notes.md', Buffer.from('# Hello\n\nNo links here.'));
+  assert.equal(report.manifest, undefined);
+});

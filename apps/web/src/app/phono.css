@@ -2206,6 +2206,47 @@ a.lesson:hover, button.lesson:hover { background: #1a1815; border-color: rgba(24
 .file-row__name { color: #ddd6c9; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-row__meta { color: #948b80; font-size: 10.5px; }
 .file-btn { min-height: 32px; padding: 0 12px; font-size: 12px; }
+/* Archive table of contents: a quiet disclosure under the file row that says
+   what is inside before someone spends data on a 2 GB tap. */
+.archive-preview {
+  margin: 0 10px 8px 42px;
+  padding-left: 10px;
+  border-left: 2px solid rgba(232,161,58,.22);
+}
+.archive-preview__toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: #ddd6c9;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.archive-preview__toggle:hover { color: #f5f2ea; }
+.archive-preview__summary { flex: 1; min-width: 0; }
+.archive-preview__summary strong { color: #e8a13a; font-weight: 600; }
+.archive-preview__list { padding: 2px 4px 8px; }
+.archive-preview__row { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; }
+.archive-preview__name {
+  flex: 1;
+  min-width: 0;
+  color: #b8afa4;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.archive-preview__meta { flex: none; color: #948b80; font-size: 10px; }
+.archive-preview__more { margin: 6px 0 0; color: #948b80; font-size: 10.5px; }
+@media (max-width: 600px) {
+  .archive-preview { margin-left: 10px; }
+  .archive-preview__row { flex-wrap: wrap; gap: 2px 10px; }
+  .archive-preview__meta { font-size: 9.5px; }
+}
 /* "All parts" is a bulk download, not a passive label. Keep it quieter than the
    cream per-file button but give it the download glyph and an amber edge so it
    reads as an action at a glance. */

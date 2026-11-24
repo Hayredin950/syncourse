@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseManifest } from '../telegram/content-guard';
 
 /**
  * Cheat-sheets, roadmaps and notes.
@@ -159,6 +160,7 @@ export class ResourcesService {
             fileSizeMb: m.fileSizeMb,
             caption: m.caption,
             orderIndex: m.orderIndex,
+            manifest: parseManifest(m.manifestJson),
           })),
     };
   }

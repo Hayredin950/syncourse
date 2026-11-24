@@ -66,6 +66,20 @@ export interface ReviewRow {
   replies?: ReviewRow[];
 }
 
+/** A read-only table of contents produced by the guard without extracting. */
+export interface ArchiveManifestEntry {
+  name: string;
+  size: number;
+  kind: string;
+}
+export interface ArchiveManifest {
+  entryCount: number;
+  totalBytes: number;
+  truncated: boolean;
+  entries: ArchiveManifestEntry[];
+  kinds: { label: string; count: number; bytes: number }[];
+}
+
 export interface TelegramFile {
   id: string;
   moduleTitle: string | null;
@@ -75,6 +89,7 @@ export interface TelegramFile {
   fileSizeMb: number | null;
   chatUsername: string | null;
   caption: string | null;
+  manifest: ArchiveManifest | null;
 }
 
 export interface CourseDetail extends CourseSummary {
@@ -645,6 +660,7 @@ export interface ResourceMedia {
   fileSizeMb: number | null;
   caption: string | null;
   orderIndex: number;
+  manifest?: ArchiveManifest | null;
 }
 
 export interface ResourceSummary {

@@ -35,6 +35,32 @@ export interface GuardReport {
   removable: string[];
   /** How many entries were inspected (ZIP only). */
   entries: number;
+  /**
+   * A read-only table of contents for a ZIP: what the reader would find inside,
+   * without ever extracting it. Absent for non-archives and unreadable packs.
+   */
+  manifest?: ArchiveManifest;
+}
+
+/** One row of the archive preview. */
+export interface ArchiveManifestEntry {
+  /** Relative path inside the archive, with `..` and leading slashes removed. */
+  name: string;
+  /** Uncompressed size in bytes. */
+  size: number;
+  /** Friendly bucket: video | audio | pdf | image | document | slides | sheet | archive | code | text | other. */
+  kind: string;
+}
+
+export interface ArchiveManifest {
+  /** Every non-directory entry, including ones not listed in `entries`. */
+  entryCount: number;
+  /** Sum of uncompressed entry sizes in bytes. */
+  totalBytes: number;
+  /** True when `entries` is a capped sample rather than the whole archive. */
+  truncated: boolean;
+  entries: ArchiveManifestEntry[];
+  kinds: { label: string; count: number; bytes: number }[];
 }
 
 export interface GuardOptions {
@@ -324,7 +350,96 @@ function dedupe(findings: GuardFinding[], limit = 60): GuardFinding[] {
   return out;
 }
 
-export function makeReport(findings: GuardFinding[], removable: string[], entries: number): GuardReport {
+const MANIFEST_MAX_ENTRIES = 120;
+const MANIFEST_MAX_NAME = 160;
+
+const VIDEO_EXTS = new Set(['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'mpg', 'mpeg', 'ts', '3gp']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac', 'wma', 'opus', 'aiff']);
+const DOC_EXTS = new Set(['doc', 'docx', 'odt', 'pages', 'rtf']);
+const SLIDE_EXTS = new Set(['ppt', 'pptx', 'odp', 'key']);
+const SHEET_EXTS = new Set(['xls', 'xlsx', 'ods', 'csv']);
+const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz']);
+const CODE_EXTS = new Set([
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'java', 'c', 'cpp', 'h', 'hpp',
+  'cs', 'go', 'rb', 'php', 'html', 'htm', 'css', 'scss', 'json', 'xml', 'yaml',
+  'yml', 'sql', 'sh', 'bash', 'env', 'ipynb',
+]);
+
+/** Friendly bucket for a file, used by the archive preview. */
+export function manifestKindOf(name: string): string {
+  const ext = extOf(name);
+  if (VIDEO_EXTS.has(ext)) return 'video';
+  if (AUDIO_EXTS.has(ext)) return 'audio';
+  if (PDF_EXTS.has(ext)) return 'pdf';
+  if (ICON_EXTS.has(ext)) return 'image';
+  if (DOC_EXTS.has(ext)) return 'document';
+  if (SLIDE_EXTS.has(ext)) return 'slides';
+  if (SHEET_EXTS.has(ext)) return 'sheet';
+  if (ARCHIVE_EXTS.has(ext)) return 'archive';
+  if (CODE_EXTS.has(ext)) return 'code';
+  if (TEXT_EXTS.has(ext)) return 'text';
+  return 'other';
+}
+
+/** Entry names are shown to readers, so drop absolute prefixes and traversal. */
+function safeEntryName(name: string): string {
+  const parts = name
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((part) => part && part !== '.' && part !== '..');
+  const clean = parts.join('/');
+  return clean.length > MANIFEST_MAX_NAME ? `${clean.slice(0, MANIFEST_MAX_NAME - 1)}…` : clean;
+}
+
+/** Read a manifest back out of the JSON column, tolerating old/blank rows. */
+export function parseManifest(json: string | null | undefined): ArchiveManifest | null {
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json) as ArchiveManifest;
+    if (!parsed || !Array.isArray(parsed.entries)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Read the ZIP central directory only — nothing is inflated or written. */
+function buildManifest(zip: AdmZip): ArchiveManifest {
+  const entries: ArchiveManifestEntry[] = [];
+  const kinds = new Map<string, { label: string; count: number; bytes: number }>();
+  let entryCount = 0;
+  let totalBytes = 0;
+
+  for (const entry of zip.getEntries()) {
+    if (entry.isDirectory) continue;
+    entryCount++;
+    const size = entry.header.size ?? 0;
+    totalBytes += size;
+    const label = manifestKindOf(entry.entryName);
+    const bucket = kinds.get(label) ?? { label, count: 0, bytes: 0 };
+    bucket.count++;
+    bucket.bytes += size;
+    kinds.set(label, bucket);
+    if (entries.length < MANIFEST_MAX_ENTRIES) {
+      entries.push({ name: safeEntryName(entry.entryName), size, kind: label });
+    }
+  }
+
+  return {
+    entryCount,
+    totalBytes,
+    truncated: entryCount > entries.length,
+    entries,
+    kinds: [...kinds.values()].sort((a, b) => b.count - a.count || b.bytes - a.bytes),
+  };
+}
+
+export function makeReport(
+  findings: GuardFinding[],
+  removable: string[],
+  entries: number,
+  manifest?: ArchiveManifest,
+): GuardReport {
   const unique = dedupe(findings);
   // A brand icon or a bare shortcut can be removable without producing a link
   // finding. Still surface it, otherwise the caller sees "clean" and never
@@ -343,6 +458,7 @@ export function makeReport(findings: GuardFinding[], removable: string[], entrie
     findings: unique,
     removable: [...new Set(removable)],
     entries,
+    ...(manifest ? { manifest } : {}),
   };
 }
 
@@ -401,6 +517,7 @@ function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
     );
   }
 
+  const manifest = buildManifest(zip);
   const findings: GuardFinding[] = [];
   const removable: string[] = [];
   let inspected = 0;
@@ -449,7 +566,7 @@ function scanArchive(buf: Buffer, opts: GuardOptions): GuardReport {
     if (KNOWN_BRAND_ICON.test(name) && !removable.includes(name)) removable.push(name);
   }
 
-  return makeReport(findings, removable, inspected);
+  return makeReport(findings, removable, inspected, manifest);
 }
 
 /**

@@ -28,6 +28,7 @@ import { attachmentUrl, videoPoster } from "@/lib/cloudinary";
 import { CoverImage } from "@/components/CoverImage";
 import { compact, formatDate, mediaTitle, plural } from "@/lib/format";
 import { ResourceCard, mediaMeta, resourceTint, typeMeta } from "@/components/ResourceCard";
+import { ArchivePreview } from "@/components/ArchivePreview";
 import { useToast } from "@/lib/useToast";
 import { useFocusTrap } from "@/lib/useFocusTrap";
 import { Toast } from "@/components/Toast";
@@ -893,28 +894,31 @@ function FileRow({ item, onDownload }: { item: ResourceMedia; onDownload: () => 
   const href = item.url ? (attachmentUrl(item.url) ?? "#") : (item.telegramUrl ?? "#");
   const remote = !item.url;
   return (
-    <div className="file-row">
-      <span className="file-row__num">
-        <Icon size={13} />
-      </span>
-      <span className="file-row__body">
-        <span className="file-row__name">{title}</span>
-        <span className="file-row__meta mono">
-          {m.label}
-          {item.fileSizeMb ? ` · ${item.fileSizeMb} MB` : ""}
-          {cap && cap !== title ? ` · ${cap}` : ""}
+    <div className="file-row-group">
+      <div className="file-row">
+        <span className="file-row__num">
+          <Icon size={13} />
         </span>
-      </span>
-      <a
-        className="btn primary file-btn"
-        href={href}
-        target="_blank"
-        rel="noreferrer"
-        onClick={remote ? undefined : onDownload}
-      >
-        {remote ? <Send size={13} /> : <Download size={13} />}
-        {remote ? "Open in Telegram" : "Download"}
-      </a>
+        <span className="file-row__body">
+          <span className="file-row__name">{title}</span>
+          <span className="file-row__meta mono">
+            {m.label}
+            {item.fileSizeMb ? ` · ${item.fileSizeMb} MB` : ""}
+            {cap && cap !== title ? ` · ${cap}` : ""}
+          </span>
+        </span>
+        <a
+          className="btn primary file-btn"
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          onClick={remote ? undefined : onDownload}
+        >
+          {remote ? <Send size={13} /> : <Download size={13} />}
+          {remote ? "Open in Telegram" : "Download"}
+        </a>
+      </div>
+      {item.manifest && <ArchivePreview manifest={item.manifest} />}
     </div>
   );
 }

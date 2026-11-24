@@ -8,7 +8,7 @@ import { IngestDraftService } from '../telegram-ingest/draft.service';
 import type { DraftPayload } from '../telegram-ingest/draft-parser';
 import { autoPublishBlockers } from '../telegram-ingest/draft-fields';
 import { withPartNumbers } from './part-numbering';
-import { isUnsupportedArchive } from './content-guard';
+import { isUnsupportedArchive, parseManifest, type ArchiveManifest } from './content-guard';
 import { SupportService } from '../support/support.service';
 
 /** One attached Telegram file row — a course has many (one per module part). */
@@ -4520,14 +4520,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     ]);
     kb.push([{ text: `⬇️ Send everything (${fmtSize(totalMb)})`, callback_data: `dlall:${course.id}` }]);
     kb.push([{ text: '📚 All courses', callback_data: 'courses' }, { text: '🏠 Home', callback_data: 'home' }]);
+    const inside = this.manifestSummary(modules.flatMap((m) => m.files));
     return this.sendRich(
       chatId,
       `${this.brandHeader('Download')}\n\n` +
         `🎴 <b>${esc(course.title)}</b>\n` +
         `${DIV}\n` +
         `📦 <b>${fileCount}</b> file${fileCount === 1 ? '' : 's'} · ${fmtSize(totalMb)} · ` +
-        `<b>${modules.length}</b> module${modules.length === 1 ? '' : 's'}\n\n` +
-        `Pick a module below, or grab the whole course at once.`,
+        `<b>${modules.length}</b> module${modules.length === 1 ? '' : 's'}\n` +
+        (inside ? `${inside}\n` : '') +
+        `\nPick a module below, or grab the whole course at once.`,
       threadId,
       kb,
     );
@@ -4576,14 +4578,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             { text: '🏠 Home', callback_data: 'home' },
           ],
     );
+    const inside = this.manifestSummary(mod.files);
     return this.sendRich(
       chatId,
       `${this.brandHeader('Download')}\n\n` +
         `🎴 <b>${esc(course.title)}</b>\n` +
         (mod.title ? `📂 <b>${esc(mod.title)}</b>\n` : '') +
         `${DIV}\n` +
-        `📦 <b>${mod.files.length}</b> parts · ${fmtSize(mod.sizeMb)}\n\n` +
-        `Tap a part to get just that file, or send them all at once.`,
+        `📦 <b>${mod.files.length}</b> parts · ${fmtSize(mod.sizeMb)}\n` +
+        (inside ? `${inside}\n` : '') +
+        `\nTap a part to get just that file, or send them all at once.`,
       threadId,
       kb,
     );
@@ -4834,6 +4838,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         partLabel +
         `${DIV}\n` +
         (f.fileSizeMb ? `📦 ${esc(f.fileName ?? 'file')} · ${f.fileSizeMb} MB\n` : '') +
+        (this.manifestSummary([f]) ? `${this.manifestSummary([f])}\n` : '') +
         license +
         `${DIV}\n` +
         `More at <a href="${APP_URL}/courses/${course.slug}">syncourse.pages.dev</a>`;
@@ -5725,6 +5730,32 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Files with no module (a plain single-ZIP `/link`) fall into one unnamed
    * group so callers can treat both shapes the same way.
    */
+  /**
+   * One line of "what's inside" from the manifests the guard cached. Empty
+   * when no file in the group has one, so cards for RAR/7z or unscanned packs
+   * stay exactly as they were.
+   */
+  private manifestSummary(files: TelegramFileRow[]): string {
+    const manifests = files
+      .map((f) => parseManifest(f.manifestJson))
+      .filter((m): m is ArchiveManifest => !!m);
+    if (!manifests.length) return '';
+    let entryCount = 0;
+    let totalBytes = 0;
+    const kinds = new Map<string, number>();
+    for (const m of manifests) {
+      entryCount += m.entryCount;
+      totalBytes += m.totalBytes;
+      for (const k of m.kinds) kinds.set(k.label, (kinds.get(k.label) ?? 0) + k.count);
+    }
+    const kindLine = [...kinds.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([label, count]) => `${count} ${label}`)
+      .join(' · ');
+    return `📄 <b>${entryCount}</b> files inside · ${fmtSize(totalBytes / (1024 * 1024))}${kindLine ? ` · ${kindLine}` : ''}`;
+  }
+
   private async courseModules(courseId: string): Promise<
     { title: string | null; order: number; sizeMb: number; files: TelegramFileRow[] }[]
   > {

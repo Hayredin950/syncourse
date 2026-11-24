@@ -147,14 +147,19 @@ export function CourseCard({
     <Link href={`/courses/${course.slug}`} className={`course-card ${fill ? "course-card-fill" : ""}`} data-testid={`card-course-${course.slug}`}>
       <div className="cover-wrap" style={{ position: "relative" }}>
         <CoverArt course={course} large={wide} />
-        {!course.isPremium && (
-          <span className="poster-mark" aria-hidden>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-              <circle cx="12" cy="12" r="9" />
-              <circle cx="13.5" cy="13.5" r="3.2" />
-            </svg>
-          </span>
-        )}
+        {/* The reel mark stays on every card. On a Premium card the ribbon
+            occupies the top-left corner, so the mark drops just below the
+            band — visible under the badge instead of hidden behind it. */}
+        <span
+          className="poster-mark"
+          aria-hidden
+          style={course.isPremium ? { top: 38 } : undefined}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="13.5" cy="13.5" r="3.2" />
+          </svg>
+        </span>
         {rank !== undefined && (
           <span
             className="cover-badge rank"

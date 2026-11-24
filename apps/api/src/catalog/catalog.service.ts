@@ -3,6 +3,7 @@ import { Course, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { legalTitle } from '../legal/legal.constants';
 import { withPartNumbers } from '../telegram/part-numbering';
+import { parseManifest } from '../telegram/content-guard';
 import { combineRating } from '../reviews/rating';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
 
@@ -555,6 +556,9 @@ export class CatalogService {
         fileSizeMb: f.fileSizeMb,
         chatUsername: f.chatUsername,
         caption: f.caption,
+        // ZIP table of contents from the last guard pass. Null until the guard
+        // has opened the pack, or for formats it cannot read (RAR/7z).
+        manifest: parseManifest(f.manifestJson),
       })),
     };
   }
