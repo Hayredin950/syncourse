@@ -59,6 +59,29 @@ export function botHeader(title: string): string {
   return `🎓 <b>SYNCOURSE</b> <i>· ${esc(title)}</i>\n${BOT_DIV}`;
 }
 
+/**
+ * A big, unmistakable glyph for an A–Z bucket.
+ *
+ * Telegram has no font-size control, so the squared-letter emoji are the only
+ * way to make a single letter read at a glance in a button or a heading. They
+ * are followed by VS16 so every client draws the emoji form, not a tiny glyph.
+ */
+export function letterEmoji(letter: string): string {
+  if (letter === '0-9') return '0️⃣';
+  if (letter === '#') return '#️⃣';
+  const index = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.indexOf(letter.toUpperCase());
+  if (index < 0) return '🔤';
+  const glyphs = Array.from(
+    '🅰🅱🅲🅳🅴🅵🅶🅷🅸🅹🅺🅻🅼🅽🅾🅿🆀🆁🆂🆃🆄🆅🆆🆇🆈🆉',
+  );
+  return `${glyphs[index]}\uFE0F`;
+}
+
+/** The letter bucket's display label. */
+export function letterLabel(letter: string): string {
+  return letter === '0-9' ? '0–9' : letter;
+}
+
 export interface CourseCardFacts {
   title: string;
   slug: string;
@@ -271,9 +294,10 @@ export function welcomeHtml(f: WelcomeFacts): string {
 export function letterIndexHtml(f: { courses: number; letters: number }): string {
   return (
     `${botHeader('A–Z Index')}\n\n` +
+    `🔤 <b>A–Z</b>\n` +
     `🗂 <b>Browse every course by letter.</b>\n` +
     `Pick a letter to see its courses, then tap one to open its card.\n\n` +
-    `📚 <b>${compact(f.courses)}</b> courses · 🔤 <b>${f.letters}</b> letters\n` +
+    `📚 <b>${compact(f.courses)}</b> courses · 🔡 <b>${f.letters}</b> letters\n` +
     `${BOT_DIV}\n` +
     `<i>Numbers are under 0–9. Titles in other scripts are under #.</i>`
   );
@@ -287,9 +311,10 @@ export function letterListHtml(f: {
   pages: number;
   rows: string;
 }): string {
-  const label = f.letter === '0-9' ? '0–9' : f.letter === '#' ? '#' : f.letter;
+  const label = letterLabel(f.letter);
   return (
-    `${botHeader(`Letter ${label}`)}\n\n` +
+    `${botHeader(`Letter ${label}`)}\n` +
+    `${letterEmoji(f.letter)}  <b>${esc(label)}</b>\n\n` +
     `<b>${compact(f.total)}</b> course${f.total === 1 ? '' : 's'} · page ${f.page + 1}/${f.pages}\n\n` +
     `${f.rows}\n\n${BOT_DIV}\n` +
     `<i>Tap a course title to open its card.</i>`
@@ -310,9 +335,10 @@ export function searchPromptHtml(): string {
 export function channelIndexHtml(f: { courses: number; letters: number; botUrl: string }): string {
   return (
     `${botHeader('Course Index')}\n\n` +
+    `🔤 <b>A–Z</b>\n` +
     `🗂 <b>Browse every course by letter.</b>\n` +
     `Tap a letter below to jump to its list in this channel, then tap a course to open it in the bot.\n\n` +
-    `📚 <b>${compact(f.courses)}</b> courses · 🔤 <b>${f.letters}</b> letters\n` +
+    `📚 <b>${compact(f.courses)}</b> courses · 🔡 <b>${f.letters}</b> letters\n` +
     `${BOT_DIV}\n` +
     `🤖 <a href="${esc(f.botUrl)}">Open @syncourse_bot →</a>`
   );
@@ -339,9 +365,10 @@ export function channelLetterHtml(f: {
   rows: string;
   channelUrl: string;
 }): string {
-  const label = f.letter === '0-9' ? '0–9' : f.letter === '#' ? '#' : f.letter;
+  const label = letterLabel(f.letter);
   return (
-    `${botHeader(`Letter ${label}`)}\n\n` +
+    `${botHeader(`Letter ${label}`)}\n` +
+    `${letterEmoji(f.letter)}  <b>${esc(label)}</b>\n\n` +
     `📚 <b>${compact(f.total)}</b> course${f.total === 1 ? '' : 's'} starting with <b>${esc(label)}</b>\n\n` +
     `${f.rows}\n\n${BOT_DIV}\n` +
     `<i>Tap a title to open its banner, price and files in the bot.</i>\n` +

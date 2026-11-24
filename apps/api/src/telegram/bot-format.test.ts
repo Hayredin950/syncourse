@@ -10,6 +10,7 @@ import {
   compact,
   courseCardHtml,
   hashtags,
+  letterEmoji,
   letterIndexHtml,
   letterListHtml,
   priceLine,
@@ -175,6 +176,25 @@ test('the A–Z index and a letter list stay short and scannable', () => {
   assert.match(list, /12<\/b> courses/);
   assert.match(list, /page 1\/2/);
   assert.match(list, /Course/);
+});
+
+test('letter buckets use a large squared-letter emoji', () => {
+  assert.ok(letterEmoji('A').includes('🅰'));
+  assert.ok(letterEmoji('L').includes('🅻'));
+  assert.ok(letterEmoji('L').endsWith('\uFE0F'));
+  assert.equal(letterEmoji('0-9'), '0️⃣');
+  assert.equal(letterEmoji('#'), '#️⃣');
+  assert.equal(letterEmoji('?'), '🔤');
+
+  const html = letterListHtml({
+    letter: 'L',
+    total: 6,
+    page: 0,
+    pages: 1,
+    rows: '<b>01</b> ▸ Course',
+  });
+  assert.ok(html.includes('🅻'));
+  assert.match(html, /<b>L<\/b>/);
 });
 
 test('the search prompt offers examples, not a wall of text', () => {

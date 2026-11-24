@@ -17,6 +17,7 @@ import {
   channelLetterHtml,
   channelLetterRowHtml,
   courseCardHtml,
+  letterEmoji,
   letterIndexHtml,
   letterListHtml,
   searchPromptHtml,
@@ -2084,11 +2085,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     let row: KbButton[] = [];
     for (const letter of LETTERS) {
       row.push({
-        text: letter === '0-9' ? '0–9' : letter,
+        text: letterEmoji(letter),
         callback_data: `letter:${letter}`,
         style: letter === '0-9' ? 'primary' : undefined,
       });
-      if (row.length === 3) {
+      if (row.length === 5) {
         kb.push(row);
         row = [];
       }
@@ -2849,16 +2850,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     let row: KbButton[] = [];
     for (const letter of LETTERS) {
       const posted = byLetter.get(letter);
-      const label = letter === '0-9' ? '0–9' : letter;
       row.push({
-        text: label,
+        text: letterEmoji(letter),
         // A letter that failed to post falls back to the bot so the button is
         // never dead.
         url: posted
           ? `https://t.me/${CHANNEL_HANDLE}/${posted.messageId}`
           : `${bot}?start=letter_${letter === '#' ? 'OTHER' : letter}`,
       });
-      if (row.length === 3) {
+      if (row.length === 5) {
         kb.push(row);
         row = [];
       }
