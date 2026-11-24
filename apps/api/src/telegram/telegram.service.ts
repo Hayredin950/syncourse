@@ -1156,10 +1156,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       case '/channelindex':
         if (await this.isAdmin(fromId)) {
           const r = await this.publishChannelIndex();
+          const pendingNote =
+            r.pending && r.pending > 0
+              ? `\n\n⏳ <b>${r.pending}</b> letters are still queued. Telegram rate-limits the channel, so run this again in a minute.`
+              : '';
           await this.sendText(
             chatId,
             r.posted
-              ? `${r.updated ? '♻️ Index refreshed' : '✅ Index posted and pinned'} (message ${r.messageId ?? '—'}).`
+              ? `${r.updated ? '♻️ Index refreshed' : '✅ Index posted and pinned'} (message ${r.messageId ?? '—'}).${pendingNote}`
               : `❌ ${r.reason ?? 'Could not publish the index.'}`,
             threadId,
           );
@@ -2674,12 +2678,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * moving from B to C updates both posts on the next run because each letter
    * is rebuilt from the database.
    */
-  async publishChannelLetterPosts(): Promise<{
+  async publishChannelLetterPosts(
+    opts: { budget?: number } = {},
+  ): Promise<{
     letters: Array<{ letter: string; messageId: number; total: number; created: boolean }>;
     failed: string[];
+    pending: number;
   }> {
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
     const bot = `https://t.me/${BOT_USERNAME}`;
+    // Telegram rate-limits a channel to roughly 20 messages a minute. A full
+    // rebuild is 28 writes, so do a batch per run and let the next cron finish
+    // the rest; the pinned index links to the bot until a letter exists.
+    const WRITE_BUDGET = Math.min(Math.max(opts.budget ?? 9, 1), 20);
+    const WRITE_GAP_MS = 3500;
     const indexRow = await this.prisma.channelPost.findUnique({ where: { key: 'index' } }).catch(() => null);
     const channelUrl = indexRow
       ? `https://t.me/${CHANNEL_HANDLE}/${indexRow.messageId}`
@@ -2713,6 +2725,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       buckets.set(bucket, list);
     }
     const letters: Array<{ letter: string; messageId: number; total: number; created: boolean }> = [];
+    let writes = 0;
     const failed: string[] = [];
     for (const letter of LETTERS) {
       const bucketCourses = buckets.get(letter) ?? [];
@@ -2769,19 +2782,32 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         letters.push({ letter, messageId: Number(existing.messageId), total, created: false });
         continue;
       }
+      // An existing message is still a valid index target even when this run
+      // cannot afford to edit it.
+      if (existing && writes >= WRITE_BUDGET) {
+        letters.push({ letter, messageId: Number(existing.messageId), total, created: false });
+        continue;
+      }
       if (existing) {
         const edited = await this.editChannelPost(chat, Number(existing.messageId), existing.kind, html, kb);
+        writes++;
         if (edited) {
           await this.prisma.channelPost
             .update({ where: { key }, data: { hash } })
             .catch(() => undefined);
           letters.push({ letter, messageId: Number(existing.messageId), total, created: false });
+          if (writes < WRITE_BUDGET) await this.sleep(WRITE_GAP_MS);
           continue;
         }
       }
+      if (writes >= WRITE_BUDGET) continue;
       const messageId = await this.sendChannelText(chat, html, kb);
+      writes++;
       if (!messageId) {
         failed.push(letter);
+        // Flood control applies to the whole chat, not one letter. Stop and
+        // let the next run continue instead of burning every remaining letter.
+        if (/too many requests|retry after/i.test(this.lastChannelError ?? '')) break;
         continue;
       }
       await this.prisma.channelPost
@@ -2792,20 +2818,32 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         })
         .catch(() => undefined);
       letters.push({ letter, messageId, total, created: true });
+      if (writes < WRITE_BUDGET) await this.sleep(WRITE_GAP_MS);
     }
-    return { letters, failed };
+    const ready = new Set(letters.map((l) => l.letter));
+    return { letters, failed, pending: LETTERS.filter((l) => !ready.has(l)).length };
   }
 
   /**
    * Post or refresh the pinned A–Z index. Each letter button is a link to that
    * letter's own post in this channel, so one tap jumps straight to the list.
    */
-  async publishChannelIndex(): Promise<{ posted: boolean; updated: boolean; messageId?: number; reason?: string }> {
+  async publishChannelIndex(
+    opts: { letterBudget?: number } = {},
+  ): Promise<{
+    posted: boolean;
+    updated: boolean;
+    messageId?: number;
+    pending?: number;
+    reason?: string;
+  }> {
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
     const total = await this.prisma.course.count({ where: { deletedAt: null } });
     const bot = `https://t.me/${BOT_USERNAME}`;
     // The letter posts have to exist before the alphabet can point at them.
-    const { letters, failed } = await this.publishChannelLetterPosts();
+    const { letters, failed, pending } = await this.publishChannelLetterPosts({
+      budget: opts.letterBudget,
+    });
     const byLetter = new Map(letters.map((l) => [l.letter, l]));
     const kb: KbButton[][] = [];
     let row: KbButton[] = [];
@@ -2834,7 +2872,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const hash = this.channelHash(html, kb);
     const existing = await this.prisma.channelPost.findUnique({ where: { key: 'index' } }).catch(() => null);
     if (existing && existing.hash === hash) {
-      return { posted: true, updated: false, messageId: Number(existing.messageId) };
+      return { posted: true, updated: false, messageId: Number(existing.messageId), pending };
     }
     if (existing) {
       const edited = await this.editChannelPost(chat, Number(existing.messageId), existing.kind, html, kb);
@@ -2842,18 +2880,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.prisma.channelPost
           .update({ where: { key: 'index' }, data: { hash } })
           .catch(() => undefined);
-        return { posted: true, updated: true, messageId: Number(existing.messageId) };
+        return { posted: true, updated: true, messageId: Number(existing.messageId), pending };
       }
     }
     const messageId = await this.sendChannelText(chat, html, kb);
     if (!messageId) {
       const detail = this.lastChannelError ? ` — ${this.lastChannelError}` : '';
+      const still =
+        pending > 0
+          ? ` (${pending} letters still pending${failed.length ? `; rejected this run: ${failed.join(', ')}` : ''})`
+          : '';
       return {
         posted: false,
         updated: false,
-        reason: failed.length
-          ? `Telegram rejected the index (letters failed: ${failed.join(', ')})${detail}`
-          : `Telegram rejected the index${detail}`,
+        pending,
+        reason: `Telegram rejected the index${still}${detail}`,
       };
     }
     await this.prisma.channelPost
@@ -2868,7 +2909,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } catch {
       // Pinning is a convenience; the post is still live.
     }
-    return { posted: true, updated: false, messageId };
+    return { posted: true, updated: false, messageId, pending };
   }
 
   /**
@@ -3198,22 +3239,34 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     let updated = 0;
     let skipped = 0;
     let failed = 0;
+    let writes = 0;
     const errors: Array<{ slug: string; reason: string }> = [];
-    for (const course of courses) {
+    for (const [i, course] of courses.entries()) {
       try {
         const r = await this.publishCourseToChannel(course.slug, { refreshIndex: false });
         if (!r.posted) {
           failed++;
           errors.push({ slug: course.slug, reason: r.reason ?? 'unknown' });
         } else if (r.unchanged) skipped++;
-        else if (r.updated) updated++;
-        else posted++;
+        else if (r.updated) {
+          updated++;
+          writes++;
+        } else {
+          posted++;
+          writes++;
+        }
       } catch (err) {
         failed++;
         errors.push({ slug: course.slug, reason: (err as Error).message });
       }
+      // Spread the writes: the channel accepts roughly 20 a minute, and the
+      // A–Z refresh below needs some of that budget too.
+      if (i < courses.length - 1) await this.sleep(2000);
     }
-    const index = await this.publishChannelIndex().catch((err: Error) => ({
+    // Course posts and letter posts share one rate limit. Leave room for the
+    // index itself so a full run never trips flood control.
+    const letterBudget = Math.max(2, Math.min(9, 16 - writes));
+    const index = await this.publishChannelIndex({ letterBudget }).catch((err: Error) => ({
       posted: false,
       reason: err.message,
     }));
