@@ -188,7 +188,7 @@ export interface CatalogRow {
   firstName: string | null;
 }
 
-/** One row in /courses — title, one fact line, one file line. */
+/** One row in /courses — title, one fact line, the instructor, one file line. */
 export function catalogRowHtml(c: CatalogRow, index: number): string {
   const title = c.deepLink
     ? `<a href="${esc(c.deepLink)}"><b>${esc(c.title)}</b></a>`
@@ -208,6 +208,9 @@ export function catalogRowHtml(c: CatalogRow, index: number): string {
   return (
     `<b>${String(index).padStart(2, '0')}</b> ▸ ${title}\n` +
     `${meta}\n` +
+    // People follow teachers, so a known instructor is part of choosing a
+    // course — never a line the reader has to open the card to find.
+    (c.lecturer ? `👨‍🏫 ${esc(c.lecturer)}\n` : '') +
     `${file}`
   );
 }
@@ -326,8 +329,49 @@ export function searchPromptHtml(): string {
   return (
     `${botHeader('Search')}\n\n` +
     `🔍 <b>What do you want to learn?</b>\n` +
-    `Type a course name, topic, or instructor.\n\n` +
-    `Try <i>machine learning</i>, <i>python</i>, <i>design</i> — or tap a topic below.`
+    `Type a course name, topic, category, or instructor.\n\n` +
+    `Try <i>machine learning</i>, <i>python</i>, <i>Mosh Hamedani</i> — or tap a topic below.`
+  );
+}
+
+/** The two directory styles, so their headings stay in one place. */
+export type FacetKind = 'category' | 'instructor';
+
+const FACET = {
+  category: { emoji: '🗂', noun: 'category', plural: 'categories' },
+  instructor: { emoji: '👨‍🏫', noun: 'instructor', plural: 'instructors' },
+} as const;
+
+/** The category / instructor directory: one screen per facet, like A–Z. */
+export function facetIndexHtml(f: { kind: FacetKind; groups: number; courses: number }): string {
+  const meta = FACET[f.kind];
+  return (
+    `${botHeader(`By ${meta.noun}`)}\n\n` +
+    `${meta.emoji} <b>Browse by ${meta.noun}</b>\n` +
+    `Pick a ${meta.noun} to see every course ${f.kind === 'instructor' ? 'they teach' : 'in it'}, then tap a title to open the card.\n\n` +
+    `📚 <b>${compact(f.courses)}</b> courses · ${meta.emoji} <b>${compact(f.groups)}</b> ${meta.plural}\n` +
+    `${BOT_DIV}\n` +
+    `<i>Can't see the one you want? Type two letters in the search box.</i>`
+  );
+}
+
+/** One category / instructor's course list, with the rows appended by the caller. */
+export function facetListHtml(f: {
+  kind: FacetKind;
+  name: string;
+  total: number;
+  page: number;
+  pages: number;
+  rows: string;
+}): string {
+  const meta = FACET[f.kind];
+  const pageNote = f.pages > 1 ? ` · page ${f.page + 1}/${f.pages}` : '';
+  return (
+    `${botHeader(meta.plural.replace(/^./, (c) => c.toUpperCase()))}\n` +
+    `${meta.emoji} <b>${esc(f.name)}</b>\n\n` +
+    `📚 <b>${compact(f.total)}</b> course${f.total === 1 ? '' : 's'}${pageNote}\n\n` +
+    `${f.rows}\n\n${BOT_DIV}\n` +
+    `<i>Tap a course title to open its banner, files and price.</i>`
   );
 }
 
@@ -348,13 +392,16 @@ export interface ChannelLetterRow {
   title: string;
   url: string;
   meta: string;
+  /** Instructor line, when the course credits one. */
+  by?: string | null;
 }
 
 /** One title in a channel letter post. */
 export function channelLetterRowHtml(row: ChannelLetterRow, index: number): string {
   return (
     `<b>${String(index).padStart(2, '0')}</b> ▸ <a href="${esc(row.url)}"><b>${esc(row.title)}</b></a>\n` +
-    `${row.meta}`
+    `${row.meta}` +
+    (row.by ? `\n👨‍🏫 ${esc(row.by)}` : '')
   );
 }
 

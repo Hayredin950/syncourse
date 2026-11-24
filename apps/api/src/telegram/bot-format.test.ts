@@ -9,6 +9,8 @@ import {
   channelLetterRowHtml,
   compact,
   courseCardHtml,
+  facetIndexHtml,
+  facetListHtml,
   hashtags,
   letterEmoji,
   letterIndexHtml,
@@ -144,9 +146,10 @@ test('a catalog row links its title and names the file', () => {
   );
   assert.match(html, /^<b>09<\/b> ▸ <a href="https:\/\/t\.me\/syncourse_bot\?start=dl_docker-kubernetes"><b>Docker &amp; Kubernetes<\/b><\/a>/);
   assert.match(html, /📗 Mini-course · 🎚 Intermediate · ⭐ <b>4\.2<\/b>/);
+  // The teacher is part of choosing a course, so the row names them.
+  assert.match(html, /👨‍🏫 Someone/);
   assert.match(html, /📦 3 files · 2\.0 GB/);
   assert.doesNotMatch(html, /#DevOps/);
-  assert.doesNotMatch(html, /Someone/);
 });
 
 test('numbers are compact and hashtags are safe', () => {
@@ -222,12 +225,14 @@ test('a channel letter post lists linked titles and a way back', () => {
       title: 'Angular 4 <Beginner>',
       url: 'https://t.me/syncourse_bot?start=view_angular-4',
       meta: '📦 3 files · 425 MB · 👑 Premium',
+      by: 'Mosh Hamedani',
     },
     1,
   );
   assert.match(row, /01<\/b> ▸ <a href="https:\/\/t\.me\/syncourse_bot\?start=view_angular-4">/);
   assert.match(row, /Angular 4 &lt;Beginner&gt;/);
   assert.match(row, /425 MB/);
+  assert.match(row, /👨‍🏫 Mosh Hamedani/);
 
   const html = channelLetterHtml({
     letter: 'A',
@@ -238,4 +243,29 @@ test('a channel letter post lists linked titles and a way back', () => {
   assert.match(html, /Letter A/);
   assert.match(html, /12<\/b> courses/);
   assert.match(html, /Back to the A–Z index/);
+});
+
+test('categories and instructors get the same browse screens as A–Z', () => {
+  const index = facetIndexHtml({ kind: 'category', groups: 12, courses: 91 });
+  assert.match(index, /By category/);
+  assert.match(index, /91/);
+  assert.match(index, /12/);
+  assert.match(index, /every course in it/);
+
+  const byTeacher = facetIndexHtml({ kind: 'instructor', groups: 40, courses: 91 });
+  assert.match(byTeacher, /By instructor/);
+  assert.match(byTeacher, /they teach/);
+
+  const list = facetListHtml({
+    kind: 'instructor',
+    name: 'Mosh <Hamedani>',
+    total: 19,
+    page: 0,
+    pages: 3,
+    rows: '<b>01</b> ▸ Course',
+  });
+  assert.match(list, /Instructors/);
+  assert.match(list, /Mosh &lt;Hamedani&gt;/);
+  assert.match(list, /19<\/b> courses · page 1\/3/);
+  assert.match(list, /Course/);
 });

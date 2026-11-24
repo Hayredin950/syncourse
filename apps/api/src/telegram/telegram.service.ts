@@ -17,11 +17,14 @@ import {
   channelLetterHtml,
   channelLetterRowHtml,
   courseCardHtml,
+  facetIndexHtml,
+  facetListHtml,
   letterEmoji,
   letterIndexHtml,
   letterListHtml,
   searchPromptHtml,
   welcomeHtml,
+  type FacetKind,
 } from './bot-format';
 import { SupportService } from '../support/support.service';
 
@@ -206,8 +209,20 @@ const WIZARD_TTL_MS = 30 * 60 * 1000; // wizard expires after 30 min
 
 /** One entry in the user's navigation history (browser-style back/forward). */
 interface NavEntry {
-  key: 'home' | 'courses' | 'courselist' | 'letters' | 'letter' | 'help' | 'stats' | 'course' | 'search' | 'support';
-  arg?: string; // course slug / search keyword / letter
+  key:
+    | 'home'
+    | 'courses'
+    | 'courselist'
+    | 'letters'
+    | 'letter'
+    | 'facetIndex'
+    | 'facet'
+    | 'help'
+    | 'stats'
+    | 'course'
+    | 'search'
+    | 'support';
+  arg?: string; // course slug / search keyword / letter / facet kind or "kind:id"
   page?: number; // catalog page for 'courses'
 }
 
@@ -242,6 +257,8 @@ const QUICK = {
   browse: '📚 Browse courses',
   search: '🔍 Search',
   index: '🗂 A–Z index',
+  categories: '🗂 Categories',
+  instructors: '👨‍🏫 Instructors',
   random: '🎲 Surprise me',
   support: '🆘 Support',
   help: '❓ Help',
@@ -284,6 +301,21 @@ type WithLecturers = { lecturers: { lecturer: { name: string } }[] };
 /** "Andrei Neagoie, Daniel Bourke", or null when nobody is credited yet. */
 const lecturerLine = (c: WithLecturers): string | null =>
   c.lecturers.map((cl) => cl.lecturer.name).join(', ') || null;
+
+/** The columns every catalogue list row needs (letter, category, instructor). */
+type BotRowCourse = {
+  id: string;
+  title: string;
+  slug: string;
+  ratingAvg: number;
+  ratingCount: number;
+  isPremium: boolean;
+  contentType: string;
+  level: { name: string } | null;
+  categories: { category: { name: string } }[];
+  tags: { tag: string }[];
+  lecturers: { lecturer: { name: string } }[];
+};
 
 /**
  * One typed teacher list. The bot asks for a single line, so a co-taught course
@@ -451,6 +483,29 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       case 'search':
         await this.searchCourses(chatId, entry.arg ?? '', undefined, messageId, userId, entry.page ?? 0);
         break;
+      case 'facetIndex':
+        await this.sendFacetIndex(
+          chatId,
+          (entry.arg as FacetKind) ?? 'category',
+          entry.page ?? 0,
+          undefined,
+          messageId,
+          userId,
+        );
+        break;
+      case 'facet': {
+        const [kind, id] = (entry.arg ?? '').split(':');
+        await this.sendFacetList(
+          chatId,
+          (kind as FacetKind) ?? 'category',
+          id ?? '',
+          entry.page ?? 0,
+          undefined,
+          messageId,
+          userId,
+        );
+        break;
+      }
     }
   }
 
@@ -570,7 +625,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           { command: 'start', description: 'Welcome, banner and quick buttons' },
           { command: 'courses', description: 'Browse every course' },
           { command: 'index', description: 'A–Z course index' },
-          { command: 'search', description: 'Search courses and resources' },
+          { command: 'categories', description: 'Browse courses by category' },
+          { command: 'instructors', description: 'Browse courses by instructor' },
+          { command: 'search', description: 'Search by name, topic or instructor' },
           { command: 'random', description: 'Surprise me with a course' },
           { command: 'download', description: 'Get the files for a course' },
           { command: 'support', description: 'Message the team' },
@@ -884,6 +941,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           await this.startSearchWizard(chatId, fromId, threadId);
         } else if (payload === 'random') {
           await this.sendRandomCourse(chatId, threadId, undefined, fromId);
+        } else if (payload === 'categories') {
+          await this.pushNav(fromId, { key: 'facetIndex', arg: 'category', page: 0 });
+          await this.sendFacetIndex(chatId, 'category', 0, threadId, undefined, fromId);
+        } else if (payload === 'instructors') {
+          await this.pushNav(fromId, { key: 'facetIndex', arg: 'instructor', page: 0 });
+          await this.sendFacetIndex(chatId, 'instructor', 0, threadId, undefined, fromId);
+        } else if (payload.startsWith('cat_')) {
+          await this.pushNav(fromId, { key: 'facet', arg: `category:${payload.slice(4)}`, page: 0 });
+          await this.sendFacetList(chatId, 'category', payload.slice(4), 0, threadId, undefined, fromId);
+        } else if (payload.startsWith('lec_')) {
+          await this.pushNav(fromId, { key: 'facet', arg: `instructor:${payload.slice(4)}`, page: 0 });
+          await this.sendFacetList(chatId, 'instructor', payload.slice(4), 0, threadId, undefined, fromId);
         } else if (payload.startsWith('letter_')) {
           const raw = payload.slice(7).toUpperCase();
           const letter = raw === 'OTHER' ? '#' : raw;
@@ -965,6 +1034,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       case '/az':
         await this.pushNav(fromId, { key: 'letters' });
         await this.sendLetterIndex(chatId, threadId, undefined, fromId);
+        break;
+      case '/categories':
+      case '/category':
+        await this.pushNav(fromId, { key: 'facetIndex', arg: 'category', page: 0 });
+        await this.sendFacetIndex(chatId, 'category', 0, threadId, undefined, fromId);
+        break;
+      case '/instructors':
+      case '/instructor':
+      case '/lecturers':
+      case '/lecturer':
+        await this.pushNav(fromId, { key: 'facetIndex', arg: 'instructor', page: 0 });
+        await this.sendFacetIndex(chatId, 'instructor', 0, threadId, undefined, fromId);
         break;
       case '/random':
         await this.sendRandomCourse(chatId, threadId, undefined, fromId);
@@ -1392,6 +1473,43 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         }
         await this.sendLetterList(chatId, letter, page, undefined, msgId, uid);
       }
+    } else if (data === 'categories' || data === 'instructors') {
+      const kind: FacetKind = data === 'categories' ? 'category' : 'instructor';
+      await this.pushNav(uid, { key: 'facetIndex', arg: kind, page: 0 });
+      await this.sendFacetIndex(chatId, kind, 0, undefined, msgId, uid);
+    } else if (data.startsWith('fct:')) {
+      const [, code, id] = data.split(':');
+      const kind: FacetKind = code === 'c' ? 'category' : 'instructor';
+      if (id) {
+        await this.pushNav(uid, { key: 'facet', arg: `${kind}:${id}`, page: 0 });
+        await this.sendFacetList(chatId, kind, id, 0, undefined, msgId, uid);
+      }
+    } else if (data.startsWith('fcp:')) {
+      const [, code, raw] = data.split(':');
+      const kind: FacetKind = code === 'c' ? 'category' : 'instructor';
+      const page = Number(raw);
+      if (!Number.isNaN(page)) {
+        const state = await this.loadNav(uid);
+        const top = state?.history[state.index];
+        if (state && top && top.key === 'facetIndex') {
+          top.page = page;
+          await this.saveNav(uid, state);
+        }
+        await this.sendFacetIndex(chatId, kind, page, undefined, msgId, uid);
+      }
+    } else if (data.startsWith('fcl:')) {
+      const [, code, id, raw] = data.split(':');
+      const kind: FacetKind = code === 'c' ? 'category' : 'instructor';
+      const page = Number(raw);
+      if (id && !Number.isNaN(page)) {
+        const state = await this.loadNav(uid);
+        const top = state?.history[state.index];
+        if (state && top && top.key === 'facet') {
+          top.page = page;
+          await this.saveNav(uid, state);
+        }
+        await this.sendFacetList(chatId, kind, id, page, undefined, msgId, uid);
+      }
     } else if (data === 'search') {
       await this.pushNav(uid, { key: 'search' });
       await this.startSearchWizard(chatId, uid, undefined, msgId);
@@ -1562,6 +1680,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           { text: '🗂 A–Z', callback_data: 'letters' },
           { text: '🎲 Surprise me', callback_data: 'random' },
         ],
+        [
+          { text: '🗂 Categories', callback_data: 'categories' },
+          { text: '👨‍🏫 Instructors', callback_data: 'instructors' },
+        ],
       ];
       if (userId) {
         const nav = await this.navRowFor(userId);
@@ -1589,6 +1711,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       case QUICK.index:
         await this.pushNav(userId, { key: 'letters' });
         await this.sendLetterIndex(chatId, threadId, undefined, userId);
+        break;
+      case QUICK.categories:
+        await this.pushNav(userId, { key: 'facetIndex', arg: 'category', page: 0 });
+        await this.sendFacetIndex(chatId, 'category', 0, threadId, undefined, userId);
+        break;
+      case QUICK.instructors:
+        await this.pushNav(userId, { key: 'facetIndex', arg: 'instructor', page: 0 });
+        await this.sendFacetIndex(chatId, 'instructor', 0, threadId, undefined, userId);
         break;
       case QUICK.random:
         await this.sendRandomCourse(chatId, threadId, undefined, userId);
@@ -1619,7 +1749,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `<code>/courses</code> — browse everything, newest first\n` +
       `<code>/courselist</code> — the same catalog as tap-friendly cards\n` +
       `<code>/index</code> — A–Z index, letter by letter\n` +
-      `<code>/search</code> — search courses, topics, instructors and resources\n` +
+      `<code>/categories</code> — browse by topic\n` +
+      `<code>/instructors</code> — browse by teacher\n` +
+      `<code>/search</code> — search by course name, topic, category or instructor\n` +
       `<code>/random</code> — open a random course\n` +
       `<code>/course-detail</code> — one course's rating, price and files\n` +
       `<code>/menu</code> — show the quick buttons again\n\n` +
@@ -2016,6 +2148,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       { text: '🗂 A–Z', callback_data: 'letters' },
     ]);
     kb.push([
+      { text: '🗂 Categories', callback_data: 'categories' },
+      { text: '👨‍🏫 Instructors', callback_data: 'instructors' },
+    ]);
+    kb.push([
       { text: '🔍 Search', callback_data: 'search' },
       { text: '🎲 Surprise me', callback_data: 'random', style: 'primary' },
       { text: '🏠 Home', callback_data: 'home' },
@@ -2096,6 +2232,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     if (row.length) kb.push(row);
     kb.push([
+      { text: '🗂 Categories', callback_data: 'categories' },
+      { text: '👨‍🏫 Instructors', callback_data: 'instructors' },
+    ]);
+    kb.push([
       { text: '📚 All courses', callback_data: 'courses', style: 'success' },
       { text: '🔍 Search', callback_data: 'search', style: 'primary' },
     ]);
@@ -2169,33 +2309,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ...LECTURER_SELECT,
       },
     });
-    const linkByCourse = await this.fileSummaryByCourse(courses.map((c) => c.id));
-    const deepLinkBase = `https://t.me/${BOT_USERNAME}?start=`;
-    const rows = courses
-      .map((c, i) => {
-        const l = linkByCourse.get(c.id);
-        return catalogRowHtml(
-          {
-            title: c.title,
-            slug: c.slug,
-            // Open the card, not the raw file: the card shows the banner first.
-            deepLink: `${deepLinkBase}view_${c.slug}`,
-            typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
-            level: c.level?.name ?? null,
-            ratingAvg: c.ratingAvg,
-            ratingCount: c.ratingCount,
-            isPremium: c.isPremium,
-            lecturer: lecturerLine(c),
-            categories: c.categories.map((cc) => cc.category.name),
-            tags: c.tags.map((t) => t.tag),
-            fileCount: l?.count ?? 0,
-            sizeMb: l?.sizeMb ?? 0,
-            firstName: l?.firstName ?? null,
-          },
-          safePage * LETTERS_PER_PAGE + i + 1,
-        );
-      })
-      .join('\n\n');
+    const rows = await this.rowsForCourses(courses, safePage * LETTERS_PER_PAGE);
     const kb: KbButton[][] = [];
     const navRow: KbButton[] = [];
     if (safePage > 0) navRow.push({ text: '◀️ Prev', callback_data: `lt:${bucket}:${safePage - 1}` });
@@ -2218,6 +2332,218 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       pages,
       rows,
     });
+    if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
+    else await this.sendRich(chatId, html, threadId, kb);
+  }
+
+  /**
+   * Rows shared by every catalogue-style screen (letter, category, instructor).
+   * One renderer keeps the instructor line and deep-link shape identical
+   * wherever a course is listed.
+   */
+  private async rowsForCourses(courses: BotRowCourse[], offset: number): Promise<string> {
+    const linkByCourse = await this.fileSummaryByCourse(courses.map((c) => c.id));
+    const deepLinkBase = `https://t.me/${BOT_USERNAME}?start=`;
+    return courses
+      .map((c, i) => {
+        const l = linkByCourse.get(c.id);
+        return catalogRowHtml(
+          {
+            title: c.title,
+            slug: c.slug,
+            // Open the card, not the raw file: the card shows the banner first.
+            deepLink: `${deepLinkBase}view_${c.slug}`,
+            typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
+            level: c.level?.name ?? null,
+            ratingAvg: c.ratingAvg,
+            ratingCount: c.ratingCount,
+            isPremium: c.isPremium,
+            lecturer: lecturerLine(c),
+            categories: c.categories.map((cc) => cc.category.name),
+            tags: c.tags.map((t) => t.tag),
+            fileCount: l?.count ?? 0,
+            sizeMb: l?.sizeMb ?? 0,
+            firstName: l?.firstName ?? null,
+          },
+          offset + i + 1,
+        );
+      })
+      .join('\n\n');
+  }
+
+  /** The categories or instructors that actually have a live course. */
+  private async facetOptions(kind: FacetKind) {
+    if (kind === 'category') {
+      const rows = await this.prisma.category
+        .findMany({
+          where: { courses: { some: { course: { deletedAt: null } } } },
+          select: { id: true, name: true, icon: true, _count: { select: { courses: true } } },
+          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        })
+        .catch(() => []);
+      return rows.map((c) => ({ id: c.id, name: c.name, icon: c.icon || '📚', count: c._count.courses }));
+    }
+    const rows = await this.prisma.lecturer
+      .findMany({
+        where: { courseLinks: { some: { course: { deletedAt: null } } } },
+        select: { id: true, name: true, _count: { select: { courseLinks: true } } },
+        orderBy: { name: 'asc' },
+      })
+      .catch(() => []);
+    return rows.map((l) => ({ id: l.id, name: l.name, icon: '👨‍🏫', count: l._count.courseLinks }));
+  }
+
+  private static readonly FACET_PAGE = 12;
+
+  /**
+   * /categories and /instructors — the same one-tap-per-facet idea as A–Z, for
+   * readers who remember a topic or a teacher rather than a title.
+   */
+  private async sendFacetIndex(
+    chatId: number,
+    kind: FacetKind,
+    page = 0,
+    threadId?: number | null,
+    editMessageId?: number,
+    userId?: number,
+  ) {
+    const [options, courses] = await Promise.all([
+      this.facetOptions(kind),
+      this.prisma.course.count({ where: { deletedAt: null } }),
+    ]);
+    const code = kind === 'category' ? 'c' : 'l';
+    const per = TelegramService.FACET_PAGE;
+    const pages = Math.max(1, Math.ceil(options.length / per));
+    const safePage = Math.min(Math.max(page, 0), pages - 1);
+    const slice = options.slice(safePage * per, safePage * per + per);
+    const kb: KbButton[][] = [];
+    for (let i = 0; i < slice.length; i += 2) {
+      kb.push(
+        slice.slice(i, i + 2).map((o) => ({
+          // The count rides in the button so a reader can see where the courses
+          // are without opening every name.
+          text: `${o.icon} ${o.name} · ${o.count}`.slice(0, 48),
+          callback_data: `fct:${code}:${o.id}`,
+        })),
+      );
+    }
+    if (pages > 1) {
+      const nav: KbButton[] = [];
+      if (safePage > 0) nav.push({ text: '◀️ Prev', callback_data: `fcp:${code}:${safePage - 1}` });
+      nav.push({ text: `📄 ${safePage + 1}/${pages}`, callback_data: 'noop' });
+      if (safePage < pages - 1) nav.push({ text: 'Next ▶️', callback_data: `fcp:${code}:${safePage + 1}` });
+      kb.push(nav);
+    }
+    kb.push([
+      { text: '📚 All courses', callback_data: 'courses', style: 'success' },
+      { text: '🔍 Search', callback_data: 'search', style: 'primary' },
+    ]);
+    kb.push([
+      { text: '🗂 A–Z index', callback_data: 'letters' },
+      kind === 'category'
+        ? { text: '👨‍🏫 Instructors', callback_data: 'instructors' }
+        : { text: '🗂 Categories', callback_data: 'categories' },
+    ]);
+    if (userId) {
+      const nav = await this.navRowFor(userId);
+      if (nav.length) kb.push(nav);
+    }
+    const html = facetIndexHtml({ kind, groups: options.length, courses });
+    if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
+    else await this.sendRich(chatId, html, threadId, kb);
+  }
+
+  /** One category's or instructor's courses, paginated like a letter list. */
+  private async sendFacetList(
+    chatId: number,
+    kind: FacetKind,
+    id: string,
+    page = 0,
+    threadId?: number | null,
+    editMessageId?: number,
+    userId?: number,
+  ) {
+    const code = kind === 'category' ? 'c' : 'l';
+    const facet =
+      kind === 'category'
+        ? await this.prisma.category.findUnique({ where: { id }, select: { name: true } }).catch(() => null)
+        : await this.prisma.lecturer.findUnique({ where: { id }, select: { name: true } }).catch(() => null);
+    const name = facet?.name ?? null;
+    if (!name) {
+      const html =
+        `${this.brandHeader('Not found')}\n\n` +
+        `📭 <b>That ${kind} is no longer in the catalogue.</b>\n\n` +
+        `Pick another one, or browse everything.`;
+      const kb: KbButton[][] = [
+        [
+          { text: kind === 'category' ? '🔙 Categories' : '🔙 Instructors', callback_data: `fcp:${code}:0` },
+          { text: '📚 All courses', callback_data: 'courses', style: 'primary' },
+        ],
+      ];
+      if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
+      else await this.sendRich(chatId, html, threadId, kb);
+      return;
+    }
+    const where =
+      kind === 'category'
+        ? { deletedAt: null, categories: { some: { categoryId: id } } }
+        : { deletedAt: null, lecturers: { some: { lecturerId: id } } };
+    const total = await this.prisma.course.count({ where });
+    const per = LETTERS_PER_PAGE;
+    const pages = Math.max(1, Math.ceil(total / per));
+    const safePage = Math.min(Math.max(page, 0), pages - 1);
+    const backRow: KbButton[] = [
+      { text: kind === 'category' ? '🔙 Categories' : '🔙 Instructors', callback_data: `fcp:${code}:0` },
+      { text: '🔍 Search', callback_data: 'search', style: 'primary' },
+      { text: '🏠 Home', callback_data: 'home' },
+    ];
+    if (total === 0) {
+      const html = facetListHtml({
+        kind,
+        name,
+        total,
+        page: 0,
+        pages: 1,
+        rows: '📭 <i>No live courses here yet.</i>',
+      });
+      if (editMessageId) await this.editRich(chatId, editMessageId, html, [backRow]);
+      else await this.sendRich(chatId, html, threadId, [backRow]);
+      return;
+    }
+    const courses = await this.prisma.course.findMany({
+      where,
+      orderBy: [{ title: 'asc' }],
+      skip: safePage * per,
+      take: per,
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        ratingAvg: true,
+        ratingCount: true,
+        isPremium: true,
+        contentType: true,
+        level: { select: { name: true } },
+        categories: { select: { category: { select: { name: true } } } },
+        tags: { select: { tag: true } },
+        ...LECTURER_SELECT,
+      },
+    });
+    const rows = await this.rowsForCourses(courses, safePage * per);
+    const kb: KbButton[][] = [];
+    if (pages > 1) {
+      const nav: KbButton[] = [];
+      if (safePage > 0) nav.push({ text: '◀️ Prev', callback_data: `fcl:${code}:${id}:${safePage - 1}` });
+      nav.push({ text: `📄 ${safePage + 1}/${pages}`, callback_data: 'noop' });
+      if (safePage < pages - 1) nav.push({ text: 'Next ▶️', callback_data: `fcl:${code}:${id}:${safePage + 1}` });
+      kb.push(nav);
+    }
+    kb.push(backRow);
+    if (userId) {
+      const nav = await this.navRowFor(userId);
+      if (nav.length) kb.push(nav);
+    }
+    const html = facetListHtml({ kind, name, total, page: safePage, pages, rows });
     if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
     else await this.sendRich(chatId, html, threadId, kb);
   }
@@ -2303,6 +2629,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     kb.push([
       { text: '🎲 Surprise me', callback_data: 'random', style: 'primary' },
       { text: '🗂 A–Z index', callback_data: 'letters' },
+    ]);
+    kb.push([
+      { text: '🗂 Categories', callback_data: 'categories' },
+      { text: '👨‍🏫 Instructors', callback_data: 'instructors' },
     ]);
     kb.push([
       { text: '🎴 Card view', callback_data: 'courselist' },
@@ -2718,6 +3048,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ratingCount: true,
         isPremium: true,
         contentType: true,
+        ...LECTURER_SELECT,
       },
     });
     const summary = await this.fileSummaryByCourse(all.map((c) => c.id));
@@ -2758,6 +3089,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             // Open the card, not the raw file: the banner comes first.
             url: `${bot}?start=view_${c.slug}`,
             meta,
+            by: lecturerLine(c),
           },
           i + 1,
         );
@@ -2871,6 +3203,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     kb.push([
       { text: '📚 Browse all', url: `${bot}?start=browse`, style: 'success' },
       { text: '🔍 Search', url: `${bot}?start=search`, style: 'primary' },
+    ]);
+    kb.push([
+      { text: '🗂 Categories', url: `${bot}?start=categories` },
+      { text: '👨‍🏫 Instructors', url: `${bot}?start=instructors` },
     ]);
     const html = channelIndexHtml({ courses: total, letters: LETTERS.length, botUrl: bot });
     const hash = this.channelHash(html, kb);
@@ -3809,6 +4145,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     kb.push([
       { text: '🗂 A–Z index', callback_data: 'letters', style: 'primary' },
       { text: '📚 Browse all', callback_data: 'courses', style: 'success' },
+    ]);
+    kb.push([
+      { text: '🗂 Categories', callback_data: 'categories' },
+      { text: '👨‍🏫 Instructors', callback_data: 'instructors' },
     ]);
     await this.sendWizardStep(chatId, userId, searchPromptHtml(), kb, threadId);
   }
@@ -7025,6 +7365,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       { text: '🗂 A–Z index', callback_data: 'letters' },
     ]);
     kb.push([
+      { text: '🗂 Categories', callback_data: 'categories' },
+      { text: '👨‍🏫 Instructors', callback_data: 'instructors' },
+    ]);
+    kb.push([
       { text: '📚 Browse all', callback_data: 'courses', style: 'success' },
       { text: '🏠 Home', callback_data: 'home' },
     ]);
@@ -7577,7 +7921,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return {
       keyboard: [
         [{ text: QUICK.browse }, { text: QUICK.search }],
-        [{ text: QUICK.index }, { text: QUICK.random }],
+        [{ text: QUICK.index }, { text: QUICK.categories }],
+        [{ text: QUICK.instructors }, { text: QUICK.random }],
         [{ text: QUICK.support }, { text: QUICK.help }],
       ],
       resize_keyboard: true,

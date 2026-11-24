@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BookOpen, Crown, Filter, LayoutGrid, Search, SlidersHorizontal, Zap } from "lucide-react";
+import { BookOpen, Crown, Filter, LayoutGrid, RotateCcw, Search, SlidersHorizontal, Zap } from "lucide-react";
 import { get } from "@/lib/api";
 import { plural } from "@/lib/format";
 import type { CourseSummary } from "@/lib/types";
@@ -11,6 +11,8 @@ import AutoLoadMore from "@/components/AutoLoadMore";
 import Modal from "@/components/Modal";
 import { MobileHeader } from "@/components/Nav";
 import { BrowseTabs } from "@/components/BrowseTabs";
+import { Menu } from "@/components/Menu";
+import { SearchableMenu } from "@/components/SearchableMenu";
 import { SkGrid } from "@/components/Skeleton";
 import { LoadError } from "@/components/LoadError";
 import { tabKeyDown } from "@/lib/tabKeys";
@@ -47,6 +49,9 @@ function BrowseInner() {
   const [retry, setRetry] = useState(0);
   const [view, setView] = useState<"grid" | "list">("grid");
   const [categories, setCategories] = useState<{ name: string; slug: string }[]>([]);
+  /* The full instructor list, with the number of live courses each one teaches.
+     A dropdown is the only shape that fits 40+ names in a 480px sheet. */
+  const [lecturers, setLecturers] = useState<{ name: string; slug: string; courseCount: number }[]>([]);
   const [showFilters, setShowFilters] = useState(false);
   const [pageBusy, setPageBusy] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
@@ -77,6 +82,12 @@ function BrowseInner() {
 
   useEffect(() => {
     get<{ name: string; slug: string }[]>("/categories").then(setCategories).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    get<{ name: string; slug: string; courseCount: number }[]>("/lecturers")
+      .then((rows) => setLecturers(rows.filter((l) => l.courseCount > 0)))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -250,15 +261,28 @@ function BrowseInner() {
           }}
         />
         <div className="pills">
-          {categories.slice(0, 8).map((c) => (
-            <button
-              key={c.slug}
-              className={`badge ${category === c.slug ? "primary" : ""}`}
-              onClick={() => setParam("category", category === c.slug ? "" : c.slug)}
-            >
-              {c.name}
-            </button>
-          ))}
+          {/* Two dropdowns replace the eight-category strip: the full list is
+              searchable, and the row stays one line on a phone. */}
+          <SearchableMenu
+            value={category}
+            onChange={(v) => setParam("category", v)}
+            label="Filter by category"
+            placeholder="Filter categories…"
+            options={[
+              { value: "", label: "All categories" },
+              ...categories.map((c) => ({ value: c.slug, label: c.name })),
+            ]}
+          />
+          <SearchableMenu
+            value={lecturer}
+            onChange={(v) => setParam("lecturer", v)}
+            label="Filter by instructor"
+            placeholder="Filter instructors…"
+            options={[
+              { value: "", label: "All instructors" },
+              ...lecturers.map((l) => ({ value: l.slug, label: l.name, meta: `${l.courseCount}` })),
+            ]}
+          />
           <button className="badge" onClick={() => setView(view === "grid" ? "list" : "grid")}>
             <SlidersHorizontal size={13} /> {view === "grid" ? "Grid" : "List"}
           </button>
@@ -340,8 +364,15 @@ function BrowseInner() {
           width={480}
           footer={
             <div className="sheet-foot__row">
-              <button type="button" className="btn" onClick={clearFilters} disabled={activeFilterCount === 0}>
-                Clear all
+              {/* One clear action, in the danger outline the app uses for
+                  destructive things, with the number of filters it drops. */}
+              <button
+                type="button"
+                className="btn danger"
+                onClick={clearFilters}
+                disabled={activeFilterCount === 0}
+              >
+                <RotateCcw size={14} /> Clear all{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
               </button>
               <button type="button" className="btn primary btn--grow" onClick={() => setShowFilters(false)}>
                 {loading ? "Showing…" : `Show ${plural(total, "result")}`}
@@ -373,24 +404,47 @@ function BrowseInner() {
             </FilterGroup>
 
             <FilterGroup title="Category">
-              <div className="pills">
-                {categories.map((c) => (
-                  <Chip key={c.slug} active={category === c.slug} onClick={() => setParam("category", category === c.slug ? "" : c.slug)}>
-                    {c.name}
-                  </Chip>
-                ))}
-              </div>
+              <SearchableMenu
+                className="menu--wide"
+                value={category}
+                onChange={(v) => setParam("category", v)}
+                label="Category"
+                placeholder="Filter categories…"
+                options={[
+                  { value: "", label: "All categories" },
+                  ...categories.map((c) => ({ value: c.slug, label: c.name })),
+                ]}
+              />
             </FilterGroup>
 
-            <FilterGroup title="Level">
-              <div className="pills">
-                {LEVELS.map((l) => (
-                  <Chip key={l} active={level === l} onClick={() => setParam("level", level === l ? "" : l)}>
-                    {l}
-                  </Chip>
-                ))}
-              </div>
-            </FilterGroup>
+            <div className="filter-grid">
+              <FilterGroup title="Level">
+                <Menu
+                  className="menu--wide"
+                  value={level}
+                  onChange={(v) => setParam("level", v)}
+                  label="Level"
+                  options={[
+                    { value: "", label: "All levels" },
+                    ...LEVELS.filter((l) => l !== "All Levels").map((l) => ({ value: l, label: l })),
+                  ]}
+                />
+              </FilterGroup>
+
+              <FilterGroup title="Instructor">
+                <SearchableMenu
+                  className="menu--wide"
+                  value={lecturer}
+                  onChange={(v) => setParam("lecturer", v)}
+                  label="Instructor"
+                  placeholder="Filter instructors…"
+                  options={[
+                    { value: "", label: "All instructors" },
+                    ...lecturers.map((l) => ({ value: l.slug, label: l.name, meta: `${l.courseCount}` })),
+                  ]}
+                />
+              </FilterGroup>
+            </div>
 
             <FilterGroup title="Min rating">
               <div className="pills">

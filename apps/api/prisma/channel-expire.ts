@@ -5,8 +5,8 @@
  * channel sync only removes fresh posts. This worker logs in over MTProto as
  * the bot, which is not bound by that limit, and clears the channel copies.
  *
- * The community-group mirror is deliberately left in place: the group is the
- * permanent archive, the channel is the rotating storefront.
+ * The channel copy is archived to the linked community group first: the group is
+ * the permanent archive, the channel is the rotating storefront.
  *
  *   npx tsx prisma/channel-expire.ts [limit]
  *
@@ -26,6 +26,9 @@ const TTL_DAYS = Math.min(Math.max(Number(process.env.TELEGRAM_CHANNEL_TTL_DAYS)
  * The channel and its discussion group are linked, so Telegram deletes the
  * group's automatic forward when the channel post goes away. Copy the card to
  * the group first so the community keeps a permanent archive copy.
+ *
+ * A runner can lose DNS for a moment ("fetch failed"); retrying twice costs a
+ * few seconds and avoids keeping a post the channel meant to rotate out.
  */
 async function copyToGroup(
   botToken: string,
@@ -33,6 +36,19 @@ async function copyToGroup(
   group: string,
   messageId: number,
 ): Promise<number> {
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await copyOnce(botToken, channel, group, messageId);
+    } catch (err) {
+      lastError = err as Error;
+      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 2000));
+    }
+  }
+  throw lastError ?? new Error('copyMessage failed');
+}
+
+async function copyOnce(botToken: string, channel: string, group: string, messageId: number): Promise<number> {
   const res = await fetch(`https://api.telegram.org/bot${botToken}/copyMessage`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -122,7 +138,10 @@ async function main() {
         });
       } catch (err) {
         kept++;
-        console.warn(`✗ archive ${course.slug} (message ${messageId}): ${(err as Error).message}`);
+        const e = err as Error & { cause?: { message?: string } };
+        console.warn(
+          `✗ archive ${course.slug} (message ${messageId}): ${e.message}${e.cause?.message ? ` (${e.cause.message})` : ''}`,
+        );
         continue;
       }
     }

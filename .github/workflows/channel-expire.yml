@@ -6,8 +6,8 @@ name: channel-expire
 # allows (under 48 hours). This job logs in over MTProto as the bot, which has
 # no such limit, and removes announcements older than the TTL (5–7 days).
 #
-# The community-group mirror is never touched: the group is the permanent
-# archive, so the information stays searchable after the channel post is gone.
+# Each card is copied to the linked community group before it is deleted, so the
+# group keeps a permanent archive copy and the information stays searchable.
 on:
   schedule:
     - cron: '0 */6 * * *'
