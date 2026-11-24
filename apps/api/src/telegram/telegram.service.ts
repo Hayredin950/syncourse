@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { TelegramCourseLink } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
@@ -13,7 +13,11 @@ import {
   botHeader,
   catalogRowHtml,
   channelCaptionHtml,
+  channelIndexHtml,
   courseCardHtml,
+  letterIndexHtml,
+  letterListHtml,
+  searchPromptHtml,
   welcomeHtml,
 } from './bot-format';
 import { SupportService } from '../support/support.service';
@@ -199,8 +203,8 @@ const WIZARD_TTL_MS = 30 * 60 * 1000; // wizard expires after 30 min
 
 /** One entry in the user's navigation history (browser-style back/forward). */
 interface NavEntry {
-  key: 'home' | 'courses' | 'courselist' | 'help' | 'stats' | 'course' | 'search' | 'support';
-  arg?: string; // course slug / search keyword
+  key: 'home' | 'courses' | 'courselist' | 'letters' | 'letter' | 'help' | 'stats' | 'course' | 'search' | 'support';
+  arg?: string; // course slug / search keyword / letter
   page?: number; // catalog page for 'courses'
 }
 
@@ -215,6 +219,26 @@ const APP_URL = process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev';
 /** Public community surfaces. Both are fixed product links, not per-course data. */
 const CHANNEL_URL = process.env.TELEGRAM_PUBLIC_CHANNEL || 'https://t.me/syncourse1';
 const GROUP_URL = process.env.TELEGRAM_PUBLIC_GROUP || 'https://t.me/syncourse_chat';
+
+/**
+ * The persistent buttons under the message box. Telegram keeps a reply
+ * keyboard until another one replaces it, so every /start sets it once and the
+ * reader can always get back to Browse, Search, the A–Z index or Support
+ * without remembering a command.
+ */
+const QUICK = {
+  browse: '📚 Browse courses',
+  search: '🔍 Search',
+  index: '🗂 A–Z index',
+  random: '🎲 Surprise me',
+  support: '🆘 Support',
+  help: '❓ Help',
+  home: '🏠 Home',
+} as const;
+
+const QUICK_ACTIONS = new Set<string>(Object.values(QUICK));
+const LETTERS = ['0-9', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), '#'] as const;
+const LETTERS_PER_PAGE = 8;
 
 /**
  * What a Course may be. Cheat-sheets, roadmaps and notes are Resources now — one
@@ -524,6 +548,28 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /** Register (or re-register) the webhook. Idempotent, so it is safe to call
    *  on every cold start — it also self-heals a webhook Telegram dropped. */
+  /** Keep Telegram's command menu in sync with the commands we actually serve. */
+  private async syncCommands() {
+    try {
+      const res = await this.api('setMyCommands', {
+        commands: [
+          { command: 'start', description: 'Welcome, banner and quick buttons' },
+          { command: 'courses', description: 'Browse every course' },
+          { command: 'index', description: 'A–Z course index' },
+          { command: 'search', description: 'Search courses and resources' },
+          { command: 'random', description: 'Surprise me with a course' },
+          { command: 'download', description: 'Get the files for a course' },
+          { command: 'support', description: 'Message the team' },
+          { command: 'help', description: 'All commands' },
+        ],
+      });
+      const json = (await res.json()) as { ok: boolean; description?: string };
+      if (!json.ok) this.logger.warn(`setMyCommands failed: ${json.description ?? 'unknown'}`);
+    } catch (err) {
+      this.logger.warn(`setMyCommands error: ${(err as Error).message}`);
+    }
+  }
+
   private async syncWebhook() {
     const url = this.webhookUrl;
     if (!url) {
@@ -556,11 +602,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.logger.log('Telegram bot running in WEBHOOK mode');
       // fire-and-forget: registering must not delay the first request
       void this.syncWebhook();
+      void this.syncCommands();
       return;
     }
     this.polling = true;
     // small delay so the HTTP server is ready before the first request
     setTimeout(() => void this.pollLoop(), 3000);
+    void this.syncCommands();
   }
 
   onModuleDestroy() {
@@ -781,6 +829,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const text = msg.text.trim();
     const [command, ...rest] = text.split(/\s+/);
     const arg = rest.join(' ').trim();
+    // The persistent reply keyboard sends its labels as ordinary text. Handle
+    // them before the wizard/assistant so the bottom buttons always work.
+    if (QUICK_ACTIONS.has(text) && msg.chat.type === 'private') {
+      await this.deleteMessage(chatId, msg.message_id);
+      await this.clearWizard(fromId).catch(() => undefined);
+      await this.handleQuickAction(chatId, fromId, text, threadId);
+      return;
+    }
     if (wizard && !text.startsWith('/') && !command.startsWith('wz:')) {
       // the answer feeds the wizard — remove the user's input message too
       if (msg.chat.type === 'private') await this.deleteMessage(chatId, msg.message_id);
@@ -804,6 +860,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           // A channel post's "Open in bot" button lands here: the reader sees
           // the same card the channel advertised, with download buttons.
           await this.sendCourseCard(chatId, payload.slice(5), threadId, undefined, fromId);
+        } else if (payload === 'index' || payload === 'letters') {
+          await this.pushNav(fromId, { key: 'letters' });
+          await this.sendLetterIndex(chatId, threadId, undefined, fromId);
+        } else if (payload === 'browse') {
+          await this.pushNav(fromId, { key: 'courses', page: 0 });
+          await this.sendCourseList(chatId, threadId, 0, undefined, fromId);
+        } else if (payload === 'search') {
+          await this.startSearchWizard(chatId, fromId, threadId);
+        } else if (payload === 'random') {
+          await this.sendRandomCourse(chatId, threadId, undefined, fromId);
+        } else if (payload.startsWith('letter_')) {
+          const raw = payload.slice(7).toUpperCase();
+          const letter = raw === 'OTHER' ? '#' : raw;
+          await this.pushNav(fromId, { key: 'letter', arg: letter });
+          await this.sendLetterList(chatId, letter, 0, threadId, undefined, fromId);
         } else if (payload.startsWith('dlf_')) {
           await this.sendLinkedFile(chatId, payload.slice(4), 'file', threadId);
         } else if (payload.startsWith('dlmod_')) {
@@ -874,6 +945,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // picker: tap a course button to see its details card
         await this.pushNav(fromId, { key: 'courselist', page: 0 });
         await this.sendCoursePicker(chatId, threadId, 0, undefined, fromId);
+        break;
+      case '/index':
+      case '/letters':
+      case '/az':
+        await this.pushNav(fromId, { key: 'letters' });
+        await this.sendLetterIndex(chatId, threadId, undefined, fromId);
+        break;
+      case '/random':
+        await this.sendRandomCourse(chatId, threadId, undefined, fromId);
+        break;
+      case '/menu':
+        await this.pushNav(fromId, { key: 'home' });
+        await this.sendWelcome(chatId, threadId, undefined, fromId);
         break;
       case '/courses':
         // catalog: paginated list, titles deep-link straight to download
@@ -1056,6 +1140,57 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
         }
         break;
+      case '/channelindex':
+        if (await this.isAdmin(fromId)) {
+          const r = await this.publishChannelIndex();
+          await this.sendText(
+            chatId,
+            r.posted
+              ? `${r.updated ? '♻️ Index refreshed' : '✅ Index posted and pinned'} (message ${r.messageId ?? '—'}).`
+              : `❌ ${r.reason ?? 'Could not publish the index.'}`,
+            threadId,
+          );
+        } else {
+          await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        }
+        break;
+      case '/channelwelcome':
+        if (await this.isAdmin(fromId)) {
+          const r = await this.publishChannelWelcome();
+          await this.sendText(
+            chatId,
+            r.posted
+              ? `${r.updated ? '♻️ Welcome refreshed' : '✅ Welcome posted and pinned'}.`
+              : `❌ ${r.reason ?? 'Could not publish the welcome.'}`,
+            threadId,
+          );
+        } else {
+          await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        }
+        break;
+      case '/channelpost':
+        if (await this.isAdmin(fromId)) {
+          if (!arg) {
+            await this.sendText(chatId, 'Usage: /channelpost <course title or slug>', threadId);
+            break;
+          }
+          const slug = await this.resolveSlugByArg(arg);
+          if (!slug) {
+            await this.sendText(chatId, `❌ No course matches “${arg}”.`, threadId);
+            break;
+          }
+          const r = await this.publishCourseToChannel(slug);
+          await this.sendText(
+            chatId,
+            r.posted
+              ? `${r.updated ? '♻️ Channel post updated' : '✅ Channel post published'}.`
+              : `❌ ${r.reason ?? 'Could not publish the post.'}`,
+            threadId,
+          );
+        } else {
+          await this.sendText(chatId, '⛔ This command is for admins only.', threadId);
+        }
+        break;
       case '/reply':
         if (await this.isAdmin(fromId)) {
           const [ticketId, ...replyParts] = rest;
@@ -1172,9 +1307,37 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.sendCoursePicker(chatId, undefined, 0, msgId, uid);
     } else if (data === 'random') {
       await this.sendRandomCourse(chatId, undefined, msgId, uid);
+    } else if (data === 'letters') {
+      await this.pushNav(uid, { key: 'letters' });
+      await this.sendLetterIndex(chatId, undefined, msgId, uid);
+    } else if (data.startsWith('letter:')) {
+      const letter = data.slice(7);
+      await this.pushNav(uid, { key: 'letter', arg: letter });
+      await this.sendLetterList(chatId, letter, 0, undefined, msgId, uid);
+    } else if (data.startsWith('lt:')) {
+      const [, letter, rawPage] = data.split(':');
+      const page = Number(rawPage);
+      if (letter && !Number.isNaN(page)) {
+        const state = await this.loadNav(uid);
+        if (state && state.history.length) {
+          const top = state.history[state.index];
+          if (top && top.key === 'letter') top.page = page;
+          await this.saveNav(uid, state);
+        }
+        await this.sendLetterList(chatId, letter, page, undefined, msgId, uid);
+      }
     } else if (data === 'search') {
       await this.pushNav(uid, { key: 'search' });
       await this.startSearchWizard(chatId, uid, undefined, msgId);
+    } else if (data.startsWith('sq:')) {
+      const category = await this.prisma.category
+        .findUnique({ where: { slug: data.slice(3) }, select: { name: true } })
+        .catch(() => null);
+      if (category) {
+        await this.clearWizard(uid);
+        await this.pushNav(uid, { key: 'search', arg: category.name });
+        await this.searchCourses(chatId, category.name, undefined, msgId, uid);
+      }
     } else if (data.startsWith('srch:')) {
       const page = Number(data.slice(5));
       if (!Number.isNaN(page) && page >= 0) {
@@ -1321,27 +1484,63 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       groupUrl: settings?.groupUrl || GROUP_URL,
       appUrl: APP_URL,
     });
-    const kb: KbButton[][] = [
-      [{ text: '📚 Browse courses', callback_data: 'courses', style: 'success' }],
-      [
-        { text: '🔍 Search', callback_data: 'search', style: 'primary' },
-        { text: '🎲 Surprise me', callback_data: 'random' },
-      ],
-      [
-        { text: '📣 Channel', url: settings?.telegram || CHANNEL_URL },
-        { text: '💬 Community', url: settings?.groupUrl || GROUP_URL },
-      ],
-      [
-        { text: '❓ Help', callback_data: 'help' },
-        { text: '🆘 Support', callback_data: 'support' },
-      ],
-    ];
-    if (userId) {
-      const nav = await this.navRowFor(userId);
-      if (nav.length) kb.push(nav);
+    if (editMessageId) {
+      // Editing cannot attach a reply keyboard, but the one set by /start is
+      // persistent. Keep a compact inline row for readers who dismissed it.
+      const kb: KbButton[][] = [
+        [
+          { text: '📚 Browse', callback_data: 'courses', style: 'success' },
+          { text: '🔍 Search', callback_data: 'search', style: 'primary' },
+        ],
+        [
+          { text: '🗂 A–Z', callback_data: 'letters' },
+          { text: '🎲 Surprise me', callback_data: 'random' },
+        ],
+      ];
+      if (userId) {
+        const nav = await this.navRowFor(userId);
+        if (nav.length) kb.push(nav);
+      }
+      await this.editRich(chatId, editMessageId, html, kb);
+      return;
     }
-    if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
-    else await this.sendRich(chatId, html, threadId, kb);
+    // A picture first: the same social preview the website uses. If Telegram
+    // cannot fetch it, the text welcome still carries every link.
+    const mid = await this.sendPhoto(chatId, `${APP_URL}/social-preview.png`, html, undefined, threadId, true);
+    if (!mid) await this.sendRich(chatId, html, threadId, undefined, true);
+  }
+
+  /** The persistent reply-keyboard labels. Each one opens a full screen. */
+  private async handleQuickAction(chatId: number, userId: number, label: string, threadId?: number | null) {
+    switch (label) {
+      case QUICK.browse:
+        await this.pushNav(userId, { key: 'courses', page: 0 });
+        await this.sendCourseList(chatId, threadId, 0, undefined, userId);
+        break;
+      case QUICK.search:
+        await this.startSearchWizard(chatId, userId, threadId);
+        break;
+      case QUICK.index:
+        await this.pushNav(userId, { key: 'letters' });
+        await this.sendLetterIndex(chatId, threadId, undefined, userId);
+        break;
+      case QUICK.random:
+        await this.sendRandomCourse(chatId, threadId, undefined, userId);
+        break;
+      case QUICK.support:
+        await this.pushNav(userId, { key: 'support' });
+        await this.showSupport(chatId, threadId, undefined, userId);
+        break;
+      case QUICK.help:
+        await this.pushNav(userId, { key: 'help' });
+        await this.sendHelp(chatId, threadId, undefined, undefined, userId);
+        break;
+      case QUICK.home:
+      default:
+        await this.pushNav(userId, { key: 'home' });
+        await this.sendWelcome(chatId, threadId, undefined, userId);
+        break;
+    }
   }
 
   private async sendHelp(chatId: number, threadId?: number | null, isAdmin = false, editMessageId?: number, userId?: number) {
@@ -1353,8 +1552,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `${DIV}\n` +
       `<code>/courses</code> — browse everything, newest first\n` +
       `<code>/courselist</code> — the same catalog as tap-friendly cards\n` +
-      `<code>/search</code> — search courses and resources by keyword\n` +
-      `<code>/course-detail</code> — one course's rating, price and files\n\n` +
+      `<code>/index</code> — A–Z index, letter by letter\n` +
+      `<code>/search</code> — search courses, topics, instructors and resources\n` +
+      `<code>/random</code> — open a random course\n` +
+      `<code>/course-detail</code> — one course's rating, price and files\n` +
+      `<code>/menu</code> — show the quick buttons again\n\n` +
       `✦ <b>⬇️ Get the files</b>\n` +
       `${DIV}\n` +
       `Tap <b>📥 Download</b> on any course card, or send <code>/download</code>.\n` +
@@ -1389,6 +1591,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           `<code>/drafts</code> — review courses auto-drafted from the group 📥\n` +
           `<code>/approve &lt;id&gt;</code> / <code>/discard &lt;id&gt;</code> — publish or drop a draft\n` +
           `<code>/broadcast &lt;text&gt;</code> — message all linked users 📢\n` +
+          `<code>/channelindex</code> — post or refresh the pinned A–Z index 🗂\n` +
+          `<code>/channelpost &lt;slug&gt;</code> — publish or update one course post 📣\n` +
+          `<code>/channelwelcome</code> — refresh the pinned channel guide 📌\n` +
           `<code>/lockgroup</code> / <code>/unlockgroup</code> — stop or allow member files &amp; invite links in the group 🔒\n` +
           `<code>/tickets</code> — the support queue 🆘\n` +
           `<code>/reply &lt;id&gt; &lt;text&gt;</code> — answer a ticket\n` +
@@ -1740,10 +1945,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const kb = await this.pickerButtonsFor(safePage);
     kb.push([
       { text: '📜 List view', callback_data: 'courses' },
-      { text: '🎲 Surprise me', callback_data: 'random', style: 'primary' },
+      { text: '🗂 A–Z', callback_data: 'letters' },
     ]);
     kb.push([
       { text: '🔍 Search', callback_data: 'search' },
+      { text: '🎲 Surprise me', callback_data: 'random', style: 'primary' },
       { text: '🏠 Home', callback_data: 'home' },
     ]);
     if (userId) {
@@ -1799,6 +2005,153 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!course) return this.sendCoursePicker(chatId, threadId, 0, editMessageId, userId);
     if (userId) await this.pushNav(userId, { key: 'course', arg: course.slug });
     await this.sendCourseCard(chatId, course.slug, threadId, editMessageId, userId);
+  }
+
+  /**
+   * /index — the A–Z map. One tap per letter, then one tap per course. This is
+   * the screen for a reader who knows the name but not the category.
+   */
+  private async sendLetterIndex(chatId: number, threadId?: number | null, editMessageId?: number, userId?: number) {
+    const total = await this.prisma.course.count({ where: { deletedAt: null } });
+    const kb: KbButton[][] = [];
+    let row: KbButton[] = [];
+    for (const letter of LETTERS) {
+      row.push({
+        text: letter === '0-9' ? '0–9' : letter,
+        callback_data: `letter:${letter}`,
+        style: letter === '0-9' ? 'primary' : undefined,
+      });
+      if (row.length === 3) {
+        kb.push(row);
+        row = [];
+      }
+    }
+    if (row.length) kb.push(row);
+    kb.push([
+      { text: '📚 All courses', callback_data: 'courses', style: 'success' },
+      { text: '🔍 Search', callback_data: 'search', style: 'primary' },
+    ]);
+    if (userId) {
+      const nav = await this.navRowFor(userId);
+      if (nav.length) kb.push(nav);
+    }
+    const html = letterIndexHtml({ courses: total, letters: LETTERS.length });
+    if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
+    else await this.sendRich(chatId, html, threadId, kb);
+  }
+
+  /** The where-clause for one A–Z bucket. `#` is everything not A–Z or 0–9. */
+  private letterWhere(letter: string) {
+    const mode = 'insensitive' as const;
+    if (letter === '0-9') {
+      return { OR: '0123456789'.split('').map((d) => ({ title: { startsWith: d, mode } })) };
+    }
+    if (letter === '#') {
+      const known = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...'0123456789'];
+      return { NOT: { OR: known.map((ch) => ({ title: { startsWith: ch, mode } })) } };
+    }
+    return { title: { startsWith: letter, mode } };
+  }
+
+  /** One letter's course list, paginated. Titles deep-link to the course card. */
+  private async sendLetterList(
+    chatId: number,
+    letter: string,
+    page = 0,
+    threadId?: number | null,
+    editMessageId?: number,
+    userId?: number,
+  ) {
+    const bucket = (LETTERS as readonly string[]).includes(letter) ? letter : 'A';
+    const where = { deletedAt: null, ...this.letterWhere(bucket) };
+    const total = await this.prisma.course.count({ where });
+    if (total === 0) {
+      const html =
+        `${this.brandHeader(`Letter ${bucket === '0-9' ? '0–9' : bucket}`)}\n\n` +
+        `📭 <b>No courses here yet.</b>\n\n` +
+        `Try another letter, or browse the full catalogue.`;
+      const kb: KbButton[][] = [
+        [
+          { text: '🔙 Letters', callback_data: 'letters' },
+          { text: '📚 All courses', callback_data: 'courses', style: 'primary' },
+        ],
+      ];
+      if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
+      else await this.sendRich(chatId, html, threadId, kb);
+      return;
+    }
+    const pages = Math.ceil(total / LETTERS_PER_PAGE);
+    const safePage = Math.min(Math.max(page, 0), pages - 1);
+    const courses = await this.prisma.course.findMany({
+      where,
+      orderBy: [{ title: 'asc' }],
+      skip: safePage * LETTERS_PER_PAGE,
+      take: LETTERS_PER_PAGE,
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        ratingAvg: true,
+        ratingCount: true,
+        isPremium: true,
+        contentType: true,
+        level: { select: { name: true } },
+        categories: { select: { category: { select: { name: true } } } },
+        tags: { select: { tag: true } },
+        ...LECTURER_SELECT,
+      },
+    });
+    const linkByCourse = await this.fileSummaryByCourse(courses.map((c) => c.id));
+    const deepLinkBase = `https://t.me/${BOT_USERNAME}?start=`;
+    const rows = courses
+      .map((c, i) => {
+        const l = linkByCourse.get(c.id);
+        return catalogRowHtml(
+          {
+            title: c.title,
+            slug: c.slug,
+            // Open the card, not the raw file: the card shows the banner first.
+            deepLink: `${deepLinkBase}view_${c.slug}`,
+            typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
+            level: c.level?.name ?? null,
+            ratingAvg: c.ratingAvg,
+            ratingCount: c.ratingCount,
+            isPremium: c.isPremium,
+            lecturer: lecturerLine(c),
+            categories: c.categories.map((cc) => cc.category.name),
+            tags: c.tags.map((t) => t.tag),
+            fileCount: l?.count ?? 0,
+            sizeMb: l?.sizeMb ?? 0,
+            firstName: l?.firstName ?? null,
+          },
+          safePage * LETTERS_PER_PAGE + i + 1,
+        );
+      })
+      .join('\n\n');
+    const kb: KbButton[][] = [];
+    const navRow: KbButton[] = [];
+    if (safePage > 0) navRow.push({ text: '◀️ Prev', callback_data: `lt:${bucket}:${safePage - 1}` });
+    navRow.push({ text: `📄 ${safePage + 1}/${pages}`, callback_data: 'noop' });
+    if (safePage < pages - 1) navRow.push({ text: 'Next ▶️', callback_data: `lt:${bucket}:${safePage + 1}` });
+    kb.push(navRow);
+    kb.push([
+      { text: '🔙 Letters', callback_data: 'letters' },
+      { text: '🔍 Search', callback_data: 'search', style: 'primary' },
+      { text: '🏠 Home', callback_data: 'home' },
+    ]);
+    if (userId) {
+      const nav = await this.navRowFor(userId);
+      if (nav.length) kb.push(nav);
+    }
+    const html = letterListHtml({
+      letter: bucket,
+      total,
+      page: safePage,
+      pages,
+      rows,
+    });
+    if (editMessageId) await this.editRich(chatId, editMessageId, html, kb);
+    else await this.sendRich(chatId, html, threadId, kb);
   }
 
   /**
@@ -1881,9 +2234,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // Search and surprise sit on every list, so a reader never has to type /search.
     kb.push([
       { text: '🎲 Surprise me', callback_data: 'random', style: 'primary' },
-      { text: '🎴 Card view', callback_data: 'courselist' },
+      { text: '🗂 A–Z index', callback_data: 'letters' },
     ]);
     kb.push([
+      { text: '🎴 Card view', callback_data: 'courselist' },
       { text: '🔍 Search', callback_data: 'search' },
       { text: '🏠 Home', callback_data: 'home' },
     ]);
@@ -2011,7 +2365,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   async publishCourseToChannel(
     slug: string,
-  ): Promise<{ posted: boolean; reason?: string; messageId?: number }> {
+  ): Promise<{ posted: boolean; updated?: boolean; unchanged?: boolean; reason?: string; messageId?: number }> {
     const course = await this.prisma.course.findUnique({
       where: { slug },
       include: {
@@ -2066,17 +2420,158 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       ],
     ];
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const hash = this.channelHash(caption, kb);
+    if (course.channelMessageId && course.channelPostHash === hash) {
+      return { posted: true, unchanged: true, messageId: Number(course.channelMessageId) };
+    }
+    // A metadata edit must update the existing post, not post the course again.
+    if (course.channelMessageId) {
+      const edited = await this.editChannelPost(
+        chat,
+        Number(course.channelMessageId),
+        course.channelPostKind,
+        caption,
+        kb,
+      );
+      if (edited) {
+        await this.prisma.course
+          .update({
+            where: { slug },
+            data: { channelPostHash: hash, channelPostedAt: new Date() },
+          })
+          .catch(() => undefined);
+        void this.publishChannelIndex().catch(() => undefined);
+        return { posted: true, updated: true, messageId: Number(course.channelMessageId) };
+      }
+      // The old post was deleted or is no longer editable; fall through and
+      // publish a fresh one, then remember the new id.
+    }
     const image = course.thumbnailUrl ?? course.bannerUrl;
+    let kind: 'photo' | 'text' = 'text';
+    let messageId: number | null = null;
     if (image) {
-      const mid = await this.sendPhoto(chat, image, caption, kb);
-      if (mid) return { posted: true, messageId: mid };
+      messageId = await this.sendPhoto(chat, image, caption, kb);
+      if (messageId) kind = 'photo';
       // A t.me or private URL may not be fetchable by Telegram; the text post
       // below is still a complete announcement.
     }
-    const messageId = await this.sendChannelText(chat, caption, kb);
-    return messageId
-      ? { posted: true, messageId }
-      : { posted: false, reason: 'Telegram rejected the post' };
+    if (!messageId) messageId = await this.sendChannelText(chat, caption, kb);
+    if (!messageId) return { posted: false, reason: 'Telegram rejected the post' };
+    await this.prisma.course
+      .update({
+        where: { slug },
+        data: {
+          channelMessageId: BigInt(messageId),
+          channelPostKind: kind,
+          channelPostHash: hash,
+          channelPostedAt: new Date(),
+        },
+      })
+      .catch(() => undefined);
+    // Keep the pinned index in place without blocking the course post.
+    void this.publishChannelIndex().catch(() => undefined);
+    return { posted: true, updated: false, messageId };
+  }
+
+  /** Stable fingerprint of a channel post, so an unchanged course is not re-edited. */
+  private channelHash(caption: string, keyboard: KbButton[][]): string {
+    return createHash('sha256')
+      .update(caption)
+      .update(JSON.stringify(keyboard))
+      .digest('hex')
+      .slice(0, 20);
+  }
+
+  /** Edit a channel post in place; returns false when Telegram no longer has it. */
+  private async editChannelPost(
+    chat: string,
+    messageId: number,
+    kind: string | null,
+    caption: string,
+    keyboard: KbButton[][],
+  ): Promise<boolean> {
+    if (!this.enabled) return false;
+    const body: Record<string, unknown> = {
+      chat_id: chat,
+      message_id: messageId,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: this.safeKeyboard(keyboard) ?? [] },
+    };
+    if (kind === 'photo') body.caption = caption;
+    else {
+      body.text = caption;
+      body.disable_web_page_preview = true;
+    }
+    try {
+      const res = await this.api(kind === 'photo' ? 'editMessageCaption' : 'editMessageText', body);
+      const json = (await res.json()) as { ok: boolean; description?: string };
+      if (json.ok) return true;
+      if (/not modified/i.test(json.description ?? '')) return true;
+      this.logger.warn(`channel edit rejected (${messageId}): ${json.description ?? 'unknown'}`);
+      return false;
+    } catch (err) {
+      this.logger.warn(`channel edit failed (${messageId}): ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /**
+   * Post or refresh the pinned A–Z index. Channel inline buttons cannot run bot
+   * callbacks reliably for every reader, so each letter is a URL into the bot:
+   * tap a letter → the bot shows that letter's courses → tap a course → banner.
+   */
+  async publishChannelIndex(): Promise<{ posted: boolean; updated: boolean; messageId?: number; reason?: string }> {
+    const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
+    const total = await this.prisma.course.count({ where: { deletedAt: null } });
+    const bot = `https://t.me/${BOT_USERNAME}`;
+    const kb: KbButton[][] = [];
+    let row: KbButton[] = [];
+    for (const letter of LETTERS) {
+      const payload = letter === '#' ? 'OTHER' : letter;
+      row.push({
+        text: letter === '0-9' ? '0–9' : letter,
+        url: `${bot}?start=letter_${payload}`,
+      });
+      if (row.length === 3) {
+        kb.push(row);
+        row = [];
+      }
+    }
+    if (row.length) kb.push(row);
+    kb.push([
+      { text: '📚 Browse all', url: `${bot}?start=browse`, style: 'success' },
+      { text: '🔍 Search', url: `${bot}?start=search`, style: 'primary' },
+    ]);
+    const html = channelIndexHtml({ courses: total, letters: LETTERS.length, botUrl: bot });
+    const hash = this.channelHash(html, kb);
+    const existing = await this.prisma.channelPost.findUnique({ where: { key: 'index' } }).catch(() => null);
+    if (existing && existing.hash === hash) {
+      return { posted: true, updated: false, messageId: Number(existing.messageId) };
+    }
+    if (existing) {
+      const edited = await this.editChannelPost(chat, Number(existing.messageId), existing.kind, html, kb);
+      if (edited) {
+        await this.prisma.channelPost
+          .update({ where: { key: 'index' }, data: { hash } })
+          .catch(() => undefined);
+        return { posted: true, updated: true, messageId: Number(existing.messageId) };
+      }
+    }
+    const messageId = await this.sendChannelText(chat, html, kb);
+    if (!messageId) return { posted: false, updated: false, reason: 'Telegram rejected the index' };
+    await this.prisma.channelPost
+      .upsert({
+        where: { key: 'index' },
+        create: { key: 'index', messageId: BigInt(messageId), kind: 'text', hash },
+        update: { messageId: BigInt(messageId), kind: 'text', hash },
+      })
+      .catch(() => undefined);
+    try {
+      await this.api('pinChatMessage', { chat_id: chat, message_id: messageId, disable_notification: true });
+    } catch {
+      // Pinning is a convenience; the post is still live.
+    }
+    return { posted: true, updated: false, messageId };
   }
 
   /**
@@ -2085,7 +2580,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * The avatar and cover are uploaded once from Telegram's own UI; the Bot API
    * has no URL-based photo setter. This post is the part a bot can automate.
    */
-  async publishChannelWelcome(): Promise<{ posted: boolean; pinned: boolean; reason?: string }> {
+  async publishChannelWelcome(): Promise<{ posted: boolean; pinned: boolean; updated?: boolean; reason?: string }> {
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
     const html =
       `${DIV}\n` +
@@ -2101,12 +2596,25 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `💬 Community · @syncourse_chat`;
     const kb: KbButton[][] = [
       [
-        { text: '📥 Open the bot', url: `https://t.me/${BOT_USERNAME}` },
-        { text: '🌐 Browse', url: `${APP_URL}/browse` },
+        { text: '📥 Open the bot', url: `https://t.me/${BOT_USERNAME}`, style: 'primary' },
+        { text: '🗂 A–Z index', url: `https://t.me/${BOT_USERNAME}?start=index` },
       ],
+      [{ text: '🌐 Browse on the web', url: `${APP_URL}/browse` }],
     ];
+    const existing = await this.prisma.channelPost.findUnique({ where: { key: 'welcome' } }).catch(() => null);
+    if (existing) {
+      const edited = await this.editChannelPost(chat, Number(existing.messageId), existing.kind, html, kb);
+      if (edited) return { posted: true, pinned: true, updated: true };
+    }
     const messageId = await this.sendChannelText(chat, html, kb);
     if (!messageId) return { posted: false, pinned: false, reason: 'Telegram rejected the post' };
+    await this.prisma.channelPost
+      .upsert({
+        where: { key: 'welcome' },
+        create: { key: 'welcome', messageId: BigInt(messageId), kind: 'text' },
+        update: { messageId: BigInt(messageId), kind: 'text' },
+      })
+      .catch(() => undefined);
     try {
       const res = await this.api('pinChatMessage', {
         chat_id: chat,
@@ -2118,6 +2626,50 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       return { posted: true, pinned: false, reason: (err as Error).message };
     }
+  }
+
+  /**
+   * Scheduler entry point: publish or refresh the newest settled packs.
+   *
+   * `publishCourseToChannel` is idempotent (same caption + keyboard = no edit),
+   * so this can run on a timer without spamming the channel.
+   */
+  async publishPendingChannelPosts(limit = 10): Promise<{
+    checked: number;
+    posted: number;
+    updated: number;
+    skipped: number;
+    failed: number;
+  }> {
+    const settled = ['clean', 'cleaned', 'media-only'];
+    const courses = await this.prisma.course
+      .findMany({
+        where: {
+          deletedAt: null,
+          telegramFiles: { some: {}, none: { scanStatus: { notIn: settled } } },
+        },
+        select: { slug: true },
+        orderBy: { updatedAt: 'desc' },
+        take: Math.min(Math.max(limit, 1), 30),
+      })
+      .catch(() => []);
+    let posted = 0;
+    let updated = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const course of courses) {
+      try {
+        const r = await this.publishCourseToChannel(course.slug);
+        if (!r.posted) failed++;
+        else if (r.unchanged) skipped++;
+        else if (r.updated) updated++;
+        else posted++;
+      } catch {
+        failed++;
+      }
+    }
+    await this.publishChannelIndex().catch(() => undefined);
+    return { checked: courses.length, posted, updated, skipped, failed };
   }
 
   /** Channel posts have no thread and no per-user navigation row. */
@@ -2612,15 +3164,30 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       expiresAt: Date.now() + WIZARD_TTL_MS,
     };
     await this.saveWizard(userId, wizard);
-    await this.sendWizardStep(
-      chatId,
-      userId,
-      `${this.brandHeader('Search')}\n\n` +
-        `🔍 What would you like to <b>search</b> for?\n` +
-        `Type a keyword, e.g. <i>machine learning</i> — courses and resources both come back. Or just send <code>/courses</code> to browse.`,
-      undefined,
-      threadId,
-    );
+    // Topics are a faster entry than typing. Only categories that actually
+    // have a live course are offered, so every button returns something.
+    const topics = await this.prisma.category
+      .findMany({
+        where: { courses: { some: { course: { deletedAt: null } } } },
+        select: { slug: true, name: true, icon: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        take: 6,
+      })
+      .catch(() => []);
+    const kb: KbButton[][] = [];
+    for (let i = 0; i < topics.length; i += 2) {
+      kb.push(
+        topics.slice(i, i + 2).map((t) => ({
+          text: `${t.icon || '📚'} ${t.name}`.slice(0, 32),
+          callback_data: `sq:${t.slug}`,
+        })),
+      );
+    }
+    kb.push([
+      { text: '🗂 A–Z index', callback_data: 'letters', style: 'primary' },
+      { text: '📚 Browse all', callback_data: 'courses', style: 'success' },
+    ]);
+    await this.sendWizardStep(chatId, userId, searchPromptHtml(), kb, threadId);
   }
 
   // ----- download wizard -----
@@ -3267,6 +3834,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         caption: null,
       });
       await this.logActivity(fromId ?? null, chatId, 'link', `✅ linked ${course.slug} -> ${doc.file_name ?? 'file'}`);
+      // Once the guard marks the file clean, the same call posts the course to
+      // the channel. It is a no-op while the pack is still scanning.
+      void this.publishCourseToChannel(course.slug).catch(() => undefined);
       const kb: KbButton[][] = [
         [{ text: '📥 Test download', callback_data: `dl:${course.id}` }],
         [{ text: '📚 Catalog', callback_data: 'courses' }, { text: '📊 Stats', callback_data: 'stats' }],
@@ -3277,7 +3847,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           `✅ <b>“${esc(course.title)}”</b> is now linked to ${sourceName}.\n\n` +
           `📦 <b>${esc(doc.file_name ?? 'file')}</b>${doc.file_size ? ` · ${(doc.file_size / 1024 / 1024).toFixed(1)} MB` : ''}\n` +
           `🔑 <code>/download ${course.slug}</code>\n\n` +
-          `Users can grab it instantly from the bot or the <a href="${APP_URL}/courses/${course.slug}">app</a>.`,
+          `Users can grab it from the bot or the <a href="${APP_URL}/courses/${course.slug}">app</a>.`,
         threadId,
         kb,
       );
@@ -3330,6 +3900,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         threadId,
       );
     }
+    void this.publishCourseToChannel(course.slug).catch(() => undefined);
     return this.sendRich(
       chatId,
       `${this.brandHeader('File Linked')}\n\n` +
@@ -3733,6 +4304,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (result.action === 'published') {
+      // Announce the pack in the public channel as soon as it is settled. The
+      // publisher is a no-op while any file is still scanning, so this cannot
+      // advertise a download the bot will hold back.
+      if (result.courseSlug) {
+        void this.publishCourseToChannel(result.courseSlug).catch(() => undefined);
+      }
       // Files keep joining an auto-published draft; only announce the publish
       // once, and keep it short — the course page is the real confirmation.
       if (!result.payload.signals.includes('auto-published-notice')) {
@@ -4502,6 +5079,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     try {
       const r = await this.drafts.approve(arg, { telegramId: actorId });
       const slug = r.course?.slug ?? r.resource?.slug ?? '';
+      if (r.course?.slug) {
+        // The pack may still be scanning; the publisher refuses until it is
+        // settled, and the guard worker calls the same method when it finishes.
+        void this.publishCourseToChannel(r.course.slug).catch(() => undefined);
+      }
       const isResource = Boolean(r.resource);
       const title = r.course?.title ?? r.resource?.title ?? 'Draft';
       const html =
@@ -5565,7 +6147,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.prisma.course.findMany({
         where: {
           deletedAt: null,
-          AND: words.map((w) => ({ title: { contains: w, mode: 'insensitive' } })),
+          AND: words.map((w) => ({
+            OR: [
+              { title: { contains: w, mode: 'insensitive' } },
+              { tags: { some: { tag: { contains: w, mode: 'insensitive' } } } },
+              { categories: { some: { category: { name: { contains: w, mode: 'insensitive' } } } } },
+              { lecturers: { some: { lecturer: { name: { contains: w, mode: 'insensitive' } } } } },
+            ],
+          })),
         },
         select: {
           id: true,
@@ -5633,9 +6222,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         safePage > 0
           ? [
               [{ text: '⬅️ Previous', callback_data: `srch:${safePage - 1}` }],
+              [
+                { text: '🔍 New search', callback_data: 'search', style: 'primary' },
+                { text: '🗂 A–Z index', callback_data: 'letters' },
+              ],
               [{ text: '🏠 Home', callback_data: 'home' }],
             ]
-          : [[{ text: '🏠 Home', callback_data: 'home' }]];
+          : [
+              [{ text: '🔍 New search', callback_data: 'search', style: 'primary' }],
+              [
+                { text: '🗂 A–Z index', callback_data: 'letters' },
+                { text: '📚 Browse all', callback_data: 'courses', style: 'success' },
+              ],
+              [{ text: '🏠 Home', callback_data: 'home' }],
+            ];
       if (editMessageId) await this.editRich(chatId, editMessageId, html, backKb);
       else await this.sendRich(chatId, html, threadId, backKb);
       return;
@@ -5662,7 +6262,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           {
             title: c.title,
             slug: c.slug,
-            deepLink: l ? `${deepLinkBase}dl_${c.slug}` : null,
+            // Open the card, not the raw file: the banner and price come first.
+            deepLink: `${deepLinkBase}view_${c.slug}`,
             typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
             level: c.level?.name ?? null,
             ratingAvg: c.ratingAvg,
@@ -5703,7 +6304,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (safePage > 0) pager.push({ text: '⬅️ Previous', callback_data: `srch:${safePage - 1}` });
     if (moreCourses || moreResources) pager.push({ text: 'Next ➡️', callback_data: `srch:${safePage + 1}` });
     if (pager.length) kb.push(pager);
-    kb.push([{ text: '🏠 Home', callback_data: 'home' }, { text: '❓ Help', callback_data: 'help' }]);
+    kb.push([
+      { text: '🔍 New search', callback_data: 'search', style: 'primary' },
+      { text: '🗂 A–Z index', callback_data: 'letters' },
+    ]);
+    kb.push([
+      { text: '📚 Browse all', callback_data: 'courses', style: 'success' },
+      { text: '🏠 Home', callback_data: 'home' },
+    ]);
     if (userId) {
       const nav = await this.navRowFor(userId);
       if (nav.length) kb.push(nav);
@@ -6249,6 +6857,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * keyboard, so drop the offenders here and log loudly instead of letting the
    * send fail and silently fall back to a keyboard-less plain-text message.
    */
+  private quickKeyboard() {
+    return {
+      keyboard: [
+        [{ text: QUICK.browse }, { text: QUICK.search }],
+        [{ text: QUICK.index }, { text: QUICK.random }],
+        [{ text: QUICK.support }, { text: QUICK.help }],
+      ],
+      resize_keyboard: true,
+      is_persistent: true,
+      input_field_placeholder: 'Search a course, or pick a button…',
+    };
+  }
+
   private safeKeyboard(keyboard?: KbButton[][]): KbButton[][] | undefined {
     if (!keyboard) return undefined;
     const safe = keyboard
@@ -6283,6 +6904,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     html: string,
     threadId?: number | null,
     keyboard?: KbButton[][],
+    replyKeyboard = false,
   ): Promise<number | null> {
     if (!this.enabled) return null;
     try {
@@ -6298,9 +6920,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         protect_content: true,
       };
       if (threadId) body.message_thread_id = threadId;
-      const safeKb = this.safeKeyboard(keyboard);
-      if (safeKb) {
-        body.reply_markup = { inline_keyboard: safeKb };
+      if (replyKeyboard) {
+        body.reply_markup = this.quickKeyboard();
+      } else {
+        const safeKb = this.safeKeyboard(keyboard);
+        if (safeKb) {
+          body.reply_markup = { inline_keyboard: safeKb };
+        }
       }
       const res = await this.api('sendMessage', body);
       const json = (await res.json()) as { ok: boolean; description?: string; result?: { message_id?: number } };
@@ -6331,6 +6957,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     caption: string,
     keyboard?: KbButton[][],
     threadId?: number | null,
+    replyKeyboard = false,
   ): Promise<number | null> {
     if (!this.enabled) return null;
     try {
@@ -6342,8 +6969,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         protect_content: true,
       };
       if (threadId) body.message_thread_id = threadId;
-      const safeKb = this.safeKeyboard(keyboard);
-      if (safeKb) body.reply_markup = { inline_keyboard: safeKb };
+      if (replyKeyboard) {
+        body.reply_markup = this.quickKeyboard();
+      } else {
+        const safeKb = this.safeKeyboard(keyboard);
+        if (safeKb) body.reply_markup = { inline_keyboard: safeKb };
+      }
       const res = await this.api('sendPhoto', body);
       const json = (await res.json()) as { ok: boolean; description?: string; result?: { message_id?: number } };
       if (!json.ok) {

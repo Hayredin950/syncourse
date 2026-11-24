@@ -518,6 +518,12 @@ export class AdminController {
     return this.admin.publishChannelWelcome(user.id);
   }
 
+  /** Staff-only. Post or refresh the pinned A–Z course index. */
+  @Post('channel/index')
+  channelIndex(@CurrentUser() user: AuthUser) {
+    return this.admin.publishChannelIndex(user.id);
+  }
+
   /** Staff-only. Post a settled pack to the public channel. */
   @Post('courses/:slug/channel')
   publishToChannel(@CurrentUser() user: AuthUser, @Param('slug') slug: string) {

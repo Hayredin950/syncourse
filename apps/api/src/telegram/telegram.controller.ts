@@ -174,4 +174,20 @@ export class TelegramController {
     if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
     return this.guard.run({ limit: body?.limit, clean: body?.clean });
   }
+
+  /**
+   * Scheduled channel sync: post newly settled packs and edit posts whose
+   * course changed. Safe to call repeatedly; unchanged posts are left alone.
+   */
+  @Public()
+  @Post('channel/sync/cron')
+  @HttpCode(HttpStatus.OK)
+  async channelSyncCron(
+    @Headers('x-scan-secret') secret?: string,
+    @Body() body?: { limit?: number },
+  ) {
+    const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
+    if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
+    return this.telegram.publishPendingChannelPosts(body?.limit ?? 10);
+  }
 }

@@ -325,6 +325,9 @@ export class AdminService {
       await this.createSections(tx, c.id, dto.sections ?? []);
       return c;
     });
+    // A course with settled files belongs in the public channel. The publisher
+    // refuses packs that are not ready, so this is safe for empty drafts too.
+    void this.telegram.publishCourseToChannel(course.slug).catch(() => undefined);
     return { id: course.id, slug: course.slug, title: course.title };
   }
 
@@ -365,6 +368,12 @@ export class AdminService {
   async publishChannelWelcome(userId: string) {
     await this.assertStaff(userId);
     return this.telegram.publishChannelWelcome();
+  }
+
+  /** Staff-only. Post or refresh the pinned A–Z course index. */
+  async publishChannelIndex(userId: string) {
+    await this.assertStaff(userId);
+    return this.telegram.publishChannelIndex();
   }
 
   /** Staff-only. Post the cleaned pack to the public channel in the house template. */
@@ -428,6 +437,8 @@ export class AdminService {
       }
       return u;
     });
+    // If this course was already announced, the post is edited in place.
+    void this.telegram.publishCourseToChannel(updated.slug).catch(() => undefined);
     return { id: updated.id, slug: updated.slug, title: updated.title };
   }
 

@@ -260,9 +260,60 @@ export function welcomeHtml(f: WelcomeFacts): string {
     `👋 <b>Welcome to Syncourse!</b>\n` +
     `Complete course files, delivered to this chat.\n\n` +
     `📚 <b>${compact(f.courses)}</b> courses · 📦 <b>${compact(f.files)}</b> files\n\n` +
-    `Browse the catalogue or search by name to get started.\n` +
+    `Browse the catalogue, search by name, or open the A–Z index.\n` +
     `${BOT_DIV}\n` +
     `📣 <a href="${esc(f.channelUrl)}">Channel</a> · 💬 <a href="${esc(f.groupUrl)}">Community</a>\n` +
     `🔗 <a href="${esc(f.appUrl)}">Open the web app →</a>`
+  );
+}
+
+/** The A–Z index: the fastest way in when someone does not know a title. */
+export function letterIndexHtml(f: { courses: number; letters: number }): string {
+  return (
+    `${botHeader('A–Z Index')}\n\n` +
+    `🗂 <b>Browse every course by letter.</b>\n` +
+    `Pick a letter to see its courses, then tap one to open its card.\n\n` +
+    `📚 <b>${compact(f.courses)}</b> courses · 🔤 <b>${f.letters}</b> letters\n` +
+    `${BOT_DIV}\n` +
+    `<i>Numbers are under 0–9. Titles in other scripts are under #.</i>`
+  );
+}
+
+/** One letter's list, with the rows appended by the caller. */
+export function letterListHtml(f: {
+  letter: string;
+  total: number;
+  page: number;
+  pages: number;
+  rows: string;
+}): string {
+  const label = f.letter === '0-9' ? '0–9' : f.letter === '#' ? '#' : f.letter;
+  return (
+    `${botHeader(`Letter ${label}`)}\n\n` +
+    `<b>${compact(f.total)}</b> course${f.total === 1 ? '' : 's'} · page ${f.page + 1}/${f.pages}\n\n` +
+    `${f.rows}\n\n${BOT_DIV}\n` +
+    `<i>Tap a course title to open its card.</i>`
+  );
+}
+
+/** Search prompt — short, with examples instead of a wall of instructions. */
+export function searchPromptHtml(): string {
+  return (
+    `${botHeader('Search')}\n\n` +
+    `🔍 <b>What do you want to learn?</b>\n` +
+    `Type a course name, topic, or instructor.\n\n` +
+    `Try <i>machine learning</i>, <i>python</i>, <i>design</i> — or tap a topic below.`
+  );
+}
+
+/** The channel's pinned index. It is a map, not a sales pitch. */
+export function channelIndexHtml(f: { courses: number; letters: number; botUrl: string }): string {
+  return (
+    `${botHeader('Course Index')}\n\n` +
+    `🗂 <b>Browse every course by letter.</b>\n` +
+    `Tap a letter to open its list in the bot, then tap a course for its banner and files.\n\n` +
+    `📚 <b>${compact(f.courses)}</b> courses · 🔤 <b>${f.letters}</b> letters\n` +
+    `${BOT_DIV}\n` +
+    `🤖 <a href="${esc(f.botUrl)}">Open @syncourse_bot →</a>`
   );
 }

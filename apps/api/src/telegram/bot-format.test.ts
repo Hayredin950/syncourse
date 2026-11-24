@@ -4,10 +4,14 @@ import {
   botHeader,
   catalogRowHtml,
   channelCaptionHtml,
+  channelIndexHtml,
   compact,
   courseCardHtml,
   hashtags,
+  letterIndexHtml,
+  letterListHtml,
   priceLine,
+  searchPromptHtml,
   type CourseCardFacts,
 } from './bot-format';
 
@@ -147,4 +151,42 @@ test('numbers are compact and hashtags are safe', () => {
   assert.equal(compact(0), '0');
   assert.equal(hashtags(['A B', 'C++', 'A B']), '#AB #C #Syncourse');
   assert.equal(hashtags(Array.from({ length: 9 }, (_, i) => `Tag ${i}`)).split(' ').length, 6);
+});
+
+test('the A–Z index and a letter list stay short and scannable', () => {
+  const index = letterIndexHtml({ courses: 1234, letters: 28 });
+  assert.match(index, /A–Z Index/);
+  assert.match(index, /1\.2K/);
+  assert.match(index, /28/);
+  assert.match(index, /0–9/);
+
+  const list = letterListHtml({
+    letter: '0-9',
+    total: 12,
+    page: 0,
+    pages: 2,
+    rows: '<b>01</b> ▸ Course',
+  });
+  assert.match(list, /Letter 0–9/);
+  assert.match(list, /12<\/b> courses/);
+  assert.match(list, /page 1\/2/);
+  assert.match(list, /Course/);
+});
+
+test('the search prompt offers examples, not a wall of text', () => {
+  const html = searchPromptHtml();
+  assert.match(html, /What do you want to learn/);
+  assert.match(html, /machine learning/);
+  assert.match(html, /topic/);
+});
+
+test('the channel index is a map into the bot', () => {
+  const html = channelIndexHtml({
+    courses: 500,
+    letters: 28,
+    botUrl: 'https://t.me/syncourse_bot',
+  });
+  assert.match(html, /Course Index/);
+  assert.match(html, /Browse every course by letter/);
+  assert.match(html, /https:\/\/t\.me\/syncourse_bot/);
 });

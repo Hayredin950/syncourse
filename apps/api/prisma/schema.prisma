@@ -111,6 +111,13 @@ model Course {
   ratingCount     Int           @default(0)
   downloadCount   Int           @default(0)
   sourceUrl       String? // where the course content lives (e.g. t.me/…/id) — set by feed ingestion
+  /// Public-channel post for this course. Stored so a later edit updates the
+  /// same post instead of posting a duplicate; kind is photo|text because the
+  /// Bot API uses different edit methods for each.
+  channelMessageId BigInt?
+  channelPostKind  String?
+  channelPostHash  String?
+  channelPostedAt  DateTime?
   publishedAt     DateTime      @default(now())
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
@@ -985,6 +992,17 @@ model TelegramScanState {
   scratchChatId BigInt?
   scanUntil     DateTime?
   updatedAt     DateTime  @updatedAt
+}
+
+/// One bot-owned message in the public channel that must be edited in place
+/// later (the A–Z index, the welcome guide). Course posts keep their message id
+/// on the Course row instead, because they belong to that course.
+model ChannelPost {
+  key       String   @id // "index" | "welcome"
+  messageId BigInt
+  kind      String   @default("text") // text | photo
+  hash      String?
+  updatedAt DateTime @updatedAt
 }
 
 model TelegramActivity {

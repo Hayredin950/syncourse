@@ -1,0 +1,44 @@
+name: channel-sync
+
+# Keep the public channel current without an admin tapping publish:
+#   • a newly settled pack is posted automatically;
+#   • a course whose title/price/files changed edits its existing post;
+#   • the pinned A–Z index is posted the first time and refreshed after that.
+#
+# Idempotent: an unchanged post is fingerprinted and skipped, so running this
+# often does not spam subscribers.
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Courses to check in this run'
+        required: false
+        default: '10'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: channel-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Publish settled packs and refresh the index
+        env:
+          API_URL: https://syncourse-api.vercel.app
+          SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
+          LIMIT: ${{ github.event.inputs.limit || '10' }}
+        run: |
+          set -euo pipefail
+          body=$(curl -sS --max-time 120 -X POST "$API_URL/api/telegram/channel/sync/cron" \
+            -H 'content-type: application/json' \
+            -H "x-scan-secret: $SCAN_SECRET" \
+            -d "{\"limit\":$LIMIT}")
+          echo "$body"
+          echo "$body" | grep -q '"checked"'
