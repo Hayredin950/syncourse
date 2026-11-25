@@ -51,7 +51,7 @@ export interface GuardRunResult {
   scanned: number;
   flagged: number;
   cleaned: number;
-  /** Rows cleared in bulk as media-only/unsupported before the batch scan. */
+  /** Rows cleared in bulk as clean/unsupported before the batch scan. */
   classified: number;
   skipped: number;
   vaultConfigured: boolean;
@@ -577,17 +577,17 @@ export class ContentGuardService {
 
   /**
    * A file that cannot contain a text ad does not need to be downloaded.
-   * Videos, audio and images are `media-only`; RAR/7z/split archives are
-   * `unsupported`. Neither is ever reported as `clean`, because we did not
-   * inspect them.
+   * Videos, audio and images pass as `clean` because there is no text page an
+   * uploader could put an ad on; RAR/7z/split archives are `unsupported`
+   * because they might contain one and the guard cannot open them.
    */
   private classifyFile(
     fileName: string | null,
   ): { status: GuardStatus; findings: GuardFinding[] } | null {
     const quick = classifyUninspectable(fileName);
     if (!quick) return null;
-    if (quick.status === 'media-only') {
-      return { status: 'media-only', findings: [] };
+    if (quick.status === 'clean') {
+      return { status: 'clean', findings: [] };
     }
     return {
       status: 'unsupported',

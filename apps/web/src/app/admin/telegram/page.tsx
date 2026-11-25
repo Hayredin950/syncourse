@@ -371,8 +371,15 @@ export default function AdminTelegramPage() {
                     <span>Flagged</span>
                   </div>
                   <div className="admin-minitile">
-                    <strong>{((guard.courses.cleaned ?? 0) + (guard.resources.cleaned ?? 0)).toLocaleString("en-US")}</strong>
-                    <span>Cleaned</span>
+                    <strong>
+                      {(
+                        (guard.courses.clean ?? 0) +
+                        (guard.courses.cleaned ?? 0) +
+                        (guard.resources.clean ?? 0) +
+                        (guard.resources.cleaned ?? 0)
+                      ).toLocaleString("en-US")}
+                    </strong>
+                    <span>Cleared</span>
                   </div>
                   <div className="admin-minitile">
                     <strong>{guard.review.length.toLocaleString("en-US")}</strong>
@@ -385,9 +392,7 @@ export default function AdminTelegramPage() {
                   <div className="admin-minitile">
                     <strong>
                       {(
-                        (guard.courses["media-only"] ?? 0) +
                         (guard.courses.unsupported ?? 0) +
-                        (guard.resources["media-only"] ?? 0) +
                         (guard.resources.unsupported ?? 0)
                       ).toLocaleString("en-US")}
                     </strong>

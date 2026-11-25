@@ -21,8 +21,8 @@ export async function classifyObvious(prisma: PrismaClient): Promise<number> {
     await prisma.$transaction([
       prisma.$executeRaw`
         UPDATE "TelegramCourseLink"
-        SET "scanStatus" = 'media-only', "scanFindings" = NULL, "scannedAt" = now()
-        WHERE "scanStatus" IN ('pending', 'failed')
+        SET "scanStatus" = 'clean', "scanFindings" = NULL, "scannedAt" = now()
+        WHERE "scanStatus" IN ('pending', 'failed', 'media-only')
           AND lower(coalesce("fileName", '')) ~ ${media}
       `,
       prisma.$executeRaw`
@@ -39,8 +39,8 @@ export async function classifyObvious(prisma: PrismaClient): Promise<number> {
       `,
       prisma.$executeRaw`
         UPDATE "ResourceMedia"
-        SET "scanStatus" = 'media-only', "scanFindings" = NULL, "scannedAt" = now()
-        WHERE "scanStatus" IN ('pending', 'failed')
+        SET "scanStatus" = 'clean', "scanFindings" = NULL, "scannedAt" = now()
+        WHERE "scanStatus" IN ('pending', 'failed', 'media-only')
           AND lower(coalesce("fileName", '')) ~ ${media}
       `,
       prisma.$executeRaw`

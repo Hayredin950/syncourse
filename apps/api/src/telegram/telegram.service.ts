@@ -6717,8 +6717,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // Archives the guard has not finished are held back and moved to the front
     // of the cleaning queue; the reader is told to try again shortly.
     // `too-large` and `unsupported` are held too: the bot cannot prove those
-    // files are clean, and an unscanned pack must not go out. `media-only`
-    // passes because a video/MP3 has no text page to carry an ad.
+    // files are clean, and an unscanned pack must not go out. Media passes as
+    // `clean` (and legacy `media-only`) because a video/MP3 has no text page to
+    // carry an ad.
     const unsettled = [
       'pending',
       'processing',

@@ -4,8 +4,8 @@ name: content-guard-large
 #
 # Logs into MTProto as @syncourse_bot, downloads one archive at a time, runs the
 # same ad-link rules as the API guard, and re-uploads a cleaned copy to the
-# vault when asked. Media is marked `media-only` without a download, so the
-# runner's bandwidth goes to the ZIPs that can actually carry an ad.
+# vault when asked. Media passes as `clean` without a download, so the runner's
+# bandwidth goes to the ZIPs that can actually carry an ad.
 #
 # Public repo → Actions minutes are free. Bandwidth comes from Telegram, not
 # from us. Every finished file is marked in the database, so the next run

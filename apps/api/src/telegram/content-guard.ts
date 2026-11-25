@@ -174,20 +174,23 @@ export function isUnsupportedArchive(name: string): boolean {
 }
 
 /**
- * Rows that need no download: real media has no text to inspect, and an
- * archive/container the guard cannot open must be marked, not called clean.
- * Returns null when the file is worth opening.
+ * Rows that need no download: real media has no text to inspect, so there is
+ * nothing an uploader could hide in it — it is clean and no further processing
+ * is needed. An archive/container the guard cannot open must be marked, not
+ * called clean. Returns null when the file is worth opening.
  */
 export function classifyUninspectable(
   fileName: string | null | undefined,
-): { status: 'media-only' | 'unsupported'; detail?: string } | null {
+): { status: 'clean' | 'unsupported'; detail?: string } | null {
   const name = fileName ?? '';
   if (!name) return null;
   if (isUnsupportedArchive(name)) {
     return { status: 'unsupported', detail: 'archive format the guard cannot open' };
   }
   if (inspectKind(name) === 'media') {
-    if (isMediaFile(name)) return { status: 'media-only' };
+    // A video, audio track or image has no text page to carry an ad, so it
+    // passes without a download.
+    if (isMediaFile(name)) return { status: 'clean' };
     // A name with no extension at all may be a renamed ZIP or a file whose
     // suffix Telegram dropped, so let the caller download and sniff the bytes.
     // A known-but-unopenable type (.docx, .pptx) stays unsupported: those are

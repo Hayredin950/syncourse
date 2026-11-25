@@ -9,8 +9,8 @@
  * runs the same rules as `src/telegram/content-guard.ts`, and — when asked —
  * removes only the packager's ad entries (`.url` shortcuts and promo readmes)
  * before re-uploading the cleaned ZIP to the vault. Course material is never
- * touched. Media files (video, audio, images) are marked `media-only` without a
- * download, because a 2 GB video cannot carry a text ad.
+ * touched. Media files (video, audio, images) pass as `clean` without a
+ * download, because they have no text page to carry an ad.
  *
  * It is built for GitHub Actions (free minutes on a public repo, ~14 GB of
  * scratch disk) and is resumable: each finished file is marked in the database,
@@ -1448,10 +1448,10 @@ async function processLink(
   const label = `${link.course.slug} · ${name} (${link.fileSizeMb?.toFixed(0) ?? '?'} MB)`;
 
   const quick = classifyUninspectable(name);
-  if (quick?.status === 'media-only') {
-    await record(link.id, 'media-only', []);
-    console.log(`– ${label}: media only`);
-    return 'media-only';
+  if (quick?.status === 'clean') {
+    await record(link.id, 'clean', []);
+    console.log(`– ${label}: media, nothing to inspect`);
+    return 'clean';
   }
   if (quick?.status === 'unsupported') {
     const findings: GuardFinding[] = [
@@ -1637,10 +1637,10 @@ async function processMedia(
   const label = `${media.resource.slug} · ${name} (${media.fileSizeMb?.toFixed(0) ?? '?'} MB)`;
 
   const quick = classifyUninspectable(name);
-  if (quick?.status === 'media-only') {
-    await recordMedia(media.id, 'media-only', []);
-    console.log(`– ${label}: media only`);
-    return 'media-only';
+  if (quick?.status === 'clean') {
+    await recordMedia(media.id, 'clean', []);
+    console.log(`– ${label}: media, nothing to inspect`);
+    return 'clean';
   }
   if (quick?.status === 'unsupported') {
     await recordMedia(media.id, 'unsupported', [

@@ -389,7 +389,7 @@ async function main() {
   console.log(
     `${candidates.length} pending file(s) between ${args.minMb} and ${args.maxMb} MB; ` +
       `processing ${batch.length}` +
-      (media ? ` (${media} media-only)` : '') +
+      (media ? ` (${media} media, skipped)` : '') +
       (args.dryRun ? ' — dry run' : ''),
   );
 

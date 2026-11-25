@@ -239,9 +239,12 @@ test('a filename with # keeps its extension', () => {
   assert.equal(classifyUninspectable('notes.docx')?.status, 'unsupported');
 });
 
-test('media and unopenable containers are classified, not called clean', () => {
-  assert.equal(classifyUninspectable('lesson.mp4')?.status, 'media-only');
-  assert.equal(classifyUninspectable('audio.MP3')?.status, 'media-only');
+test('media passes as clean; unopenable containers are marked, not called clean', () => {
+  // Video/audio/images have no text page to hide an ad on, so they need no
+  // download and no further processing.
+  assert.equal(classifyUninspectable('lesson.mp4')?.status, 'clean');
+  assert.equal(classifyUninspectable('audio.MP3')?.status, 'clean');
+  assert.equal(classifyUninspectable('cover.PNG')?.status, 'clean');
   assert.equal(classifyUninspectable('pack.rar')?.status, 'unsupported');
   assert.equal(classifyUninspectable('split.001')?.status, 'unsupported');
   // A DOCX is a ZIP, but not one this guard opens; be honest about it.
