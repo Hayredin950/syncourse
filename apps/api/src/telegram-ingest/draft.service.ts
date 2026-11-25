@@ -1217,7 +1217,7 @@ export class IngestDraftService {
 
     const description =
       (payload.fields?.description ?? payload.announcement.description ?? '').trim() ||
-      `${title} — added from the ${payload.chat.username ? '@' + payload.chat.username : 'Telegram'} group.`;
+      'A course on Syncourse.';
     const price =
       payload.fields?.price !== undefined ? payload.fields.price : payload.announcement.originalPrice;
     const originalPrice =

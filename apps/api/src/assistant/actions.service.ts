@@ -252,9 +252,7 @@ export class AssistantActionsService {
       data: {
         title,
         slug,
-        description:
-          fields.description?.trim() ||
-          `${title} — added from the study assistant. Edit this description in Admin → Courses.`,
+        description: fields.description?.trim() || 'A course on Syncourse.',
         lecturerId: lecturerIds[0] ?? null,
         lecturers: { create: lecturerIds.map((lecturerId, i) => ({ lecturerId, orderIndex: i })) },
         price: fields.price ?? null,

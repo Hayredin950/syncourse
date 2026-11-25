@@ -181,7 +181,7 @@ export class FeedImporter {
       create: {
         slug,
         title: pc.title,
-        description: pc.description || `${pc.title} — added from the ${channelUsername ?? 'Telegram'} feed.`,
+        description: pc.description || 'A course on Syncourse.',
         organizationId: result.organization?.id ?? null,
         lecturerId: lecturers[0]?.id ?? null,
         baseRatingAvg: pc.ratingAvg ?? 0,

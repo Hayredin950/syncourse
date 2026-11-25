@@ -72,6 +72,14 @@ export interface TelegramUpdate {
     /** Telegram album id; every frame of one album carries the same value. */
     media_group_id?: string;
     forum_topic_created?: { name?: string };
+    /**
+     * True on the linked discussion group's copy of a channel post. Telegram
+     * creates that copy itself, so it is our own announcement rather than new
+     * material and must not be ingested a second time.
+     */
+    is_automatic_forward?: boolean;
+    /** Set on channel posts and anonymous admins; identifies the origin chat. */
+    sender_chat?: { id: number; type?: string; username?: string; title?: string };
     date: number;
     document?: { file_id: string; file_name?: string; file_size?: number; mime_type?: string };
     video?: { file_id: string; file_name?: string; file_size?: number };
@@ -87,7 +95,7 @@ export interface TelegramUpdate {
       audio?: { file_id: string; file_name?: string; file_size?: number };
     };
     /** Present when the message was forwarded; `channel` is what the watcher flags. */
-    forward_origin?: { type: 'user' | 'chat' | 'channel' | 'hidden_user' };
+    forward_origin?: { type: 'user' | 'chat' | 'channel' | 'hidden_user'; chat?: { id: number } };
   };
   callback_query?: {
     id: string;
@@ -5222,6 +5230,27 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private async observeGroupMessage(msg: NonNullable<TelegramUpdate['message']>) {
     if (msg.forum_topic_created) return;
+    // The channel and its discussion group are linked, so Telegram copies every
+    // channel post into the group as an automatic forward. That copy carries the
+    // same title and caption the bot just published; feeding it back to the
+    // watcher created a duplicate "cheat-sheet" Resource (with only the course
+    // banner) for every announcement. The channel post is already the source of
+    // truth, so its group copy is never new material.
+    if (msg.is_automatic_forward) return;
+    const ownChannelId = (process.env.TELEGRAM_CHANNEL_ID ?? '').trim();
+    if (
+      ownChannelId &&
+      ((msg.sender_chat && String(msg.sender_chat.id) === ownChannelId) ||
+        (msg.forward_origin?.type === 'channel' &&
+          msg.forward_origin.chat &&
+          String(msg.forward_origin.chat.id) === ownChannelId))
+    ) {
+      return;
+    }
+    // Our own receipts, archive copies and pinned guides are bot-authored.
+    // They are not user material; a couple of them repeat a course title and
+    // used to be picked up as new posts.
+    if (msg.from?.is_bot && msg.from.username === BOT_USERNAME) return;
     if (await this.moderateGroupMessage(msg)) return;
     const doc = msg.document ?? msg.video ?? msg.audio;
     const photo = msg.photo && msg.photo.length > 0 ? msg.photo[msg.photo.length - 1] : undefined;
@@ -5283,8 +5312,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           // there is nothing left to approve or discard.
           await this.editRich(msg.chat.id, result.payload.cardMessageId, html, undefined, true);
         } else {
-          const card = await this.sendRich(msg.chat.id, html, msg.message_thread_id ?? null);
-          if (card) result.payload.cardMessageId = card;
+          // A resource published straight from its own post has a picture the
+          // operator can recognise at a glance, so the receipt carries it. The
+          // caption limit is Telegram's 1024; a longer card stays text.
+          const photo =
+            (result.payload.kind ?? 'course') === 'resource'
+              ? await this.resourceReceiptPhoto(result.courseSlug)
+              : null;
+          const card =
+            photo && html.length <= 1024
+              ? await this.sendPhoto(msg.chat.id, photo, html, undefined, msg.message_thread_id ?? null)
+              : null;
+          const sent = card ?? (await this.sendRich(msg.chat.id, html, msg.message_thread_id ?? null));
+          if (sent) result.payload.cardMessageId = sent;
         }
         await this.drafts.rememberNotice(result.draftId, result.payload.cardMessageId ?? undefined);
       }
@@ -5441,15 +5481,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // back to a server-side forward. The message-id check below keeps the
         // webhook's copy from being ingested twice.
         const fromChannel = Boolean(origin && (origin.type === 'channel' || origin.type === 'chat'));
+        // A forward from our own channel is the linked group's copy of a post
+        // the bot already published. Scanning it created a duplicate resource
+        // for every channel announcement, so it is never ingested.
+        const ownChannelId = (process.env.TELEGRAM_CHANNEL_ID ?? '').trim();
+        const ownChannel = Boolean(
+          ownChannelId && origin && origin.type === 'channel' && String(origin.userId) === ownChannelId,
+        );
         const media = Boolean(m.document ?? m.video ?? m.audio ?? (m.photo && m.photo.length > 0));
         const body = (m.caption ?? m.text ?? '').trim();
         const card = this.isWatcherText(body);
         // Own posts are only interesting when they carry media (course posts and
         // their ZIPs). Another bot's text post can be the whole announcement.
         const readable = media || (!own && body.length > 0);
-        if ((!own && !otherBot && !fromChannel) || !readable || card) {
+        if ((!own && !otherBot && !fromChannel) || ownChannel || !readable || card) {
           cursor = id;
-          messages.push({ id, action: own ? (card ? 'card' : 'no-media') : 'not-mine' });
+          messages.push({ id, action: ownChannel ? 'channel-forward' : own ? (card ? 'card' : 'no-media') : 'not-mine' });
           continue;
         }
 
@@ -5693,6 +5740,35 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.telegramScanState
       .updateMany({ where: { chatId: BigInt(chatId) }, data: { topicId: BigInt(threadId) } })
       .catch(() => undefined);
+  }
+
+  /**
+   * The picture a published resource should show on its receipt.
+   *
+   * A resource can arrive as an album whose first frame became the cover, or as
+   * a body-only note with pictures in `media`. Prefer the cover because it is
+   * what the resource page and the catalogue card use, then fall back to the
+   * first stored image. Null means the receipt stays a text card.
+   */
+  private async resourceReceiptPhoto(slug: string | null): Promise<string | null> {
+    if (!slug) return null;
+    try {
+      const row = await this.prisma.resource.findUnique({
+        where: { slug },
+        select: {
+          coverUrl: true,
+          media: {
+            where: { kind: 'image', url: { not: null } },
+            orderBy: { orderIndex: 'asc' },
+            take: 1,
+            select: { url: true },
+          },
+        },
+      });
+      return row?.coverUrl ?? row?.media[0]?.url ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** What the review card becomes once the draft published itself. */
