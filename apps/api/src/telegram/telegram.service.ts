@@ -3146,9 +3146,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           { text: '🔍 Search', url: `${bot}?start=search`, style: 'success' },
         ],
       ];
-      // Same idea as the course cards: the list ends with a way back to the
-      // alphabet, so a reader never has to scroll for it.
-      if (indexRow) kb.push([{ text: '🗂 Back to A–Z index', url: channelUrl }]);
+      // No extra button here: the body already ends with a "Back to the A–Z
+      // index" link, and refreshing 28 letter keyboards competes with new
+      // course posts for Telegram's channel write budget.
       const key = `letter:${letter}`;
       const hash = this.channelHash(html, kb);
       const existing = await this.prisma.channelPost.findUnique({ where: { key } }).catch(() => null);
