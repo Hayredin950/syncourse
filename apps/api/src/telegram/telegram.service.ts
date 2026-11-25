@@ -364,6 +364,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private cachedBotId: number | null = null;
   /** Last rejection Telegram gave for a channel write, surfaced in cron output. */
   private lastChannelError: string | null = null;
+  /** Deep link to the pinned A–Z index, cached so a batch of cards costs one read. */
+  private indexUrlCache: { url: string | null; at: number } | null = null;
   /** Per-user cache of the most recent file the user forwarded/sent to the bot —
    *  keyed by Telegram user id so `/link` works from any chat (DM, group, topic). */
   private lastFileByUser = new Map<
@@ -2762,6 +2764,24 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * The pinned A–Z index as a t.me deep link, so a channel button can jump to
+   * it without leaving the channel. Cached for five minutes: the message id
+   * changes at most once per rebuild.
+   */
+  private async channelIndexUrl(): Promise<string | null> {
+    const now = Date.now();
+    if (this.indexUrlCache && now - this.indexUrlCache.at < 5 * 60 * 1000) {
+      return this.indexUrlCache.url;
+    }
+    const row = await this.prisma.channelPost
+      .findUnique({ where: { key: 'index' }, select: { messageId: true } })
+      .catch(() => null);
+    const url = row?.messageId ? `https://t.me/${CHANNEL_HANDLE}/${row.messageId}` : null;
+    this.indexUrlCache = { url, at: now };
+    return url;
+  }
+
+  /**
    * Post one course to the public channel in the house template.
    *
    * A channel post is a promise that the pack is ready: every linked file must
@@ -2827,6 +2847,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         { text: '🌐 Catalogue', url: `${APP_URL}/browse` },
       ],
     ];
+    // The newest post is the one sitting just above the message box, so a
+    // full-width A–Z row at the bottom of it is the closest a channel can get
+    // to the bot's persistent keyboard (Telegram does not support reply
+    // keyboards in channels).
+    const azUrl = await this.channelIndexUrl();
+    if (azUrl) kb.push([{ text: '🗂 A–Z index', url: azUrl }]);
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
     const image = course.bannerUrl ?? course.thumbnailUrl;
     const hash = this.channelHash(caption, kb);
@@ -3120,6 +3146,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           { text: '🔍 Search', url: `${bot}?start=search`, style: 'success' },
         ],
       ];
+      // Same idea as the course cards: the list ends with a way back to the
+      // alphabet, so a reader never has to scroll for it.
+      if (indexRow) kb.push([{ text: '🗂 Back to A–Z index', url: channelUrl }]);
       const key = `letter:${letter}`;
       const hash = this.channelHash(html, kb);
       const existing = await this.prisma.channelPost.findUnique({ where: { key } }).catch(() => null);
@@ -3283,10 +3312,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `${DIV}\n` +
       `📣 Channel · @syncourse1\n` +
       `💬 Community · @syncourse_chat`;
+    const azUrl = await this.channelIndexUrl();
     const kb: KbButton[][] = [
       [
         { text: '📥 Open the bot', url: `https://t.me/${BOT_USERNAME}`, style: 'primary' },
-        { text: '🗂 A–Z index', url: `https://t.me/${BOT_USERNAME}?start=index` },
+        { text: '🗂 A–Z index', url: azUrl ?? `https://t.me/${BOT_USERNAME}?start=index` },
       ],
       [{ text: '🌐 Browse on the web', url: `${APP_URL}/browse` }],
     ];
