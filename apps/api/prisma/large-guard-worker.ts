@@ -1380,6 +1380,8 @@ async function uploadSplitPack(
         await notifyReview({ ...base, fileName: item.name }, 'cleaned', residual, vault);
       }
     }
+    // The original pack is now represented by its cleaned parts.
+    await dropOldVaultCopy(client, base);
     return uploaded.length;
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
@@ -1513,6 +1515,9 @@ async function processLink(
           reviewNeeded: residual.length > 0,
         });
         if (residual.length) await notifyReview(link, 'cleaned', residual, vault);
+        // The row now points at the cleaned message; the earlier vault copy is
+        // unreferenced, so drop it instead of holding the same bytes twice.
+        await dropOldVaultCopy(client, link);
         console.log(
           `✓ ${label}: cleaned copy uploaded` +
             (residual.length ? ` (${residual.length} residual)` : ''),
@@ -1540,6 +1545,21 @@ async function processLink(
     await rm(dest, { force: true }).catch(() => undefined);
     await rm(`${dest}.clean`, { force: true }).catch(() => undefined);
   }
+}
+
+async function dropOldVaultCopy(client: TelegramClient, link: LinkRow): Promise<void> {
+  if (link.vaultChatId == null || link.vaultMessageId == null) return;
+  // Never delete the source post: vault fields normally point at a bot-owned
+  // copy, but a legacy row may reuse the group message.
+  if (link.vaultChatId === link.chatId && link.vaultMessageId === link.fileMessageId) {
+    return;
+  }
+  const entity = await entityFor(client, Number(link.vaultChatId));
+  await client
+    .deleteMessages(entity, [Number(link.vaultMessageId)], { revoke: true })
+    .catch((err) =>
+      console.warn(`  could not delete the old vault copy: ${(err as Error).message}`),
+    );
 }
 
 /**
