@@ -48,7 +48,14 @@ jobs:
           - { band: '200-300', min: 200, max: 300 }
           - { band: '300-400', min: 300, max: 400 }
           - { band: '400-500', min: 400, max: 500 }
-          - { band: '500-1900', min: 500, max: 1900 }
+          # The old 500-1900 band held most of the bytes (161 files / ~144 GB),
+          # so it is split into five narrower bands. Each still claims atomically,
+          # and a file on a boundary is simply taken by whichever runner wins.
+          - { band: '500-650', min: 500, max: 650 }
+          - { band: '650-800', min: 650, max: 800 }
+          - { band: '800-1000', min: 800, max: 1000 }
+          - { band: '1000-1300', min: 1000, max: 1300 }
+          - { band: '1300-1900', min: 1300, max: 1900 }
     steps:
       - uses: actions/checkout@v4
 

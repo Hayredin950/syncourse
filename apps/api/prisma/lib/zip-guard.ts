@@ -180,10 +180,14 @@ export async function stripZipPath(path: string, removable: string[]): Promise<b
   if (!names.length) return false;
 
   try {
-    await execFileAsync('zip', ['-q', '-d', path, ...names], {
+    // `-nw` keeps `[CourseClub.Me].url` and friends literal: without it
+    // Info-ZIP treats `[...]` as a character class and silently deletes
+    // nothing, which left those packs flagged forever.
+    await execFileAsync('zip', ['-q', '-nw', '-d', path, ...names], {
       maxBuffer: 8 * 1024 * 1024,
     });
-  } catch {
+  } catch (err) {
+    console.warn(`zip -d failed: ${(err as Error).message.slice(0, 200)}`);
     return false;
   }
 

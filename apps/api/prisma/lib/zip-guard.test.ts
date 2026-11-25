@@ -91,6 +91,25 @@ test('strips only the ad entries from a ZIP on disk', async () => {
   );
 });
 
+test('strips bracketed shortcut names literally, not as wildcards', async () => {
+  // `zip -d` treats `[...]` as a character class unless `-nw` is passed, so
+  // `[CourseClub.Me].url` used to survive while `zip` still exited 0.
+  await withZip(
+    {
+      '[DesireCourse.Net].url': 'URL=https://desirecourse.com/\n',
+      '[CourseClub.Me].url': 'URL=https://courseclub.me/\n',
+      '01 Introduction.mp4': 'video bytes',
+    },
+    async (path) => {
+      assert.equal(
+        await stripZipPath(path, ['[DesireCourse.Net].url', '[CourseClub.Me].url']),
+        true,
+      );
+      assert.deepEqual(await listZipNames(path), ['01 Introduction.mp4']);
+    },
+  );
+});
+
 test('reports a corrupt archive instead of calling it clean', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'syncourse-zip-guard-'));
   const path = join(dir, 'broken.zip');
