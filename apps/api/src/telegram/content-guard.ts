@@ -125,7 +125,11 @@ const KNOWN_BRAND_ICON =
   /(?:^|\/)(?:linkedin[ _-]?learning|udemy[ _-]?pie|the[ _-]?coding[ _-]?space)[^\/]*\.(?:jpe?g|png|gif|webp|bmp|ico)$/i;
 
 export function extOf(name: string): string {
-  const clean = name.split('?')[0].split('#')[0];
+  // Strip a URL's query/fragment, but never a filename's: `C# Advanced
+  // Topics.zip` and `project#3.zip` are real filenames, and truncating at `#`
+  // hid their extension (they were marked "unsupported").
+  const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(name);
+  const clean = isUrl ? name.split('?')[0].split('#')[0] : name;
   const m = clean.match(/\.([A-Za-z0-9]{1,7})$/);
   return m ? m[1].toLowerCase() : '';
 }
@@ -183,8 +187,13 @@ export function classifyUninspectable(
     return { status: 'unsupported', detail: 'archive format the guard cannot open' };
   }
   if (inspectKind(name) === 'media') {
-    return isMediaFile(name)
-      ? { status: 'media-only' }
+    if (isMediaFile(name)) return { status: 'media-only' };
+    // A name with no extension at all may be a renamed ZIP or a file whose
+    // suffix Telegram dropped, so let the caller download and sniff the bytes.
+    // A known-but-unopenable type (.docx, .pptx) stays unsupported: those are
+    // ZIP containers, but not course packs the guard should strip.
+    return extOf(name) === ''
+      ? null
       : { status: 'unsupported', detail: 'file type the guard cannot open' };
   }
   return null;

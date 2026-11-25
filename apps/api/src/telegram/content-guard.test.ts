@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import AdmZip from 'adm-zip';
-import { analyzeContent, classifyUninspectable, stripContent } from './content-guard';
+import { analyzeContent, classifyUninspectable, extOf, inspectKind, stripContent } from './content-guard';
 
 /** The exact ad sheet found inside a re-shared LinkedIn Learning pack. */
 const PROMO_README = `To Download More Courses Like This One:
@@ -223,6 +223,20 @@ test('a corrupt archive is reported, never silently clean', () => {
     allowed: ['syncourse'],
   });
   assert.equal(report.status, 'flagged');
+});
+
+test('a filename with # keeps its extension', () => {
+  // `#` starts a URL fragment, but it is an ordinary character in a filename.
+  // Truncating at it made every C# course ZIP look like an unknown file.
+  assert.equal(extOf('3. C# Advanced Topics - Prepare for Technical Interviews.zip'), 'zip');
+  assert.equal(inspectKind('project#3.zip'), 'zip');
+  assert.equal(classifyUninspectable('3. C# Advanced Topics.zip'), null);
+  // A real URL still drops its query and fragment first.
+  assert.equal(extOf('https://example.com/pack.zip?dl=1'), 'zip');
+  assert.equal(extOf('https://example.com/pack.zip#download'), 'zip');
+  // A name with no extension is deferred to a byte sniff, not rejected.
+  assert.equal(classifyUninspectable('Migrating from AutoCAD to MicroStation'), null);
+  assert.equal(classifyUninspectable('notes.docx')?.status, 'unsupported');
 });
 
 test('media and unopenable containers are classified, not called clean', () => {

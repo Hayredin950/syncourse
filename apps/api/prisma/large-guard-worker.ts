@@ -62,8 +62,10 @@ import { join } from 'node:path';
 import {
   GuardFinding,
   GuardReport,
+  InspectKind,
   analyzeContent,
   classifyUninspectable,
+  extOf,
   inspectKind,
   stripContent,
 } from '../src/telegram/content-guard';
@@ -124,6 +126,8 @@ interface Args {
   minMb: number;
   maxMb: number;
   inMemoryMb: number;
+  /** Files processed at the same time inside one run. */
+  concurrency: number;
   course?: string;
   /** One-off: join a `.001`/`.002` split ZIP, clean it, and re-split it. */
   joinSplit: boolean;
@@ -159,6 +163,7 @@ function parseArgs(argv: string[]): Args {
     minMb: DEFAULT_MIN_MB,
     maxMb: HARD_MAX_MB,
     inMemoryMb: DEFAULT_IN_MEMORY_MB,
+    concurrency: 3,
     joinSplit: false,
     renameSplit: false,
     splitFirst: '13. Designing Databases.zip.001',
@@ -187,6 +192,7 @@ function parseArgs(argv: string[]): Args {
       case '--min-mb': args.minMb = Number(argv[++i]); break;
       case '--max-mb': args.maxMb = Number(argv[++i]); maxSet = true; break;
       case '--in-memory-mb': args.inMemoryMb = Number(argv[++i]); break;
+      case '--concurrency': args.concurrency = Number(argv[++i]); break;
       default:
         if (argv[i].startsWith('--')) throw new Error(`Unknown flag: ${argv[i]}`);
     }
@@ -201,6 +207,10 @@ function parseArgs(argv: string[]): Args {
   if (!Number.isFinite(args.inMemoryMb) || args.inMemoryMb < 1) {
     args.inMemoryMb = DEFAULT_IN_MEMORY_MB;
   }
+  if (!Number.isFinite(args.concurrency) || args.concurrency < 1) {
+    args.concurrency = 3;
+  }
+  args.concurrency = Math.min(8, Math.floor(args.concurrency));
   if (!Number.isFinite(args.partMb) || args.partMb < 100 || args.partMb > 1900) {
     args.partMb = 1900;
   }
@@ -445,6 +455,7 @@ async function downloadToFile(
   chatId: bigint,
   messageId: bigint,
   dest: string,
+  tag = '',
 ) {
   const messages = await client.getMessages(bigInt(chatId.toString()), {
     ids: [Number(messageId)],
@@ -528,7 +539,7 @@ async function downloadToFile(
         const pct = Math.floor((received / size) * 100);
         if (pct >= lastPct + 10) {
           lastPct = pct;
-          console.log(`    ${pct}% (${Math.round(received / 1024 / 1024)} MB)`);
+          console.log(`${tag}    ${pct}% (${Math.round(received / 1024 / 1024)} MB)`);
         }
       }
     };
@@ -1209,18 +1220,56 @@ function notifyMediaReview(
   );
 }
 
+/**
+ * Read the first bytes of a downloaded file when its name did not say what it
+ * is. Telegram strips extensions occasionally, and a renamed pack would
+ * otherwise be rejected as "unsupported" without ever being opened.
+ */
+async function sniffKind(path: string, name: string): Promise<InspectKind> {
+  const declared = inspectKind(name);
+  if (declared !== 'media') return declared;
+  // A `.docx`/`.pptx` is a ZIP container too, but it is not a course pack the
+  // guard should strip. Only a file with no usable extension is sniffed.
+  if (extOf(name) !== '') return 'media';
+
+  const handle = await open(path, 'r');
+  try {
+    const head = Buffer.alloc(8);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    const buf = head.subarray(0, bytesRead);
+    if (
+      buf.length >= 4 &&
+      buf[0] === 0x50 &&
+      buf[1] === 0x4b &&
+      (buf[2] === 0x03 || buf[2] === 0x05 || buf[2] === 0x07)
+    ) {
+      return 'zip';
+    }
+    if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'pdf';
+    const textish =
+      buf.length > 0 &&
+      [...buf].every(
+        (byte) => byte === 0x09 || byte === 0x0a || byte === 0x0d || (byte >= 0x20 && byte < 0x7f),
+      );
+    return textish ? 'text' : 'media';
+  } finally {
+    await handle.close();
+  }
+}
+
 async function scanDownloaded(
   path: string,
   name: string,
   sizeMb: number,
   args: Args,
   extraRemovable: string[] = [],
+  kind: InspectKind = inspectKind(name),
 ): Promise<{
   report: GuardReport;
   cleanedPath: string | null;
   residual: GuardFinding[];
 }> {
-  if (inspectKind(name) !== 'zip') {
+  if (kind !== 'zip') {
     if (sizeMb > args.inMemoryMb) {
       // A giant PDF would need the whole file in the heap. Report the limit
       // honestly instead of risking the runner.
@@ -1444,7 +1493,7 @@ async function processLink(
   try {
     console.log(`↓ ${label}`);
     const bytes = await withRetry('download', () =>
-      downloadToFile(client, chatId, messageId, dest),
+      downloadToFile(client, chatId, messageId, dest, `[${name.slice(0, 22)}]`),
     );
     const sizeMb = bytes / 1024 / 1024;
     console.log(`  downloaded ${sizeMb.toFixed(0)} MB`);
@@ -1462,12 +1511,21 @@ async function processLink(
     }
 
     const extra = parseEntries(link.scanRemoveEntries);
+    const kind = await sniffKind(dest, name);
+    if (kind === 'media') {
+      await record(link.id, 'unsupported', [
+        { kind: 'promo', entry: name, detail: 'file type the guard cannot open' },
+      ]);
+      console.log(`– ${label}: unrecognised container`);
+      return 'unsupported';
+    }
     const { report, cleanedPath, residual } = await scanDownloaded(
       dest,
       name,
       sizeMb,
       args,
       extra,
+      kind,
     );
     console.log(
       `  ${report.status}: ${report.findings.length} finding(s), ` +
@@ -1650,7 +1708,7 @@ async function processMedia(
   try {
     console.log(`↓ ${label}`);
     const bytes = await withRetry('download', () =>
-      downloadToFile(client, chatId as bigint, messageId as bigint, dest),
+      downloadToFile(client, chatId as bigint, messageId as bigint, dest, `[${name.slice(0, 22)}]`),
     );
     const sizeMb = bytes / 1024 / 1024;
     console.log(`  downloaded ${sizeMb.toFixed(0)} MB`);
@@ -1667,12 +1725,21 @@ async function processMedia(
     }
 
     const extra = parseEntries(media.scanRemoveEntries);
+    const kind = await sniffKind(dest, name);
+    if (kind === 'media') {
+      await recordMedia(media.id, 'unsupported', [
+        { kind: 'promo', entry: name, detail: 'file type the guard cannot open' },
+      ]);
+      console.log(`– ${label}: unrecognised container`);
+      return 'unsupported';
+    }
     const { report, cleanedPath, residual } = await scanDownloaded(
       dest,
       name,
       sizeMb,
       args,
       extra,
+      kind,
     );
     console.log(
       `  ${report.status}: ${report.findings.length} finding(s), ` +
@@ -2427,8 +2494,11 @@ async function main() {
       : client;
   const tally: Record<string, number> = {};
   try {
-    for (const [i, item] of batch.entries()) {
-      console.log(`\n[${i + 1}/${batch.length}]`);
+    const concurrency = Math.min(args.concurrency, batch.length);
+    console.log(`\nprocessing with ${concurrency} parallel worker(s)`);
+    let cursor = 0;
+    const runOne = async (item: WorkItem, index: number) => {
+      console.log(`\n[${index + 1}/${batch.length}]`);
       const label = item.row.fileName ?? item.row.id;
       const status = await withTimeout(
         item.kind === 'link'
@@ -2448,7 +2518,16 @@ async function main() {
         return 'failed' as GuardStatus;
       });
       tally[status] = (tally[status] ?? 0) + 1;
-    }
+    };
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        for (;;) {
+          const index = cursor++;
+          if (index >= batch.length) return;
+          await runOne(batch[index], index);
+        }
+      }),
+    );
   } finally {
     await client.destroy().catch(() => undefined);
     if (uploadClient !== client) {

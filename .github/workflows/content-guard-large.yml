@@ -32,7 +32,11 @@ on:
       limit:
         description: 'Files to process in this run (keep the job under 6 h)'
         required: true
-        default: '8'
+        default: '24'
+      concurrency:
+        description: 'Files processed at the same time inside the run (1-8)'
+        required: false
+        default: '4'
       min_mb:
         description: 'Lower size bound (default 19 — the Bot API ceiling)'
         required: false
@@ -140,8 +144,9 @@ jobs:
           # Plain TCP + 8 concurrent chunk reads measured ~2.5x faster than the
           # library's sequential WSS download on these runners.
           TELEGRAM_USE_WSS: 'false'
-          TELEGRAM_DOWNLOAD_WORKERS: '8'
-          LIMIT: ${{ inputs.limit || '8' }}
+          TELEGRAM_DOWNLOAD_WORKERS: '6'
+          LIMIT: ${{ inputs.limit || '24' }}
+          CONCURRENCY: ${{ inputs.concurrency || '4' }}
           MIN_MB: ${{ inputs.min_mb || '19' }}
           MAX_MB: ${{ inputs.max_mb || '1900' }}
           COURSE: ${{ inputs.course }}
@@ -157,7 +162,7 @@ jobs:
           # The form's 1900 default is the bot ceiling, not a deliberate bound:
           # when the dedicated session is chosen, lift it to the user ceiling.
           if [ "$USER_SESSION" = "true" ] && [ "$MAX_MB" = "1900" ]; then MAX_MB=3900; fi
-          args=(--limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB")
+          args=(--limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB" --concurrency "$CONCURRENCY")
           if [ "$USER_SESSION" = "true" ]; then args+=(--user-session); fi
           if [ -n "$COURSE" ]; then args+=(--course "$COURSE"); fi
           if [ "$CLEAN" = "true" ]; then args+=(--clean); fi
