@@ -5323,8 +5323,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             photo && html.length <= 1024
               ? await this.sendPhoto(msg.chat.id, photo, html, undefined, msg.message_thread_id ?? null)
               : null;
-          const sent = card ?? (await this.sendRich(msg.chat.id, html, msg.message_thread_id ?? null));
-          if (sent) result.payload.cardMessageId = sent;
+          if (!card) {
+            const sent = await this.sendRich(msg.chat.id, html, msg.message_thread_id ?? null);
+            if (sent) result.payload.cardMessageId = sent;
+          }
+          // A photo receipt is not recorded as the draft's card: a later ZIP
+          // edits a card as text, and a media message has no text to edit. The
+          // resource page stays the live count either way.
         }
         await this.drafts.rememberNotice(result.draftId, result.payload.cardMessageId ?? undefined);
       }
