@@ -5221,8 +5221,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (forwardedFromChannel || /https?:\/\//i.test(text)) {
+      // Our own channel captions end with a call-to-action link. Telegram
+      // flattens the anchor to plain text when the post is copied into the
+      // group, so quoting the caption would show "Browse every course →" as
+      // dead text. Drop that line from the alert.
+      const alertText = text
+        .replace(/^.*🌐\s*Browse every course\s*→?\s*$/gim, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
       await this.alertAdmins(
-        `Group link watch\n\n${who} (id ${fromId}) shared a link in ${where}:\n${text.slice(0, 400) || '(forwarded post)'}`,
+        `Group link watch\n\n${who} (id ${fromId}) shared a link in ${where}:\n${alertText.slice(0, 400) || '(forwarded post)'}`,
       );
     }
     return false;

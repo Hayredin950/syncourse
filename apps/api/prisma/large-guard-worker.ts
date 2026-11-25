@@ -273,6 +273,30 @@ function whereFor(args: Args, take: number, freshOnly = false) {
   };
 }
 
+/** The `--dry-run`/`--force` mirror of `claimMediaBatch`, kept separate because
+ * resource media has no `createdAt` and therefore no fresh/backlog split. */
+function mediaWhereFor(args: Args, take: number) {
+  return {
+    where: {
+      ...(args.course ? { resource: { slug: args.course } } : {}),
+      fileSizeMb: { gte: args.minMb, lte: args.maxMb },
+      ...(args.force
+        ? {}
+        : args.reviewNeeded
+          ? { reviewNeeded: true }
+          : args.reclean
+            ? { scanStatus: { in: ['clean', 'cleaned'] } }
+            : { scanStatus: { in: ['pending', 'too-large', 'failed'] } }),
+    },
+    orderBy: [
+      { fileSizeMb: 'asc' as const },
+      { scannedAt: 'asc' as const },
+    ],
+    include: { resource: { select: { id: true, slug: true } } },
+    take,
+  };
+}
+
 async function printStats() {
   const [course, media, bands] = await Promise.all([
     prisma.telegramCourseLink.groupBy({ by: ['scanStatus'], _count: { _all: true } }),
@@ -757,6 +781,19 @@ type LinkRow = Prisma.TelegramCourseLinkGetPayload<{
   include: { course: { select: { id: true; slug: true } } };
 }>;
 
+/**
+ * A resource's attached archive. Resource media carries a Bot API `file_id`
+ * but no source chat/message, so a large one has no message to download from
+ * until the bot re-sends the `file_id` into the vault (see `mediaVaultCopy`).
+ */
+type MediaRow = Prisma.ResourceMediaGetPayload<{
+  include: { resource: { select: { id: true; slug: true } } };
+}>;
+
+type WorkItem =
+  | { kind: 'link'; row: LinkRow }
+  | { kind: 'media'; row: MediaRow };
+
 /** A claim older than this is treated as abandoned by a crashed runner. */
 const CLAIM_STALE_MS = 60 * 60 * 1000;
 
@@ -766,14 +803,21 @@ const CLAIM_STALE_MS = 60 * 60 * 1000;
  */
 async function reclaimStale(): Promise<number> {
   const cutoff = new Date(Date.now() - CLAIM_STALE_MS);
-  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+  const links = await prisma.$queryRaw<Array<{ id: string }>>`
     UPDATE "TelegramCourseLink"
     SET "scanStatus" = 'pending', "scannedAt" = NULL
     WHERE "scanStatus" = 'processing'
       AND ("scannedAt" IS NULL OR "scannedAt" < ${cutoff})
     RETURNING "id"
   `;
-  return rows.length;
+  const media = await prisma.$queryRaw<Array<{ id: string }>>`
+    UPDATE "ResourceMedia"
+    SET "scanStatus" = 'pending', "scannedAt" = NULL
+    WHERE "scanStatus" = 'processing'
+      AND ("scannedAt" IS NULL OR "scannedAt" < ${cutoff})
+    RETURNING "id"
+  `;
+  return links.length + media.length;
 }
 
 /**
@@ -828,6 +872,114 @@ async function claimBatch(args: Args, take: number, freshOnly: boolean): Promise
   });
   const position = new Map(ids.map((id, index) => [id, index]));
   return links.sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+}
+
+/** The media half of the queue. Resource media has no `createdAt`, so there is
+ * no fresh/backlog split: the smallest archives go first, then the rest. */
+async function claimMediaBatch(args: Args, take: number): Promise<MediaRow[]> {
+  if (take <= 0) return [];
+  const selective = args.reclean || args.reviewNeeded;
+  const statusFilter = args.reviewNeeded
+    ? Prisma.sql`m."reviewNeeded" = true`
+    : args.reclean
+      ? Prisma.sql`m."scanStatus" IN ('clean', 'cleaned')`
+      : Prisma.sql`m."scanStatus" IN ('pending', 'too-large', 'failed')`;
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    UPDATE "ResourceMedia" AS m
+    SET "scanStatus" = 'processing', "scannedAt" = now()
+    WHERE m."id" IN (
+      SELECT c."id"
+      FROM "ResourceMedia" c
+      ${args.course ? Prisma.sql`JOIN "Resource" r ON r."id" = c."resourceId"` : Prisma.empty}
+      WHERE ${statusFilter}
+        AND c."fileSizeMb" >= ${args.minMb}
+        AND c."fileSizeMb" <= ${args.maxMb}
+        ${args.course ? Prisma.sql`AND r."slug" = ${args.course}` : Prisma.empty}
+      ORDER BY c."fileSizeMb" ASC, c."scannedAt" ASC NULLS FIRST
+      LIMIT ${take}
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING m."id"
+  `;
+  if (!rows.length) return [];
+  const ids = rows.map((row) => row.id);
+  const media = await prisma.resourceMedia.findMany({
+    where: { id: { in: ids } },
+    include: { resource: { select: { id: true, slug: true } } },
+  });
+  const position = new Map(ids.map((id, index) => [id, index]));
+  return media.sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+}
+
+/** How much work each half of the queue has, so a deep course backlog cannot
+ * starve resource archives the way it did before media was claimed. */
+async function eligibleCounts(args: Args): Promise<{ links: number; media: number }> {
+  const selective = args.reclean || args.reviewNeeded;
+  const linkStatus = args.force
+    ? {}
+    : args.reviewNeeded
+      ? { reviewNeeded: true }
+      : args.reclean
+        ? { scanStatus: { in: ['clean', 'cleaned'] } }
+        : { scanStatus: { in: ['pending', 'too-large', 'failed'] } };
+  const mediaStatus = linkStatus;
+  const size = { fileSizeMb: { gte: args.minMb, lte: args.maxMb } };
+  const [links, media] = await Promise.all([
+    prisma.telegramCourseLink.count({
+      where: {
+        ...linkStatus,
+        ...size,
+        ...(args.course ? { course: { slug: args.course } } : {}),
+        ...(selective ? {} : { createdAt: { lt: new Date(Date.now() - FRESH_MS) } }),
+      },
+    }),
+    prisma.resourceMedia.count({
+      where: {
+        ...mediaStatus,
+        ...size,
+        ...(args.course ? { resource: { slug: args.course } } : {}),
+      },
+    }),
+  ]);
+  return { links, media };
+}
+
+/** Bot API `sendDocument` accepts an existing `file_id` at any size, so a large
+ * resource archive can be given a message of its own before MTProto reads it. */
+async function mediaVaultCopy(
+  fileId: string,
+  vault: number,
+): Promise<StoredRef | null> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token()}/sendDocument`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: vault,
+        document: fileId,
+        disable_notification: true,
+        caption: 'Syncourse vault copy',
+        protect_content: true,
+      }),
+    });
+    const json = (await res.json()) as {
+      ok: boolean;
+      result?: { message_id?: number; document?: { file_id?: string } };
+      description?: string;
+    };
+    if (!json.ok || !json.result?.document?.file_id) {
+      console.warn(`  vault copy failed: ${json.description ?? 'no file id'}`);
+      return null;
+    }
+    return {
+      chatId: vault,
+      messageId: json.result.message_id ?? 0,
+      fileId: json.result.document.file_id,
+    };
+  } catch (err) {
+    console.warn(`  vault copy error: ${(err as Error).message}`);
+    return null;
+  }
 }
 
 function allowed(): string[] {
@@ -898,17 +1050,58 @@ async function record(
   });
 }
 
+async function recordMedia(
+  id: string,
+  status: GuardStatus,
+  findings: GuardFinding[],
+  ref?: StoredRef | null,
+  opts: { reviewNeeded?: boolean } = {},
+): Promise<void> {
+  const reviewNeeded = opts.reviewNeeded === true;
+  await prisma.resourceMedia.update({
+    where: { id },
+    data: {
+      scanStatus: status,
+      scanFindings: findingsJson(findings),
+      scannedAt: new Date(),
+      reviewNeeded,
+      ...(reviewNeeded ? {} : { reviewAlertedAt: null }),
+      scanRemoveEntries: null,
+      scanReviewAction: null,
+      ...(ref
+        ? {
+            vaultChatId: BigInt(ref.chatId),
+            vaultMessageId: BigInt(ref.messageId),
+            vaultFileId: ref.fileId,
+            // Deliveries use this first; keep it on the cleaned copy.
+            telegramFileId: ref.fileId,
+            vaultedAt: new Date(),
+          }
+        : {}),
+    },
+  });
+}
+
 /**
  * One message per review row. The cleaned copy is already deliverable; this
  * only makes sure a residual ad cannot sit unnoticed in the admin list.
  */
-async function notifyReview(
-  link: LinkRow,
+interface ReviewSubject {
+  table: 'link' | 'media';
+  id: string;
+  fileName: string | null;
+  /** Course or resource slug, shown as the heading. */
+  label: string;
+  reviewAlertedAt: Date | null;
+}
+
+async function sendReviewAlert(
+  subject: ReviewSubject,
   status: string,
   findings: GuardFinding[],
   vault: number | null,
 ): Promise<void> {
-  if (!findings.length || link.reviewAlertedAt) return;
+  if (!findings.length || subject.reviewAlertedAt) return;
   const chatId = vault ?? adminIds()[0];
   if (!chatId) return;
   const appUrl = (
@@ -922,8 +1115,8 @@ async function notifyReview(
     .join('\n');
   const text =
     `⚠️ <b>Needs review</b>\n\n` +
-    `<b>${escapeHtml(link.course.slug)}</b>\n` +
-    `<code>${escapeHtml(link.fileName ?? link.id)}</code>\n` +
+    `<b>${escapeHtml(subject.label)}</b>\n` +
+    `<code>${escapeHtml(subject.fileName ?? subject.id)}</code>\n` +
     `${escapeHtml(status)}\n` +
     `${lines}\n\n` +
     `<a href="${appUrl}/admin/telegram">Open the review list</a>`;
@@ -947,13 +1140,60 @@ async function notifyReview(
       console.warn(`  review alert failed: ${json.description ?? 'unknown error'}`);
       return;
     }
-    await prisma.telegramCourseLink.update({
-      where: { id: link.id },
-      data: { reviewAlertedAt: new Date() },
-    });
+    if (subject.table === 'link') {
+      await prisma.telegramCourseLink.update({
+        where: { id: subject.id },
+        data: { reviewAlertedAt: new Date() },
+      });
+    } else {
+      await prisma.resourceMedia.update({
+        where: { id: subject.id },
+        data: { reviewAlertedAt: new Date() },
+      });
+    }
   } catch (err) {
     console.warn(`  review alert error: ${(err as Error).message}`);
   }
+}
+
+function notifyReview(
+  link: LinkRow,
+  status: string,
+  findings: GuardFinding[],
+  vault: number | null,
+): Promise<void> {
+  return sendReviewAlert(
+    {
+      table: 'link',
+      id: link.id,
+      fileName: link.fileName,
+      label: link.course.slug,
+      reviewAlertedAt: link.reviewAlertedAt,
+    },
+    status,
+    findings,
+    vault,
+  );
+}
+
+function notifyMediaReview(
+  media: MediaRow,
+  status: string,
+  findings: GuardFinding[],
+  vault: number | null,
+): Promise<void> {
+  return sendReviewAlert(
+    {
+      table: 'media',
+      id: media.id,
+      fileName: media.fileName,
+      label: media.resource.slug,
+      reviewAlertedAt: media.reviewAlertedAt,
+    },
+    status,
+    findings,
+    vault,
+  );
 }
 
 async function scanDownloaded(
@@ -1281,6 +1521,181 @@ async function processLink(
     const message = (err as Error).message.slice(0, 400);
     const findings: GuardFinding[] = [{ kind: 'promo', entry: name, detail: message }];
     await record(link.id, 'failed', findings);
+    console.error(`✗ ${label}: ${message}`);
+    return 'failed';
+  } finally {
+    await rm(dest, { force: true }).catch(() => undefined);
+    await rm(`${dest}.clean`, { force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Resource media is an attached file, not a course pack: it has a Bot API
+ * `file_id` but no source chat/message. When no vault copy exists yet, the bot
+ * re-sends the `file_id` to the vault to create a message MTProto can read.
+ * The cleaned copy replaces the row's `telegramFileId` so deliveries use it.
+ */
+async function processMedia(
+  client: TelegramClient,
+  uploadClient: TelegramClient,
+  media: MediaRow,
+  args: Args,
+  vault: number | null,
+): Promise<GuardStatus> {
+  const name = media.fileName ?? media.id;
+  const label = `${media.resource.slug} · ${name} (${media.fileSizeMb?.toFixed(0) ?? '?'} MB)`;
+
+  const quick = classifyUninspectable(name);
+  if (quick?.status === 'media-only') {
+    await recordMedia(media.id, 'media-only', []);
+    console.log(`– ${label}: media only`);
+    return 'media-only';
+  }
+  if (quick?.status === 'unsupported') {
+    await recordMedia(media.id, 'unsupported', [
+      {
+        kind: 'promo',
+        entry: name,
+        detail: quick.detail ?? 'file type the guard cannot open',
+      },
+    ]);
+    console.log(`– ${label}: unsupported format`);
+    return 'unsupported';
+  }
+  const limitMb = downloadLimitMb(args);
+  if ((media.fileSizeMb ?? 0) > limitMb) {
+    await recordMedia(media.id, 'too-large', [
+      {
+        kind: 'promo',
+        entry: name,
+        detail: `larger than the ${limitMb} MB MTProto limit`,
+      },
+    ]);
+    console.log(`– ${label}: beyond the MTProto limit`);
+    return 'too-large';
+  }
+
+  let chatId = media.vaultChatId;
+  let messageId = media.vaultMessageId;
+  if (chatId == null || messageId == null) {
+    if (!media.telegramFileId || !vault) {
+      await recordMedia(media.id, 'failed', [
+        {
+          kind: 'promo',
+          entry: name,
+          detail: 'no Telegram message to download; run with --clean so a vault copy can be made',
+        },
+      ]);
+      console.log(`– ${label}: no downloadable copy`);
+      return 'failed';
+    }
+    const copy = await mediaVaultCopy(media.telegramFileId, vault);
+    if (!copy) {
+      await recordMedia(media.id, 'failed', [
+        { kind: 'promo', entry: name, detail: 'could not create a vault copy' },
+      ]);
+      return 'failed';
+    }
+    chatId = BigInt(copy.chatId);
+    messageId = BigInt(copy.messageId);
+    await prisma.resourceMedia.update({
+      where: { id: media.id },
+      data: {
+        vaultChatId: BigInt(copy.chatId),
+        vaultMessageId: BigInt(copy.messageId),
+        vaultFileId: copy.fileId,
+        vaultedAt: new Date(),
+      },
+    });
+  }
+
+  const ext = name.includes('.') ? name.split('.').pop()!.slice(0, 7) : 'bin';
+  const dest = join(tmpdir(), `syncourse-media-guard-${media.id}.${ext}`);
+  const oldVaultChat = media.vaultChatId;
+  const oldVaultMessage = media.vaultMessageId;
+
+  try {
+    console.log(`↓ ${label}`);
+    const bytes = await withRetry('download', () =>
+      downloadToFile(client, chatId as bigint, messageId as bigint, dest),
+    );
+    const sizeMb = bytes / 1024 / 1024;
+    console.log(`  downloaded ${sizeMb.toFixed(0)} MB`);
+
+    if (sizeMb > limitMb) {
+      await recordMedia(media.id, 'too-large', [
+        {
+          kind: 'promo',
+          entry: name,
+          detail: `larger than the ${limitMb} MB MTProto limit`,
+        },
+      ]);
+      return 'too-large';
+    }
+
+    const extra = parseEntries(media.scanRemoveEntries);
+    const { report, cleanedPath, residual } = await scanDownloaded(
+      dest,
+      name,
+      sizeMb,
+      args,
+      extra,
+    );
+    console.log(
+      `  ${report.status}: ${report.findings.length} finding(s), ` +
+        `${report.removable.length + extra.length} removable, ` +
+        `${residual.length} residual`,
+    );
+
+    if (report.status === 'clean') {
+      await recordMedia(media.id, 'clean', []);
+      return 'clean';
+    }
+
+    if (cleanedPath && vault) {
+      const cleanedMb = (await stat(cleanedPath)).size / 1024 / 1024;
+      if (cleanedMb > HARD_MAX_MB) {
+        // Splitting a resource attachment into several rows is a course-only
+        // concept; the API guard already holds files this large.
+        await recordMedia(media.id, 'too-large', report.findings);
+        console.warn(`  cleaned copy is ${cleanedMb.toFixed(0)} MB, over the delivery ceiling`);
+        return 'too-large';
+      }
+      const ref = await uploadCleaned(uploadClient, vault, cleanedPath, name);
+      if (ref) {
+        await recordMedia(media.id, 'cleaned', residual, ref, {
+          reviewNeeded: residual.length > 0,
+        });
+        if (residual.length) await notifyMediaReview(media, 'cleaned', residual, vault);
+        console.log(
+          `✓ ${label}: cleaned copy uploaded` +
+            (residual.length ? ` (${residual.length} residual)` : ''),
+        );
+        // The row now points at the cleaned message; the earlier vault copy is
+        // unreferenced, so drop it instead of holding the same bytes twice.
+        if (oldVaultChat != null && oldVaultMessage != null) {
+          const entity = await entityFor(client, Number(oldVaultChat));
+          await client
+            .deleteMessages(entity, [Number(oldVaultMessage)], { revoke: true })
+            .catch((err) =>
+              console.warn(`  could not delete the old vault copy: ${(err as Error).message}`),
+            );
+        }
+        return 'cleaned';
+      }
+      await recordMedia(media.id, 'failed', report.findings);
+      console.warn(`  cleaned copy could not be uploaded; queued to retry`);
+      return 'failed';
+    }
+
+    await recordMedia(media.id, 'flagged', residual, undefined, { reviewNeeded: true });
+    await notifyMediaReview(media, 'flagged', residual, vault);
+    console.log(`! ${label}: flagged`);
+    return 'flagged';
+  } catch (err) {
+    const message = (err as Error).message.slice(0, 400);
+    const findings: GuardFinding[] = [{ kind: 'promo', entry: name, detail: message }];
+    await recordMedia(media.id, 'failed', findings);
     console.error(`✗ ${label}: ${message}`);
     return 'failed';
   } finally {
@@ -1816,33 +2231,99 @@ async function main() {
         },
       ]);
     }
-    if (beyond.length) console.log(`marked ${beyond.length} file(s) beyond the MTProto limit`);
+    const beyondMedia = await prisma.resourceMedia.findMany({
+      where: {
+        scanStatus: { in: ['pending', 'too-large', 'failed'] },
+        fileSizeMb: { gt: limitMb },
+      },
+      select: { id: true, fileName: true },
+      take: 100,
+    });
+    for (const row of beyondMedia) {
+      await recordMedia(row.id, 'too-large', [
+        {
+          kind: 'promo',
+          entry: row.fileName ?? '(file)',
+          detail: `larger than the ${limitMb} MB MTProto limit`,
+        },
+      ]);
+    }
+    if (beyond.length || beyondMedia.length) {
+      console.log(
+        `marked ${beyond.length + beyondMedia.length} file(s) beyond the MTProto limit`,
+      );
+    }
   }
 
   // Fresh uploads first so nothing new waits behind the 400 GB backlog, then
-  // files a reader just asked for, then the oldest/smallest backlog. Claims
-  // are atomic, so a matrix of jobs can share the queue safely.
-  let batch: LinkRow[];
+  // files a reader just asked for, then the oldest/smallest backlog. Resource
+  // media gets a proportional share of the batch so a deep course backlog can
+  // never starve it again. Claims are atomic, so a matrix of jobs can share
+  // the queue safely.
+  const counts = await eligibleCounts(args);
+  const mediaShare =
+    counts.media === 0
+      ? 0
+      : Math.max(
+          1,
+          Math.min(
+            args.limit,
+            Math.round((args.limit * counts.media) / Math.max(1, counts.links + counts.media)),
+          ),
+        );
+  const linkBudget = args.limit - mediaShare;
+
+  let batch: WorkItem[] = [];
   let freshCount = 0;
   if (args.force) {
-    batch = await prisma.telegramCourseLink.findMany(whereFor(args, args.limit, false));
+    const links = await prisma.telegramCourseLink.findMany(
+      whereFor(args, linkBudget, false),
+    );
+    const media = await prisma.resourceMedia.findMany(
+      mediaWhereFor(args, args.limit - links.length),
+    );
+    batch = [
+      ...links.map((row) => ({ kind: 'link' as const, row })),
+      ...media.map((row) => ({ kind: 'media' as const, row })),
+    ];
   } else if (args.dryRun) {
-    const fresh = await prisma.telegramCourseLink.findMany(whereFor(args, args.limit, true));
+    const fresh = await prisma.telegramCourseLink.findMany(
+      whereFor(args, linkBudget, true),
+    );
     const freshIds = new Set(fresh.map((row) => row.id));
-    const remaining = args.limit - fresh.length;
+    const remaining = linkBudget - fresh.length;
     const backlog =
       remaining > 0
         ? (await prisma.telegramCourseLink.findMany(whereFor(args, remaining * 5))).filter(
             (row) => !freshIds.has(row.id),
           )
         : [];
-    freshCount = Math.min(fresh.length, args.limit);
-    batch = [...fresh, ...backlog].slice(0, args.limit);
+    freshCount = Math.min(fresh.length, linkBudget);
+    const links = [...fresh, ...backlog].slice(0, linkBudget);
+    const media = await prisma.resourceMedia.findMany(
+      mediaWhereFor(args, args.limit - links.length),
+    );
+    batch = [
+      ...links.map((row) => ({ kind: 'link' as const, row })),
+      ...media.map((row) => ({ kind: 'media' as const, row })),
+    ];
   } else {
-    const fresh = await claimBatch(args, args.limit, true);
-    const backlog = await claimBatch(args, args.limit - fresh.length, false);
+    const fresh = await claimBatch(args, linkBudget, true);
+    const backlog = await claimBatch(args, linkBudget - fresh.length, false);
     freshCount = fresh.length;
-    batch = [...fresh, ...backlog];
+    const links = [...fresh, ...backlog];
+    const media = await claimMediaBatch(args, args.limit - links.length);
+    batch = [
+      ...links.map((row) => ({ kind: 'link' as const, row })),
+      ...media.map((row) => ({ kind: 'media' as const, row })),
+    ];
+    // If resource media had less work than its share, give the slot back to
+    // the course queue instead of finishing the run early.
+    const leftover = args.limit - batch.length;
+    if (leftover > 0 && links.length >= linkBudget) {
+      const extra = await claimBatch(args, leftover, false);
+      batch.push(...extra.map((row) => ({ kind: 'link' as const, row })));
+    }
   }
 
   console.log(
@@ -1854,12 +2335,22 @@ async function main() {
   );
 
   if (args.dryRun) {
-    for (const link of batch) {
-      const quick = classifyUninspectable(link.fileName);
-      console.log(
-        `  ${link.course.slug} · ${link.fileName} (${link.fileSizeMb?.toFixed(1)} MB) ` +
-          `[${quick?.status ?? inspectKind(link.fileName ?? '')}]`,
-      );
+    for (const item of batch) {
+      if (item.kind === 'link') {
+        const link = item.row;
+        const quick = classifyUninspectable(link.fileName);
+        console.log(
+          `  course ${link.course.slug} · ${link.fileName} (${link.fileSizeMb?.toFixed(1)} MB) ` +
+            `[${quick?.status ?? inspectKind(link.fileName ?? '')}]`,
+        );
+      } else {
+        const media = item.row;
+        const quick = classifyUninspectable(media.fileName);
+        console.log(
+          `  resource ${media.resource.slug} · ${media.fileName} (${media.fileSizeMb?.toFixed(1)} MB) ` +
+            `[${quick?.status ?? inspectKind(media.fileName ?? '')}]`,
+        );
+      }
     }
     return;
   }
@@ -1903,18 +2394,23 @@ async function main() {
       : client;
   const tally: Record<string, number> = {};
   try {
-    for (const [i, link] of batch.entries()) {
+    for (const [i, item] of batch.entries()) {
       console.log(`\n[${i + 1}/${batch.length}]`);
-      const label = link.fileName ?? link.id;
+      const label = item.row.fileName ?? item.row.id;
       const status = await withTimeout(
-        processLink(client, uploadClient, link, args, vault),
+        item.kind === 'link'
+          ? processLink(client, uploadClient, item.row, args, vault)
+          : processMedia(client, uploadClient, item.row, args, vault),
         FILE_BUDGET_MS,
         `file ${label}`,
       ).catch(async (err) => {
         const message = (err as Error).message.slice(0, 400);
-        await record(link.id, 'failed', [
-          { kind: 'promo', entry: label, detail: message },
-        ]).catch(() => undefined);
+        const findings: GuardFinding[] = [{ kind: 'promo', entry: label, detail: message }];
+        if (item.kind === 'link') {
+          await record(item.row.id, 'failed', findings).catch(() => undefined);
+        } else {
+          await recordMedia(item.row.id, 'failed', findings).catch(() => undefined);
+        }
         console.error(`✗ ${label}: ${message}`);
         return 'failed' as GuardStatus;
       });
