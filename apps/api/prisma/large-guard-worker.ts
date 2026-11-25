@@ -935,6 +935,26 @@ async function claimMediaBatch(args: Args, take: number): Promise<MediaRow[]> {
   return media.sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
 }
 
+/** Put a claimed batch back on the queue when login fails after claiming. */
+async function releaseBatch(batch: WorkItem[]): Promise<void> {
+  const linkIds = batch.filter((item) => item.kind === 'link').map((item) => item.row.id);
+  const mediaIds = batch.filter((item) => item.kind === 'media').map((item) => item.row.id);
+  await Promise.all([
+    linkIds.length
+      ? prisma.telegramCourseLink.updateMany({
+          where: { id: { in: linkIds }, scanStatus: 'processing' },
+          data: { scanStatus: 'pending', scannedAt: null },
+        })
+      : Promise.resolve(),
+    mediaIds.length
+      ? prisma.resourceMedia.updateMany({
+          where: { id: { in: mediaIds }, scanStatus: 'processing' },
+          data: { scanStatus: 'pending', scannedAt: null },
+        })
+      : Promise.resolve(),
+  ]).catch(() => undefined);
+}
+
 /** How much work each half of the queue has, so a deep course backlog cannot
  * starve resource archives the way it did before media was claimed. */
 async function eligibleCounts(args: Args): Promise<{ links: number; media: number }> {
@@ -2473,11 +2493,13 @@ async function main() {
     connect(args.userSession),
     10 * 60 * 1000,
     'connect',
-  ).catch((err) => {
+  ).catch(async (err) => {
     // Nothing has been downloaded yet, so exiting is safe. Without it the
     // half-open sockets keep the process alive and the band stays "running"
-    // until the six-hour job timeout.
-    console.error(`${(err as Error).message}; exiting so the runner is freed`);
+    // until the six-hour job timeout. Hand the claims back first: a FloodWait
+    // on login must not park 20 files for an hour.
+    console.error(`${(err as Error).message}; releasing claims and exiting`);
+    await releaseBatch(batch);
     return process.exit(1);
   });
   // The dedicated account can fetch big files but cannot post into the bot's
@@ -2486,8 +2508,9 @@ async function main() {
   const uploadClient =
     args.userSession && hasUserSession()
       ? await withTimeout(connectBot(), 10 * 60 * 1000, 'connect (upload)').catch(
-          (err) => {
-            console.error(`${(err as Error).message}; exiting so the runner is freed`);
+          async (err) => {
+            console.error(`${(err as Error).message}; releasing claims and exiting`);
+            await releaseBatch(batch);
             return process.exit(1);
           },
         )
