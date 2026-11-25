@@ -345,7 +345,12 @@ async function connectBot(): Promise<TelegramClient> {
   if (!apiHash) throw new Error('TELEGRAM_API_HASH is missing');
   if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN is missing');
 
-  const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
+  // A saved session skips `auth.ImportBotAuthorization`. Telegram rate-limits
+  // that call hard (FloodWait of ~40 min), so a worker that re-authorizes on
+  // every run fails whenever two runs are close together. Once a session is
+  // stored, the bot connects straight away.
+  const saved = (process.env.TELEGRAM_BOT_SESSION ?? '').trim();
+  const client = new TelegramClient(new StringSession(saved), apiId, apiHash, {
     connectionRetries: 5,
     // Plain TCP measured ~2x faster than WSS on GitHub runners, and parallel
     // chunk reads gain another ~2.5x on top of that. Set TELEGRAM_USE_WSS=true
@@ -355,6 +360,14 @@ async function connectBot(): Promise<TelegramClient> {
     requestRetries: 5,
     floodSleepThreshold: 120,
   });
+
+  if (saved) {
+    await client.connect();
+    if (await client.isUserAuthorized()) return client;
+    console.warn(
+      'TELEGRAM_BOT_SESSION is no longer valid; falling back to a fresh bot login',
+    );
+  }
 
   await client.start({
     botAuthToken: botToken,
