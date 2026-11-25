@@ -928,10 +928,18 @@ export class ContentGuardService {
     // behind hundreds of older rows. Once they are done, the oldest pending
     // rows fill the rest of the batch.
     const freshSince = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    // The API can only download ~19 MB. Larger files belong to the MTProto
+    // worker; picking them here wasted the small batch by re-marking them
+    // `too-large` on every run.
+    const maxMb = this.maxBytes / 1024 / 1024;
+    const smallEnough = {
+      OR: [{ fileSizeMb: null }, { fileSizeMb: { lte: maxMb } }],
+    };
     const freshLinks = await this.prisma.telegramCourseLink.findMany({
       where: {
         scanStatus: { in: ['pending', 'failed'] },
         createdAt: { gte: freshSince },
+        ...smallEnough,
       },
       orderBy: { createdAt: 'desc' },
       take: limit,
@@ -958,6 +966,7 @@ export class ContentGuardService {
               where: {
                 scanStatus: { in: ['pending', 'failed'] },
                 createdAt: { lt: freshSince },
+                ...smallEnough,
               },
               orderBy: { createdAt: 'asc' },
               take: olderRoom,
@@ -981,6 +990,7 @@ export class ContentGuardService {
       where: {
         scanStatus: { in: ['pending', 'failed'] },
         telegramFileId: { not: null },
+        ...smallEnough,
       },
       orderBy: { id: 'asc' },
       take: Math.max(1, limit - links.length),
