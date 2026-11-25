@@ -41,7 +41,12 @@ export async function classifyObvious(prisma: PrismaClient): Promise<number> {
         UPDATE "ResourceMedia"
         SET "scanStatus" = 'clean', "scanFindings" = NULL, "scannedAt" = now()
         WHERE "scanStatus" IN ('pending', 'failed', 'media-only')
-          AND lower(coalesce("fileName", '')) ~ ${media}
+          AND (
+            lower(coalesce("fileName", '')) ~ ${media}
+            -- Web-hosted attachments have no filename, only a kind. An image,
+            -- video or audio track still has no text page to carry an ad.
+            OR ("fileName" IS NULL AND "kind" IN ('image', 'video', 'audio'))
+          )
       `,
       prisma.$executeRaw`
         UPDATE "ResourceMedia"
