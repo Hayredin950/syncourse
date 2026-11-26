@@ -3589,13 +3589,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             .findMany({
               where: { ...settledWhere, channelMessageId: { not: null } },
               select: { slug: true },
-              // Rotate by announcement age. Refreshing a post keeps its
-              // original `channelPostedAt` and bumps `updatedAt`, so sorting
-              // by `updatedAt` pinned the same twenty rows to the top of every
-              // run and starved the rest of the archive. Live edits are still
-              // pushed immediately by the write paths that call
-              // `publishCourseToChannel` directly; this is the safety net.
-              orderBy: [{ channelPostedAt: { sort: 'asc', nulls: 'first' } }, { updatedAt: 'desc' }],
+              orderBy: { updatedAt: 'desc' },
               take: remaining,
             })
             .catch(() => [])
