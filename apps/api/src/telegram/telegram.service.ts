@@ -2773,10 +2773,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (this.indexUrlCache && now - this.indexUrlCache.at < 5 * 60 * 1000) {
       return this.indexUrlCache.url;
     }
-    // Neon occasionally drops the first query of a request. Retry instead of
-    // caching the failure: a null here silently builds a card without the A–Z
-    // row, and its hash then matches the old one, so the post is skipped.
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Neon occasionally drops the first query of a request (cold pooler). Retry
+    // instead of caching the failure: a null here silently builds a card
+    // without the A–Z row, and its hash then matches the old one, so the post
+    // is skipped.
+    for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const row = await this.prisma.channelPost.findUnique({
           where: { key: 'index' },
@@ -2787,7 +2788,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         this.indexUrlCache = { url, at: now };
         return url;
       } catch {
-        if (attempt < 2) await this.sleep(600 * (attempt + 1));
+        if (attempt < 3) await this.sleep(1000 * (attempt + 1));
       }
     }
     return null;
