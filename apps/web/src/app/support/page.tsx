@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, Mail, MessageCircle, Phone, Send } from "lucide-react";
 import { get, post } from "@/lib/api";
@@ -64,6 +64,8 @@ export default function SupportPage() {
   const [replyText, setReplyText] = useState("");
   const [replying, setReplying] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  // The deep link is honoured once, not on every refresh of the thread list.
+  const openedTicket = useRef<string | null>(null);
 
   const loadTickets = useCallback(() => {
     if (!token) {
@@ -88,9 +90,10 @@ export default function SupportPage() {
   useEffect(() => {
     if (!tickets || tickets.length === 0) return;
     const id = new URLSearchParams(window.location.search).get("ticket");
-    if (!id) return;
+    if (!id || openedTicket.current === id) return;
     const match = tickets.find((t) => t.id === id);
     if (!match) return;
+    openedTicket.current = id;
     setReplyFor(id);
     const el = document.getElementById(`ticket-${id}`);
     el?.scrollIntoView({ block: "start", behavior: "smooth" });
