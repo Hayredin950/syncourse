@@ -2629,7 +2629,9 @@ body:has(.sheet) button[aria-controls="assistant-dock"] { display: none; }
   .me-page .stats { margin: 12px 0 18px; border-radius: 14px; }
   .me-page .stat { padding: 12px 4px 10px; }
   .me-page .stat strong { font-size: 20px; }
-  .me-page .stat span { font-size: 7.5px; letter-spacing: .1em; }
+  /* 7.5px mono was the smallest label on the site; five columns still fit at
+     8.5px and the counters are now readable without leaning in. */
+  .me-page .stat span { font-size: 8.5px; letter-spacing: .04em; line-height: 1.2; }
   .me-page .profile-tabs { display: flex; overflow-x: auto; margin-bottom: 20px; scrollbar-width: none; }
   .me-page .profile-tabs::-webkit-scrollbar { display: none; }
   .me-page .profile-tabs .tab { flex: 0 0 auto; height: 48px; padding: 0 18px; font-size: 13px; }
@@ -2709,6 +2711,21 @@ body:has(.sheet) button[aria-controls="assistant-dock"] { display: none; }
 /* Premium reads on the same full-width page grid as everything else. */
 .premium-hero { padding: 44px 44px 40px; }
 .premium-hero__content { max-width: 780px; }
+/* The hero used 13px body copy and 11px feature captions under a 62px
+   headline — a hard jump from display to fine print. Raise the reading sizes
+   and loosen the headline tracking so the paragraph is not the smallest text
+   on a purchase page. */
+.premium-hero__content h1 { letter-spacing: -.035em; }
+.premium-hero__content p {
+  max-width: 520px;
+  font-size: 15px;
+  line-height: 1.65;
+  color: #cec6b8;
+}
+.premium-hero__features { gap: 26px; }
+.premium-hero__features strong { font-size: 13px; }
+.premium-hero__features span { font-size: 12px; line-height: 1.5; color: #b8afa4; }
+.plan-row small { font-size: 12px; }
 .method-grid { max-width: 980px; }
 .plans-layout { align-items: start; }
 @media (max-width: 899px) {

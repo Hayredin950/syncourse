@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useToast } from "@/lib/useToast";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Download, Loader2, Pencil, Plus, Search, Send, Star, Trash2, UserMinus, Users, X } from "lucide-react";
+import { Bookmark, Download, Heart, Loader2, Pencil, Plus, Search, Send, Star, Trash2, UserMinus, Users, X } from "lucide-react";
 import { del, get, patch, post } from "@/lib/api";
 import type { ActivityFeed, CircleDetail, CircleLite, CirclePost, CourseSummary } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
@@ -18,6 +18,42 @@ import { CoursePickerSheet } from "@/components/CoursePickerSheet";
 import { Toast } from "@/components/Toast";
 
 type Pane = "activity" | "circle";
+
+/** The four things the feed can report. Kept in one place so the circle wall
+    and the global feed cannot drift into different words for the same row. */
+const ACTIVITY_VERB: Record<string, string> = {
+  review: "reviewed",
+  download: "downloaded",
+  save: "saved",
+  like: "liked",
+};
+
+function ActivityRow({ item }: { item: ActivityFeed["items"][number] }) {
+  return (
+    <div className="feed-item">
+      <span className="icon-badge icon-badge--gray" style={{ width: 32, height: 32 }}>
+        {item.type === "review" ? (
+          <Star size={13} />
+        ) : item.type === "download" ? (
+          <Download size={13} />
+        ) : item.type === "save" ? (
+          <Bookmark size={13} />
+        ) : (
+          <Heart size={13} />
+        )}
+      </span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 12 }}>
+          <strong>{item.userName}</strong>{" "}
+          <span className="muted">{ACTIVITY_VERB[item.type] ?? "shared"} </span>
+          <Link href={`/courses/${item.course.slug}`} style={{ color: "hsl(var(--primary))", fontWeight: 600 }}>{item.course.title}</Link>
+        </div>
+        {item.body && <p className="muted" style={{ fontSize: 11, margin: "4px 0 0", lineHeight: 1.5 }}>“{item.body}”</p>}
+        <small className="muted mono" style={{ fontSize: 9 }}>{formatDate(item.createdAt)}</small>
+      </div>
+    </div>
+  );
+}
 
 export default function CirclesPage() {
   const { token } = useAuth();
@@ -336,7 +372,7 @@ function ActivityPane({ feed, token, onGoCircles }: { feed: ActivityFeed | null;
         <Users size={30} className="rating" style={{ marginBottom: 14 }} />
         <h3>Follow people to see what they are learning.</h3>
         <p className="muted" style={{ maxWidth: 380, margin: "0 auto 18px", fontSize: 12 }}>
-          Your activity feed fills in as your circle grows — the courses and reviews of the people you follow.
+          Your activity feed fills in as your circle grows — the courses people review, save and download.
         </p>
         <Link href="/auth?next=/circles" className="btn primary" style={{ display: "inline-block" }}>Sign in</Link>
       </div>
@@ -363,20 +399,7 @@ function ActivityPane({ feed, token, onGoCircles }: { feed: ActivityFeed | null;
         <h2 style={{ fontSize: 15 }}>From your circles · {feed.items.length}</h2>
       </div>
       {feed.items.map((item) => (
-        <div className="feed-item" key={item.type + item.id}>
-          <span className="icon-badge icon-badge--gray" style={{ width: 32, height: 32 }}>
-            {item.type === "review" ? <Star size={13} /> : <Download size={13} />}
-          </span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12 }}>
-              <strong>{item.userName}</strong>{" "}
-              <span className="muted">{item.type === "review" ? "reviewed" : "downloaded"} </span>
-              <Link href={`/courses/${item.course.slug}`} style={{ color: "hsl(var(--primary))", fontWeight: 600 }}>{item.course.title}</Link>
-            </div>
-            {item.body && <p className="muted" style={{ fontSize: 11, margin: "4px 0 0", lineHeight: 1.5 }}>“{item.body}”</p>}
-            <small className="muted mono" style={{ fontSize: 9 }}>{formatDate(item.createdAt)}</small>
-          </div>
-        </div>
+        <ActivityRow key={item.type + item.id} item={item} />
       ))}
     </div>
   );
@@ -636,25 +659,12 @@ function CirclePane({
         {circle.activity.length === 0 ? (
           <div className="empty-state">
             <div className="empty-icon">🌱</div>
-            <p>No activity yet — members&apos; reviews and downloads will show up here.</p>
+            <p>No activity yet — members&apos; reviews, saves and downloads will show up here.</p>
           </div>
         ) : (
           <div className="dark-panel feed">
             {circle.activity.map((item) => (
-              <div className="feed-item" key={item.type + item.id}>
-                <span className="icon-badge icon-badge--gray" style={{ width: 32, height: 32 }}>
-                  {item.type === "review" ? <Star size={13} /> : <Download size={13} />}
-                </span>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 12 }}>
-                    <strong>{item.userName}</strong>{" "}
-                    <span className="muted">{item.type === "review" ? "reviewed" : "downloaded"} </span>
-                    <Link href={`/courses/${item.course.slug}`} style={{ color: "hsl(var(--primary))", fontWeight: 600 }}>{item.course.title}</Link>
-                  </div>
-                  {item.body && <p className="muted" style={{ fontSize: 11, margin: "4px 0 0", lineHeight: 1.5 }}>“{item.body}”</p>}
-                  <small className="muted mono" style={{ fontSize: 9 }}>{formatDate(item.createdAt)}</small>
-                </div>
-              </div>
+              <ActivityRow key={item.type + item.id} item={item} />
             ))}
           </div>
         )}

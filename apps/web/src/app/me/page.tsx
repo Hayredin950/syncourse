@@ -559,10 +559,10 @@ export default function MePage() {
   const tabValues = tabs.map((t) => t.id);
 
   const privacyDefaults: { key: string; label: string; desc: string }[] = [
-    { key: "downloadHistory", label: "Download history", desc: "Courses you've downloaded" },
-    { key: "reviews", label: "Reviews", desc: "Your ratings and written reviews" },
-    { key: "watchlist", label: "Saved", desc: "Courses you've saved for later" },
-    { key: "likes", label: "Likes", desc: "Courses you've liked" },
+    { key: "downloadHistory", label: "Download history", desc: "Courses you've downloaded, shown in the activity feed" },
+    { key: "reviews", label: "Reviews", desc: "Ratings and written reviews, shown in the activity feed" },
+    { key: "watchlist", label: "Saved", desc: "Courses you've saved, shown in the activity feed" },
+    { key: "likes", label: "Likes", desc: "Courses you've liked, shown in the activity feed" },
   ];
 
   return (
@@ -771,7 +771,11 @@ export default function MePage() {
             ) : (
               <div className="empty-state">
                 <div className="empty-icon">🗺️</div>
-                <p>Paths you save will show up here — curated multi-course tracks that take you from zero to job-ready.</p>
+                <h3 style={{ margin: "0 0 6px" }}>No saved paths yet</h3>
+                <p>Paths stitch several courses into one order worth following. Save one and it waits here.</p>
+                <Link href="/paths" className="btn" style={{ marginTop: 14 }}>
+                  Browse learning paths
+                </Link>
               </div>
             )}
           </div>

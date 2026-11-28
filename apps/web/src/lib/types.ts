@@ -353,7 +353,7 @@ export interface CircleDetail extends CircleLite {
   members: CircleMemberRow[];
   posts: CirclePost[];
   activity: {
-    type: "review" | "download";
+    type: "review" | "download" | "save" | "like";
     id: string;
     userName: string;
     userAvatar: string | null;
@@ -433,7 +433,7 @@ export interface CollectionMembership {
 export interface ActivityFeed {
   followingCount: number;
   items: {
-    type: "review" | "download";
+    type: "review" | "download" | "save" | "like";
     id: string;
     userName: string;
     userAvatar: string | null;

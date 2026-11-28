@@ -114,8 +114,17 @@ export function TopNav() {
     const handler = (e: MouseEvent) => {
       if (meRef.current && !meRef.current.contains(e.target as Node)) setMeOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMeOpen(false);
+      meRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", handler);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [meOpen]);
   useEffect(() => setMeOpen(false), [pathname]);
   useEffect(() => {

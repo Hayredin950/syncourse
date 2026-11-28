@@ -177,7 +177,7 @@ export class CirclesService {
       if (joined) memberIds.forEach((id) => friendIds.add(id));
     }
 
-    const [reviews, downloads] = await Promise.all([
+    const [reviews, downloads, saves, likes] = await Promise.all([
       this.prisma.review.findMany({
         where: { userId: { in: memberIds }, parentId: null },
         orderBy: { createdAt: 'desc' },
@@ -191,6 +191,27 @@ export class CirclesService {
         where: { userId: { in: memberIds }, course: { deletedAt: null } },
         orderBy: { createdAt: 'desc' },
         distinct: ['userId', 'courseId'],
+        take: 15,
+        include: {
+          user: { select: { name: true, avatarUrl: true, username: true, privacy: true } },
+          course: { select: { id: true, title: true, slug: true, thumbnailUrl: true } },
+        },
+      }),
+      // Saved and liked rows are the visible half of the two remaining privacy
+      // switches on /me. Without them "Saved: Everyone" changed nothing, which
+      // is worse than not offering the switch.
+      this.prisma.savedCourse.findMany({
+        where: { userId: { in: memberIds } },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+        include: {
+          user: { select: { name: true, avatarUrl: true, username: true, privacy: true } },
+          course: { select: { id: true, title: true, slug: true, thumbnailUrl: true } },
+        },
+      }),
+      this.prisma.likedCourse.findMany({
+        where: { userId: { in: memberIds } },
+        orderBy: { createdAt: 'desc' },
         take: 15,
         include: {
           user: { select: { name: true, avatarUrl: true, username: true, privacy: true } },
@@ -222,6 +243,28 @@ export class CirclesService {
           username: d.user!.username,
           course: d.course,
           createdAt: d.createdAt,
+        })),
+      ...saves
+        .filter((s) => this.canSeeActivity(s.userId, s.user.privacy, 'watchlist', friendIds))
+        .map((s) => ({
+          type: 'save' as const,
+          id: `${s.userId}:${s.courseId}`,
+          userName: s.user.name,
+          userAvatar: s.user.avatarUrl,
+          username: s.user.username,
+          course: s.course,
+          createdAt: s.createdAt,
+        })),
+      ...likes
+        .filter((l) => this.canSeeActivity(l.userId, l.user.privacy, 'likes', friendIds))
+        .map((l) => ({
+          type: 'like' as const,
+          id: `${l.userId}:${l.courseId}`,
+          userName: l.user.name,
+          userAvatar: l.user.avatarUrl,
+          username: l.user.username,
+          course: l.course,
+          createdAt: l.createdAt,
         })),
     ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
@@ -281,7 +324,7 @@ export class CirclesService {
     const friendIds = new Set<string>(ids);
     friendIds.add(userId);
 
-    const [reviews, downloads] = await Promise.all([
+    const [reviews, downloads, saves, likes] = await Promise.all([
       this.prisma.review.findMany({
         where: { userId: { in: [...ids] }, parentId: null },
         orderBy: { createdAt: 'desc' },
@@ -295,6 +338,24 @@ export class CirclesService {
         where: { userId: { in: [...ids] }, course: { deletedAt: null } },
         orderBy: { createdAt: 'desc' },
         distinct: ['userId', 'courseId'],
+        take: 25,
+        include: {
+          user: { select: { name: true, avatarUrl: true, username: true, privacy: true } },
+          course: { select: { id: true, title: true, slug: true, thumbnailUrl: true } },
+        },
+      }),
+      this.prisma.savedCourse.findMany({
+        where: { userId: { in: [...ids] } },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+        include: {
+          user: { select: { name: true, avatarUrl: true, username: true, privacy: true } },
+          course: { select: { id: true, title: true, slug: true, thumbnailUrl: true } },
+        },
+      }),
+      this.prisma.likedCourse.findMany({
+        where: { userId: { in: [...ids] } },
+        orderBy: { createdAt: 'desc' },
         take: 25,
         include: {
           user: { select: { name: true, avatarUrl: true, username: true, privacy: true } },
@@ -326,6 +387,28 @@ export class CirclesService {
           username: d.user!.username,
           course: d.course,
           createdAt: d.createdAt,
+        })),
+      ...saves
+        .filter((s) => this.canSeeActivity(s.userId, s.user.privacy, 'watchlist', friendIds))
+        .map((s) => ({
+          type: 'save' as const,
+          id: `${s.userId}:${s.courseId}`,
+          userName: s.user.name,
+          userAvatar: s.user.avatarUrl,
+          username: s.user.username,
+          course: s.course,
+          createdAt: s.createdAt,
+        })),
+      ...likes
+        .filter((l) => this.canSeeActivity(l.userId, l.user.privacy, 'likes', friendIds))
+        .map((l) => ({
+          type: 'like' as const,
+          id: `${l.userId}:${l.courseId}`,
+          userName: l.user.name,
+          userAvatar: l.user.avatarUrl,
+          username: l.user.username,
+          course: l.course,
+          createdAt: l.createdAt,
         })),
     ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 

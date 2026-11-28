@@ -2078,7 +2078,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             type: 'support_reply',
             title: 'Support replied',
             body: body.length > 240 ? `${body.slice(0, 237)}…` : body,
-            deepLink: '/support',
+            deepLink: `/support?ticket=${ticket.id}`,
           },
         })
         .catch(() => undefined);

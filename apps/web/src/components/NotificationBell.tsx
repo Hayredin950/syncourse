@@ -105,14 +105,21 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
     const onClick = (e: MouseEvent) => {
       if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
     const reposition = () => place();
     document.addEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
     window.addEventListener("resize", reposition);
     // Capture phase catches the page scroller as well as inner panes.
     window.addEventListener("scroll", reposition, true);
     window.visualViewport?.addEventListener("resize", reposition);
     return () => {
       document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
       window.visualViewport?.removeEventListener("resize", reposition);

@@ -125,8 +125,8 @@ export class SupportService {
   async addUserMessage(ticketId: string, body: string, authorName?: string | null) {
     const text = body?.trim();
     if (!text) throw new BadRequestException('Write a message first');
-    await this.requireTicket(ticketId);
-    return this.prisma.supportTicket.update({
+    const ticket = await this.requireTicket(ticketId);
+    const updated = await this.prisma.supportTicket.update({
       where: { id: ticketId },
       data: {
         // A follow-up puts the ticket back in the operator's queue.
@@ -136,6 +136,10 @@ export class SupportService {
       },
       include: { messages: { orderBy: { createdAt: 'asc' } } },
     });
+    // The ticket reappears in the inbox, but an operator who is not watching
+    // the console would never know. Ping them the same way a new ticket does.
+    await this.alertAdmins(ticket, text, '🔔 <b>Support follow-up</b>');
+    return updated;
   }
 
   /** Append the operator's answer and mark the ticket answered. */
@@ -302,11 +306,19 @@ export class SupportService {
   }
 
   private async requireTicket(ticketId: string) {
-    const exists = await this.prisma.supportTicket.findUnique({
+    const ticket = await this.prisma.supportTicket.findUnique({
       where: { id: ticketId },
-      select: { id: true },
+      select: {
+        id: true,
+        name: true,
+        telegramId: true,
+        telegramUsername: true,
+        contactEmail: true,
+        subject: true,
+      },
     });
-    if (!exists) throw new NotFoundException('Ticket not found');
+    if (!ticket) throw new NotFoundException('Ticket not found');
+    return ticket;
   }
 
   /**
@@ -324,6 +336,7 @@ export class SupportService {
       subject: string | null;
     },
     body: string,
+    heading = '🆘 <b>New support ticket</b>',
   ): Promise<void> {
     const token = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
     const admins = (process.env.TELEGRAM_ADMIN_IDS ?? '')
@@ -343,7 +356,7 @@ export class SupportService {
         .join(' · ') || 'Unknown sender';
 
     const text = [
-      '🆘 <b>New support ticket</b>',
+      heading,
       `#<code>${ticket.id}</code>`,
       `<b>From:</b> ${escapeHtml(from)}`,
       `<b>Subject:</b> ${escapeHtml(ticket.subject ?? 'Support request')}`,
