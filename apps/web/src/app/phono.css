@@ -1183,7 +1183,12 @@ select.badge option, .toolbar-select option { background: #1a1815; color: #f5f2e
    A step up plus a little tracking makes the masked value legible without
    turning the field into a different control. */
 .form-input[type="password"], .auth-input input[type="password"] { font-size: 18px; letter-spacing: .16em; }
-.form-input[type="password"]::placeholder { font-size: 14px; letter-spacing: 0; }
+/* The wide tracking belongs to the dots, not to the hint inside the field.
+   Without the second selector the auth placeholder inherited 18px + .16em and
+   clipped to "Password (min 8 charact…". */
+.form-input[type="password"]::placeholder,
+.auth-input input[type="password"]::placeholder { font-size: 14px; letter-spacing: 0; }
+.auth-input input { font-size: 14.5px; }
 .form-input::placeholder, .auth-input input::placeholder { color: rgba(184,175,164,.55); }
 .form-input:focus, .auth-input input:focus { border-color: rgba(232,161,58,.65); background: #161513; }
 textarea.form-input { padding: 12px 16px; min-height: 110px; resize: vertical; }
@@ -2509,16 +2514,23 @@ body:has(.sheet) button[aria-controls="assistant-dock"] { display: none; }
   cursor: pointer;
 }
 .auth-link:hover { color: #f5f2ea; }
+/* Sentence case, not a mono uppercase whisper. The old treatment set 10.5px
+   with .1em tracking, so the last line of the page was the hardest thing on it
+   to read. It is supporting copy, not a label. */
 .auth-tagline {
-  max-width: 360px;
+  max-width: 380px;
   margin: 0;
-  color: #8f877d;
-  font-family: var(--app-font-mono);
-  font-size: 10.5px;
-  letter-spacing: .1em;
-  line-height: 1.7;
+  color: #a49b90;
+  font-size: 12.5px;
+  letter-spacing: 0;
+  line-height: 1.6;
   text-align: center;
-  text-transform: uppercase;
+}
+.auth-hint {
+  margin: -4px 0 0;
+  color: #8f877d;
+  font-size: 11.5px;
+  line-height: 1.45;
 }
 @media (max-width: 899px) {
   .auth-top { padding: 18px 18px; }

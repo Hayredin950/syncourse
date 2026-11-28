@@ -368,7 +368,7 @@ function AuthInner() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 type={showPassword ? "text" : "password"}
-                placeholder="Password (min 8 characters)"
+                placeholder="Password"
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
                 aria-label="Password"
                 style={{ paddingRight: 42 }}
@@ -382,6 +382,9 @@ function AuthInner() {
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
+            {mode === "register" && (
+              <p className="auth-hint">At least 8 characters.</p>
+            )}
 
             {mode === "login" && (
               <div style={{ textAlign: "right", marginTop: -4 }}>
@@ -551,7 +554,7 @@ function AuthInner() {
                     onChange={(e) => setNewPassword(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && newPassword.length >= 8 && !resetBusy && void saveNewPassword()}
                     type={showPassword ? "text" : "password"}
-                    placeholder="New password (min 8 characters)"
+                    placeholder="New password"
                     autoComplete="new-password"
                     style={{ paddingRight: 42 }}
                     autoFocus
@@ -565,6 +568,7 @@ function AuthInner() {
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
+                <p className="auth-hint">At least 8 characters.</p>
               </>
             )}
 
