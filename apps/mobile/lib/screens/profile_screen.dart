@@ -733,6 +733,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onTap: () => Navigator.pushNamed(context, '/recommendations'),
           ),
           _Row(
+            icon: Icons.menu_book_outlined,
+            title: 'Books',
+            subtitle: 'Open-licensed and public-domain titles by shelf',
+            onTap: () => Navigator.pushNamed(context, '/books'),
+          ),
+          _Row(
+            icon: Icons.school_outlined,
+            title: 'Ethiopian study material',
+            subtitle: 'Notes, slides and exams grouped by year',
+            onTap: () => Navigator.pushNamed(context, '/ethiopian'),
+          ),
+          _Row(
+            icon: Icons.new_releases_outlined,
+            title: "What's new",
+            subtitle: 'Product changes and fixes, newest first',
+            onTap: () => Navigator.pushNamed(context, '/updates'),
+          ),
+          _Row(
             icon: Icons.alt_route,
             title: 'Learning paths',
             subtitle: 'Curated multi-course tracks in a sensible order',

@@ -1047,3 +1047,28 @@ class CircleDetail {
                 (e) => CirclePost.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
 }
+
+/// One branch of `GET /categories/tree`.
+///
+/// The website's book and Ethiopian shelves are roots in this tree, so the app
+/// renders the same taxonomy instead of inventing a second one. `resourceCount`
+/// and `courseCount` are whole-subtree totals from the server.
+class CategoryNode {
+  final String id, name, slug;
+  final String? icon, coverImage, parentId;
+  final int courseCount, resourceCount;
+  final List<CategoryNode> children;
+
+  CategoryNode.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as String? ?? j['slug'] as String? ?? '',
+        name = j['name'] as String? ?? '',
+        slug = j['slug'] as String? ?? '',
+        icon = j['icon'] as String?,
+        coverImage = j['coverImage'] as String?,
+        parentId = j['parentId'] as String?,
+        courseCount = (j['courseCount'] as num?)?.toInt() ?? 0,
+        resourceCount = (j['resourceCount'] as num?)?.toInt() ?? 0,
+        children = ((j['children'] as List?) ?? [])
+            .map((e) => CategoryNode.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+}

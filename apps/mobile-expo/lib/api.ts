@@ -2,8 +2,19 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type {
   ActivityFeed,
   AppVersion,
+  AssistantAnswer,
+  AssistantStatus,
   Category,
+  CategoryNode,
   CheckoutResult,
+  MyCertificate,
+  PremiumPerks,
+  ReceiptRow,
+  ReleaseNote,
+  SupportSettings,
+  SupportTicket,
+  UpdatesFeed,
+  VerifiedCertificate,
   CircleDetail,
   CircleLite,
   CollectionMembership,
@@ -197,6 +208,13 @@ export const resendVerification = (email: string) =>
 
 export const googleExchange = (code: string, redirectUri: string) =>
   post<{ accessToken: string }>("/auth/google/exchange", { code, redirectUri });
+
+/** Which external doors this deployment can open. The UI hides the rest. */
+export const authProviders = () => get<{ google: boolean; github: boolean }>("/auth/providers");
+
+/** Detach an external identity. The account keeps its password or other door. */
+export const unlinkGithub = () => post("/users/me/unlink-github");
+export const unlinkGoogle = () => post("/users/me/unlink-google");
 
 export const logout = () => setToken(null);
 
@@ -443,3 +461,61 @@ export const legalDocuments = (type?: string) =>
 export const pendingLegal = () => get<LegalStatus>("/legal/pending");
 export const acceptLegal = (types: string[]) =>
   post<LegalStatus>("/legal/accept", { types, source: "mobile" });
+
+// --- shelves (books / Ethiopian study material) ----------------------------
+/**
+ * The whole category tree in one request. Books and Ethiopian material are
+ * shelves inside it, so the app does not need a second taxonomy of its own —
+ * `books` and `ethiopian` are the roots, and every child links into the same
+ * resource library with a category filter.
+ */
+export const categoryTree = () => get<CategoryNode[]>("/categories/tree");
+
+// --- release notes ---------------------------------------------------------
+/** The public "What's new" feed, written from the admin console. */
+export const updates = (limit = 20) => get<UpdatesFeed>(`/updates?limit=${limit}`);
+
+// --- certificates ----------------------------------------------------------
+export const myCertificates = () => get<MyCertificate[]>("/certificates/me");
+export const certificate = (serial: string) =>
+  get<VerifiedCertificate>(`/certificates/${encodeURIComponent(serial)}`);
+export const certificatePdfUrl = (serial: string) =>
+  `${API_URL}/api/certificates/${encodeURIComponent(serial)}/pdf`;
+
+// --- recommendations -------------------------------------------------------
+export const forYou = (limit = 24) =>
+  get<{ source: string; courses: CourseSummary[] }>(`/recommendations/for-you?limit=${limit}`);
+export const forYear = (limit = 10) =>
+  get<{ source: string; courses: CourseSummary[] }>(`/recommendations/for-year?limit=${limit}`);
+
+// --- support ---------------------------------------------------------------
+export const supportSettings = () => get<SupportSettings>("/support/settings");
+export const mySupportTickets = () => get<SupportTicket[]>("/support/tickets");
+export const supportTicket = (id: string) => get<SupportTicket>(`/support/tickets/${id}`);
+export const createSupportTicket = (input: {
+  message: string;
+  subject?: string;
+  name?: string;
+  email?: string;
+}) => post<{ id: string; status: string }>("/support/tickets", input);
+export const replySupportTicket = (id: string, message: string) =>
+  post<SupportTicket>(`/support/tickets/${id}/messages`, { message });
+
+// --- assistant -------------------------------------------------------------
+export const assistantStatus = () => get<AssistantStatus>("/assistant/status");
+export const askAssistant = (input: {
+  question: string;
+  courseSlug?: string;
+  history?: { role: "user" | "assistant"; content: string }[];
+}) => post<AssistantAnswer>("/assistant/ask", input);
+
+// --- premium account extras ------------------------------------------------
+export const receipts = () => get<ReceiptRow[]>("/payments/receipts");
+export const receiptPdfUrl = (id: string) => `${API_URL}/api/payments/receipts/${id}/pdf`;
+export const perks = () => get<PremiumPerks>("/payments/perks");
+export const redeemCode = (code: string) =>
+  post<{ redeemed: boolean; already: boolean; planExpiresAt: string }>("/payments/redeem", { code });
+
+// --- publishers ------------------------------------------------------------
+/** A publisher page is the organization record under another name. */
+export const publisherDetail = (slug: string) => organizationDetail(slug);

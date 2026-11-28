@@ -232,6 +232,15 @@ class Api {
         .toList();
   }
 
+  /// The whole category tree in one request. Books and Ethiopian material are
+  /// roots in it, so the shelves share the website's taxonomy.
+  static Future<List<CategoryNode>> categoryTree() async {
+    final d = await get('/categories/tree');
+    return ((d as List?) ?? [])
+        .map((e) => CategoryNode.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
   static Future<List<LecturerRow>> lecturers() async {
     final d = await get('/lecturers');
     return ((d as List?) ?? [])

@@ -26,7 +26,17 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { icon: "albums-outline", label: "My lists", href: "/lists", hint: "Collections you keep" },
       { icon: "cloud-download-outline", label: "Downloads", href: "/downloads", hint: "Everything you have taken" },
       { icon: "git-branch-outline", label: "Learning paths", href: "/paths", hint: "Courses in a sensible order" },
+      { icon: "ribbon-outline", label: "Certificates", href: "/certificates", hint: "Issue and verify completions" },
       { icon: "stats-chart-outline", label: "Your stats", href: "/stats", hint: "What you have actually done" },
+    ],
+  },
+  {
+    title: "Discover",
+    rows: [
+      { icon: "sparkles-outline", label: "For you", href: "/recommendations", hint: "Picked from your activity" },
+      { icon: "book-outline", label: "Books", href: "/books", hint: "Open-licensed and public-domain titles" },
+      { icon: "school-outline", label: "Ethiopian study material", href: "/ethiopian", hint: "Notes, slides and exams by year" },
+      { icon: "chatbubble-ellipses-outline", label: "Assistant", href: "/assistant", hint: "Ask about a course or a file" },
     ],
   },
   {
@@ -34,13 +44,15 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     rows: [
       { icon: "people-outline", label: "Circles", href: "/circles", hint: "Groups and what they are reading" },
       { icon: "document-text-outline", label: "Resources", href: "/browse?tab=resources", hint: "Cheat-sheets, roadmaps, notes" },
-      { icon: "sparkles-outline", label: "What's new", href: "/changelog", hint: "Every release, newest first" },
+      { icon: "sparkles-outline", label: "What's new", href: "/updates", hint: "Every release, newest first" },
+      { icon: "phone-portrait-outline", label: "Download the app", href: "/download", hint: "Android, Windows, Linux and macOS" },
+      { icon: "help-buoy-outline", label: "Support", href: "/support", hint: "Talk to a person" },
     ],
   },
   {
     title: "Account",
     rows: [
-      { icon: "ribbon-outline", label: "Subscription", href: "/premium" },
+      { icon: "ribbon-outline", label: "Subscription", href: "/subscription", hint: "Plan, receipts and gift codes" },
       { icon: "notifications-outline", label: "Notifications", href: "/notifications" },
       { icon: "settings-outline", label: "Settings", href: "/settings" },
     ],

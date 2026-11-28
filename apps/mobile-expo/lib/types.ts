@@ -14,6 +14,7 @@ export interface CourseSummary {
   downloadCount: number;
   isPremium: boolean;
   isNew?: boolean;
+  publishedAt?: string;
   rank?: number;
   contentType?: string;
   /** First credit only; `lecturerNames` carries every teacher. */
@@ -167,6 +168,7 @@ export interface UserProfile {
   telegramUsername: string | null;
   memberSince: string;
   hasGoogle?: boolean;
+  hasGithub?: boolean;
   hasPassword?: boolean;
   settings?: { autoplayNext?: boolean; previewAutoplay?: boolean } | null;
   privacy?: Record<string, string> | null;
@@ -666,4 +668,142 @@ export function mediaTitle(
   const cap = item.caption?.trim();
   if (cap) return cap;
   return fallback;
+}
+
+// ---------------------------------------------------------------------------
+// Parity additions: shelves, release notes, certificates, support, assistant,
+// receipts and perks. These mirror the shapes the website renders so both
+// clients describe the same record.
+// ---------------------------------------------------------------------------
+
+/** One branch of `GET /categories/tree` — courses and resources on one shelf. */
+export interface CategoryNode {
+  id: string;
+  name: string;
+  slug: string;
+  icon: string;
+  coverImage: string | null;
+  parentId: string | null;
+  courseCount: number;
+  resourceCount: number;
+  children: CategoryNode[];
+}
+
+export interface ReleaseNote {
+  id: string;
+  version: string;
+  title: string;
+  body: string;
+  published: boolean;
+  publishedAt: string;
+  createdAt: string;
+}
+
+export interface UpdatesFeed {
+  latest: { id: string; version: string; title: string; publishedAt: string } | null;
+  updates: ReleaseNote[];
+}
+
+export interface VerifiedCertificate {
+  valid: boolean;
+  serial: string;
+  issuedAt: string;
+  learnerName: string;
+  courseTitle: string;
+  courseSlug: string;
+  unitLabel: "lesson" | "module";
+  thumbnailUrl: string | null;
+}
+
+export interface MyCertificate {
+  id: string;
+  serial: string;
+  issuedAt: string;
+  courseTitle: string;
+  courseSlug: string;
+  unitLabel: "lesson" | "module";
+  thumbnailUrl: string | null;
+}
+
+export interface SupportSettings {
+  email: string;
+  telegram: string | null;
+  groupUrl: string | null;
+  phone: string | null;
+  whatsapp: string | null;
+  hours: string | null;
+  note: string | null;
+}
+
+export interface SupportTicketMessage {
+  id: string;
+  direction: string;
+  body: string;
+  authorName: string | null;
+  createdAt: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  subject: string;
+  status: string;
+  createdAt: string;
+  lastMessageAt: string;
+  messages: SupportTicketMessage[];
+}
+
+export interface AssistantCitation {
+  title: string;
+  courseTitle?: string | null;
+  courseSlug?: string | null;
+  lessonTitle?: string | null;
+  snippet?: string | null;
+}
+
+export interface AssistantAnswer {
+  answer: string;
+  scope: "catalogue" | "product";
+  mode: "llm" | "extractive";
+  provider: string | null;
+  model: string | null;
+  notice: string | null;
+  citations: AssistantCitation[];
+  courses: Array<{
+    id: string;
+    title: string;
+    slug: string;
+    level: string;
+    ratingAvg: number;
+    isPremium: boolean;
+    locked: boolean;
+  }>;
+  premiumActive: boolean;
+}
+
+export interface AssistantStatus {
+  enabled?: boolean;
+  dailyCap: { anonymous: number; member: number; premium: number };
+  viewer?: { premium: boolean; cap: number; used: number; remaining: number };
+}
+
+export interface ReceiptRow {
+  id: string;
+  planName: string;
+  amount: number;
+  currency: string;
+  method: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  reference: string | null;
+  createdAt: string;
+  number: string;
+}
+
+export interface PremiumPerks {
+  premiumActive: boolean;
+  planExpiresAt: string | null;
+  telegramRoomUrl: string | null;
+  supportEmail: string | null;
+  aiQuota: { free: number; premium: number };
+  perks: { id: string; label: string; detail: string }[];
 }

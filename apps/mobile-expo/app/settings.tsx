@@ -271,6 +271,16 @@ export default function SettingsScreen() {
     onError: (e) => say((e as Error).message || "Could not change password", true),
   });
 
+  const unlinkMut = useMutation({
+    mutationFn: (provider: "github" | "google") =>
+      provider === "github" ? api.unlinkGithub() : api.unlinkGoogle(),
+    onSuccess: (_d, provider) => {
+      say(`${provider === "github" ? "GitHub" : "Google"} unlinked`);
+      queryClient.invalidateQueries({ queryKey: ["me"] });
+    },
+    onError: (e) => say((e as Error).message || "Could not unlink that account", true),
+  });
+
   if (isLoading) return <SkProfile rows={6} />;
 
   /* "Sign in to manage your settings" was the answer to every failure, including
@@ -447,6 +457,60 @@ export default function SettingsScreen() {
               />
             </View>
           ))}
+        </Section>
+
+        <Section title="Sign-in methods">
+          <View style={styles.linkedRow}>
+            <Ionicons
+              name={profile.hasGoogle ? "checkmark-circle" : "ellipse-outline"}
+              size={15}
+              color={profile.hasGoogle ? colors.success : colors.dim}
+            />
+            <Text style={styles.linkedText}>Google</Text>
+            <Text style={styles.providerState}>{profile.hasGoogle ? "Linked" : "Not linked"}</Text>
+            {profile.hasGoogle && (
+              <Press
+                style={styles.unlinkBtn}
+                disabled={unlinkMut.isPending}
+                onPress={() => unlinkMut.mutate("google")}
+                accessibilityLabel="Unlink Google"
+              >
+                <Text style={styles.unlinkText}>Unlink</Text>
+              </Press>
+            )}
+          </View>
+          <View style={styles.rule} />
+          <View style={styles.linkedRow}>
+            <Ionicons
+              name={profile.hasGithub ? "checkmark-circle" : "ellipse-outline"}
+              size={15}
+              color={profile.hasGithub ? colors.success : colors.dim}
+            />
+            <Text style={styles.linkedText}>GitHub</Text>
+            <Text style={styles.providerState}>
+              {profile.hasGithub ? "Linked" : "Sign in with GitHub once to link"}
+            </Text>
+            {profile.hasGithub && (
+              <Press
+                style={styles.unlinkBtn}
+                disabled={unlinkMut.isPending}
+                onPress={() => unlinkMut.mutate("github")}
+                accessibilityLabel="Unlink GitHub"
+              >
+                <Text style={styles.unlinkText}>Unlink</Text>
+              </Press>
+            )}
+          </View>
+          <View style={styles.rule} />
+          <View style={styles.linkedRow}>
+            <Ionicons
+              name={profile.hasPassword ? "checkmark-circle" : "ellipse-outline"}
+              size={15}
+              color={profile.hasPassword ? colors.success : colors.dim}
+            />
+            <Text style={styles.linkedText}>Password</Text>
+            <Text style={styles.providerState}>{profile.hasPassword ? "Set" : "Not set"}</Text>
+          </View>
         </Section>
 
         <Section title="Password">
@@ -752,6 +816,15 @@ const styles = StyleSheet.create({
   primaryLabel: { color: colors.onAccent, fontSize: 13.5, fontWeight: "800" },
   linkedRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   linkedText: { color: colors.text, fontSize: 13, fontWeight: "700" },
+  providerState: { color: colors.dim, fontSize: 11, flex: 1 },
+  unlinkBtn: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  unlinkText: { color: colors.muted, fontSize: 11, fontWeight: "700" },
   row: { flexDirection: "row", alignItems: "center", gap: 11, minHeight: 52, paddingVertical: 4 },
   rowTitle: { color: colors.text, fontSize: 13.5, fontWeight: "700" },
   needsAccept: { color: colors.accent, fontSize: 12, fontWeight: "700" },

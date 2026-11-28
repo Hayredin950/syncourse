@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import React, { useState } from "react";
@@ -63,6 +64,10 @@ export default function AuthScreen() {
   /* Shared `busy` with the form before, so the submit button reported the
      browser's progress as its own. */
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [githubBusy, setGithubBusy] = useState(false);
+  // GitHub is only offered when the deployment has both OAuth credentials. The
+  // endpoint is public, so a failure here simply hides the second button.
+  const providers = useQuery({ queryKey: ["auth", "providers"], queryFn: api.authProviders, retry: 0 });
   // Password recovery. Steps through email -> 6-digit code -> new password.
   // A code rather than a magic link: on a phone the link usually lands in spam,
   // and bouncing out to a browser mid-signup loses the app context entirely.
@@ -115,6 +120,32 @@ export default function AuthScreen() {
       setError(e instanceof Error ? e.message : "Google sign-in failed");
     } finally {
       setGoogleBusy(false);
+    }
+  };
+
+  const startGithub = async () => {
+    setError(null);
+    setGithubBusy(true);
+    try {
+      // Same shape as Google: GitHub redirects to the API's registered https
+      // callback, which bounces back to the app scheme with `?token=…`.
+      const result = await WebBrowser.openAuthSessionAsync(
+        `${api.API_URL}/api/auth/github?redirect=${encodeURIComponent(RETURN_URL)}`,
+        RETURN_URL,
+      );
+      if (result.type !== "success") return;
+      const token = /[?&]token=([^&#]+)/.exec(result.url)?.[1];
+      if (!token) {
+        setError("GitHub sent us back without a token — please try again.");
+        return;
+      }
+      await api.setToken(decodeURIComponent(token));
+      await refresh();
+      router.replace("/");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "GitHub sign-in failed");
+    } finally {
+      setGithubBusy(false);
     }
   };
 
@@ -560,6 +591,20 @@ export default function AuthScreen() {
                 {googleBusy ? "Waiting for Google…" : "Continue with Google"}
               </Text>
             </Press>
+
+            {providers.data?.github && (
+              <Press
+                style={styles.googleBtn}
+                disabled={githubBusy}
+                onPress={startGithub}
+                accessibilityLabel="Continue with GitHub"
+              >
+                <Ionicons name="logo-github" size={17} color={colors.text} />
+                <Text style={styles.googleLabel}>
+                  {githubBusy ? "Waiting for GitHub…" : "Continue with GitHub"}
+                </Text>
+              </Press>
+            )}
 
             {mode === "register" && (
               <View style={styles.legal}>

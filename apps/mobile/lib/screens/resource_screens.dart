@@ -11,7 +11,18 @@ import '../widgets/ui.dart';
 /// The resource library — cheat-sheets, roadmaps and notes, split from Browse
 /// exactly as the web does. Filters stay on the sheet; results are a grid.
 class ResourcesScreen extends StatefulWidget {
-  const ResourcesScreen({super.key});
+  const ResourcesScreen({
+    super.key,
+    this.initialType,
+    this.initialCategory,
+    this.initialCategoryName,
+  });
+
+  /// A shelf links straight into a filtered library — `/resources?category=…`
+  /// on the web, and the same thing through route arguments here.
+  final String? initialType;
+  final String? initialCategory;
+  final String? initialCategoryName;
 
   @override
   State<ResourcesScreen> createState() => _ResourcesScreenState();
@@ -21,6 +32,7 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
   final _search = TextEditingController();
   Timer? _debounce;
   String _type = '';
+  String _category = '';
   String _sort = 'newest';
   String _query = '';
   ResourceList? _data;
@@ -30,6 +42,8 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
   @override
   void initState() {
     super.initState();
+    _type = widget.initialType ?? '';
+    _category = widget.initialCategory ?? '';
     _load();
   }
 
@@ -41,6 +55,7 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
     try {
       final data = await Api.resources(
         type: _type.isEmpty ? null : _type,
+        category: _category.isEmpty ? null : _category,
         sort: _sort,
         query: _query.isEmpty ? null : _query,
         limit: 60,
@@ -153,6 +168,21 @@ class _ResourcesScreenState extends State<ResourcesScreen> {
                           label: '${t.label}'
                               '${t.value.isNotEmpty && (data?.counts[t.value] ?? 0) > 0 ? ' ${data!.counts[t.value]}' : ''}',
                           active: _type == t.value,
+                        ),
+                      ),
+                    ),
+                  if (_category.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 7),
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() => _category = '');
+                          _load();
+                        },
+                        child: _Chip(
+                          label: widget.initialCategoryName ?? _category,
+                          active: true,
+                          icon: Icons.close,
                         ),
                       ),
                     ),

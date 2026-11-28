@@ -94,6 +94,17 @@ export default function RootLayout() {
             <Stack.Screen name="settings" options={{ title: "Settings" }} />
             <Stack.Screen name="stats" options={{ title: "Your stats" }} />
             <Stack.Screen name="changelog" options={{ title: "What's new" }} />
+            <Stack.Screen name="updates" options={{ title: "What's new" }} />
+            <Stack.Screen name="books" options={{ title: "Books" }} />
+            <Stack.Screen name="ethiopian" options={{ title: "Ethiopian study material" }} />
+            <Stack.Screen name="recommendations" options={{ title: "For you" }} />
+            <Stack.Screen name="support" options={{ title: "Support" }} />
+            <Stack.Screen name="assistant" options={{ title: "Assistant" }} />
+            <Stack.Screen name="download" options={{ title: "Download the app" }} />
+            <Stack.Screen name="certificates/index" options={{ title: "Certificates" }} />
+            <Stack.Screen name="certificates/[serial]" options={{ title: "Certificate", headerBackTitle: "Back" }} />
+            <Stack.Screen name="publishers/[slug]" options={{ title: "Publisher", headerBackTitle: "Back" }} />
+            <Stack.Screen name="subscription" options={{ title: "Subscription" }} />
           </Stack>
           <UpdateBanner />
           <LegalConsent />

@@ -30,6 +30,8 @@ import 'screens/profile_screen.dart';
 import 'screens/recommendations_screen.dart';
 import 'screens/resource_screens.dart';
 import 'screens/search_screen.dart';
+import 'screens/shelf_screens.dart';
+import 'screens/updates_screen.dart';
 import 'theme.dart';
 import 'widgets/desktop_shell.dart';
 
@@ -125,7 +127,7 @@ class _SynCourseAppState extends State<SynCourseApp> {
     _navigator.currentState?.pushNamedAndRemoveUntil('/', (route) => false);
     await _loadMe();
     _messenger.currentState?.showSnackBar(
-      const SnackBar(content: Text('Signed in with Google')),
+      const SnackBar(content: Text('Signed in')),
     );
   }
 
@@ -207,9 +209,11 @@ class _SynCourseAppState extends State<SynCourseApp> {
         '/me': (_) => const ProfileScreen(),
         '/premium': (_) => const PremiumScreen(),
         '/circles': (_) => const CirclesScreen(),
-        '/resources': (_) => const ResourcesScreen(),
         '/paths': (_) => const PathsScreen(),
         '/recommendations': (_) => const RecommendationsScreen(),
+        '/books': (_) => const BooksScreen(),
+        '/ethiopian': (_) => const EthiopianScreen(),
+        '/updates': (_) => const UpdatesScreen(),
         '/lecturers': (_) => const LecturersScreen(),
         '/organizations': (_) => const OrganizationsScreen(),
         '/download': (_) => const DownloadScreen(),
@@ -241,6 +245,18 @@ class _SynCourseAppState extends State<SynCourseApp> {
             settings: settings,
           );
         }
+        if (name == '/resources') {
+          final args = settings.arguments;
+          final map = args is Map ? args : const {};
+          return MaterialPageRoute(
+            builder: (_) => ResourcesScreen(
+              initialType: map['type'] as String?,
+              initialCategory: map['category'] as String?,
+              initialCategoryName: map['categoryName'] as String?,
+            ),
+            settings: settings,
+          );
+        }
         if (name.startsWith('/resources/')) {
           return MaterialPageRoute(
             builder: (_) => ResourceDetailScreen(
@@ -259,6 +275,13 @@ class _SynCourseAppState extends State<SynCourseApp> {
           return MaterialPageRoute(
             builder: (_) => LecturerDetailScreen(
                 slug: name.substring('/lecturers/'.length)),
+            settings: settings,
+          );
+        }
+        if (name.startsWith('/publishers/')) {
+          return MaterialPageRoute(
+            builder: (_) => OrganizationDetailScreen(
+                slug: name.substring('/publishers/'.length)),
             settings: settings,
           );
         }
