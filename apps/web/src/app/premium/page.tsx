@@ -5,7 +5,7 @@ import { useToast } from "@/lib/useToast";
 import type React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Award, Check, Gift, MessageCircle, ShieldCheck, WifiOff, Zap } from "lucide-react";
+import { ArrowRight, Award, Check, Gift, MessageCircle, ShieldCheck, Sparkles, WifiOff, Zap } from "lucide-react";
 import { get, post } from "@/lib/api";
 import type { HomeData, Plan } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
@@ -238,6 +238,7 @@ export default function PremiumPage() {
     return (
       <main className="page">
         <MobileHeader title="Premium" />
+        <BackButton fallback="/me" />
         <div className="sk-stack" role="status" aria-busy="true" style={{ marginTop: 24 }}>
           <span className="sk-label">Checking your session…</span>
           {[0, 1, 2].map((i) => (
@@ -271,17 +272,20 @@ export default function PremiumPage() {
           </p>
           <div className="premium-hero__features">
             {[
-              ["Offline library", "Save app-hosted lessons and study without a signal."],
-              ["Certificates", "A numbered certificate for every course you finish."],
-              ["Early access", "New lesson drops reach you seven days before everyone else."],
-              ["Bigger AI quota", "A much larger daily allowance in the study assistant."],
-            ].map(([title, text]) => (
-              <div key={title}>
-                <Zap size={15} className="rating" />
-                <strong>{title}</strong>
-                <span>{text}</span>
-              </div>
-            ))}
+              [WifiOff, "Offline library", "Save app-hosted lessons and study without a signal."],
+              [Award, "Certificates", "A numbered certificate for every course you finish."],
+              [Zap, "Early access", "New lesson drops reach you seven days before everyone else."],
+              [Sparkles, "Bigger AI quota", "A much larger daily allowance in the study assistant."],
+            ].map(([Icon, title, text]) => {
+              const Glyph = Icon as typeof Zap;
+              return (
+                <div key={title as string}>
+                  <Glyph size={15} className="rating" />
+                  <strong>{title as string}</strong>
+                  <span>{text as string}</span>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -546,7 +550,7 @@ export default function PremiumPage() {
             </span>
           </div>
         </div>
-        <p className="muted" style={{ fontSize: 11, marginTop: 10, lineHeight: 1.7 }}>
+        <p className="muted" style={{ fontSize: 12.5, marginTop: 10, lineHeight: 1.6 }}>
           Premium also removes every upgrade prompt and locked badge from your own view — no
           interruptions once the pass is active. Learning, progress tracking and your library stay
           free either way.

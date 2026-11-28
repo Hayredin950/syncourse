@@ -21,6 +21,7 @@ export class ResourcesController {
   @Get()
   list(
     @Query('type') type?: string,
+    @Query('group') group?: string,
     @Query('category') category?: string,
     @Query('organization') organization?: string,
     @Query('lecturer') lecturer?: string,
@@ -33,6 +34,7 @@ export class ResourcesController {
   ) {
     return this.resources.list({
       type,
+      group,
       category,
       organization,
       lecturer,

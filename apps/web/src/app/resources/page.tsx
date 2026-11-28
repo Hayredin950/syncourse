@@ -23,26 +23,26 @@ import { tabKeyDown } from "@/lib/tabKeys";
  */
 
 const PER_PAGE = 24;
-const TYPE_ORDER = [
-  "cheat-sheet",
-  "roadmap",
-  "note",
-  "book",
-  "notes",
-  "lecture-notes",
-  "slides",
-  "test",
-  "mid",
-  "exam",
-];
-const TYPE_TAB_VALUES = ["", ...TYPE_ORDER];
+/**
+ * The index is grouped by what the document is for, not by the order the types
+ * happen to sit in the database. "Cheat-sheets, roadmaps, books, lecture notes,
+ * mid exams" in one strip made a reference shelf look like an exam shelf; the
+ * four groups below are the real top-level choice, and the specific types only
+ * appear once a group is open.
+ */
+const GROUPS = [
+  { id: "reference", label: "Reference", types: ["cheat-sheet", "roadmap", "note"] },
+  { id: "books", label: "Books", types: ["book"] },
+  { id: "coursework", label: "Course material", types: ["notes", "lecture-notes", "slides"] },
+  { id: "exams", label: "Exams", types: ["test", "mid", "exam"] },
+] as const;
 const SORTS = [
   { value: "newest", label: "Newest" },
   { value: "popular", label: "Most read" },
   { value: "a-z", label: "A–Z" },
 ];
 
-type Filters = { type: string; q: string; category: string; tag: string; sort: string };
+type Filters = { type: string; group: string; q: string; category: string; tag: string; sort: string };
 
 function ResourcesInner() {
   const router = useRouter();
@@ -52,6 +52,7 @@ function ResourcesInner() {
   // it back from an effect is how a filter bar starts fighting itself.
   const [f, setF] = useState<Filters>(() => ({
     type: params.get("type") ?? "",
+    group: params.get("group") ?? "",
     q: params.get("q") ?? "",
     category: params.get("category") ?? "",
     tag: params.get("tag") ?? "",
@@ -74,6 +75,7 @@ function ResourcesInner() {
   useEffect(() => {
     const qs = new URLSearchParams();
     if (f.type) qs.set("type", f.type);
+    if (f.group) qs.set("group", f.group);
     if (f.q) qs.set("q", f.q);
     if (f.category) qs.set("category", f.category);
     if (f.tag) qs.set("tag", f.tag);
@@ -90,6 +92,7 @@ function ResourcesInner() {
       () => {
         const qs = new URLSearchParams();
         if (f.type) qs.set("type", f.type);
+        if (f.group) qs.set("group", f.group);
         if (f.q) qs.set("q", f.q);
         if (f.category) qs.set("category", f.category);
         if (f.tag) qs.set("tag", f.tag);
@@ -120,7 +123,18 @@ function ResourcesInner() {
     () => Object.values(counts).reduce((a, b) => a + b, 0),
     [counts],
   );
-  const narrowed = Boolean(f.q || f.category || f.tag);
+  /* A deep link can carry a type without a group (`?type=book`); resolve the
+     group from the type so the right sub-row opens instead of an empty one. */
+  const activeGroup = useMemo(
+    () =>
+      GROUPS.find((g) => g.id === f.group) ??
+      GROUPS.find((g) => (g.types as readonly string[]).includes(f.type)) ??
+      null,
+    [f.group, f.type],
+  );
+  const countFor = (types: readonly string[]) =>
+    types.reduce((sum, type) => sum + (counts[type] ?? 0), 0);
+  const narrowed = Boolean(f.q || f.category || f.tag || f.type || f.group);
   // Editors mark these with the Featured switch. Only worth a wide card on the
   // unfiltered view — inside a search the reader already knows what they want.
   const featured = useMemo(
@@ -146,48 +160,51 @@ function ResourcesInner() {
         </p>
         <p className="mono res-head__count">
           {libraryTotal.toLocaleString("en-US")} published
-          {TYPE_ORDER.filter((t) => counts[t]).map((t) => (
-            <span key={t}> · {counts[t]} {typeMeta(t).plural.toLowerCase()}</span>
+          {GROUPS.filter((g) => countFor(g.types) > 0).map((g) => (
+            <span key={g.id}> · {countFor(g.types)} {g.label.toLowerCase()}</span>
           ))}
         </p>
       </header>
 
       <div className="res-toolbar">
-        <div className="res-tabs" role="tablist" aria-label="Resource type">
+        <div className="res-tabs" role="tablist" aria-label="Resource group">
           <button
             type="button"
             role="tab"
-            aria-selected={!f.type}
-            tabIndex={!f.type ? 0 : -1}
-            className={`res-tab ${f.type ? "" : "active"}`}
-            onClick={() => apply({ type: "" })}
-            onKeyDown={tabKeyDown(TYPE_TAB_VALUES, f.type, (next) => apply({ type: next }))}
+            aria-selected={!f.group && !f.type}
+            tabIndex={!f.group && !f.type ? 0 : -1}
+            className={`res-tab ${!f.group && !f.type ? "active" : ""}`}
+            onClick={() => apply({ group: "", type: "" })}
+            onKeyDown={tabKeyDown(
+              ["", ...GROUPS.map((g) => g.id)],
+              f.group,
+              (next) => apply({ group: next, type: "" }),
+            )}
           >
             <LayoutGrid size={13} /> All
             {libraryTotal > 0 && <b>{libraryTotal}</b>}
           </button>
-          {/* Only kinds that actually exist. The taxonomy has room for books,
-              lecture notes, slides, tests and exams; showing eleven tabs with
-              seven empty counts made the library look unfinished. */}
-          {TYPE_ORDER.filter((t) => counts[t] || f.type === t).map((t) => {
-            const meta = typeMeta(t);
-            const Icon = meta.icon;
-            return (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={f.type === t}
-                tabIndex={f.type === t ? 0 : -1}
-                className={`res-tab ${f.type === t ? "active" : ""}`}
-                onClick={() => apply({ type: f.type === t ? "" : t })}
-                onKeyDown={tabKeyDown(TYPE_TAB_VALUES, f.type, (next) => apply({ type: next }))}
-              >
-                <Icon size={13} /> {meta.plural}
-                {counts[t] ? <b>{counts[t]}</b> : null}
-              </button>
-            );
-          })}
+          {/* Groups, not the eleven raw types. Empty shelves stay hidden; a deep
+              link to one still opens its group so the filter is not a dead end. */}
+          {GROUPS.filter((g) => countFor(g.types) > 0 || activeGroup?.id === g.id).map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              role="tab"
+              aria-selected={activeGroup?.id === g.id}
+              tabIndex={activeGroup?.id === g.id ? 0 : -1}
+              className={`res-tab ${activeGroup?.id === g.id ? "active" : ""}`}
+              onClick={() => apply({ group: f.group === g.id && !f.type ? "" : g.id, type: "" })}
+              onKeyDown={tabKeyDown(
+                ["", ...GROUPS.map((x) => x.id)],
+                f.group,
+                (next) => apply({ group: next, type: "" }),
+              )}
+            >
+              {g.label}
+              {countFor(g.types) > 0 && <b>{countFor(g.types)}</b>}
+            </button>
+          ))}
         </div>
         <div className="res-toolbar__end">
           <span className="res-search">
@@ -218,6 +235,29 @@ function ResourcesInner() {
           </select>
         </div>
       </div>
+
+      {activeGroup && (
+        <div className="res-subtabs" role="group" aria-label={`${activeGroup.label} types`}>
+          {activeGroup.types
+            .filter((t) => counts[t] || f.type === t)
+            .map((t) => {
+              const meta = typeMeta(t);
+              const Icon = meta.icon;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={f.type === t}
+                  className={`res-subtab ${f.type === t ? "active" : ""}`}
+                  onClick={() => apply({ type: f.type === t ? "" : t })}
+                >
+                  <Icon size={12} /> {meta.plural}
+                  {counts[t] ? <b>{counts[t]}</b> : null}
+                </button>
+              );
+            })}
+        </div>
+      )}
 
       {(categories.length > 0 || f.tag) && (
         <div className="res-pills">
@@ -266,16 +306,16 @@ function ResourcesInner() {
         ) : grid.length === 0 ? (
           <div className="dark-panel res-empty">
             <Search size={26} style={{ color: "hsl(var(--primary))" }} />
-            <h3>{narrowed || f.type ? "Nothing matches that." : "Nothing published yet."}</h3>
+            <h3>{narrowed ? "Nothing matches that." : "Nothing published yet."}</h3>
             <p className="muted">
-              {narrowed || f.type
+              {narrowed
                 ? "Try a broader search, or clear the filters."
                 : "Cheat-sheets, roadmaps and notes published in the admin console appear here straight away."}
             </p>
-            {(narrowed || f.type) && (
+            {narrowed && (
               <button
                 className="btn"
-                onClick={() => apply({ type: "", q: "", category: "", tag: "", sort: "newest" })}
+                onClick={() => apply({ type: "", group: "", q: "", category: "", tag: "", sort: "newest" })}
               >
                 Clear filters
               </button>

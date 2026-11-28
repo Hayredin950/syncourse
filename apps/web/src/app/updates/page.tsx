@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { get } from "@/lib/api";
 import { Markdown } from "@/components/Markdown";
+import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 import type { ReleaseNote } from "@/lib/types";
 
 interface Feed {
@@ -38,6 +40,8 @@ export default function UpdatesPage() {
 
   return (
     <main className="page" style={{ maxWidth: 820 }}>
+      <MobileHeader title="What's new" />
+      <BackButton fallback="/" />
       <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 6 }}>
         <Sparkles size={20} className="rating" />
         <h1 style={{ margin: 0 }}>What&apos;s new</h1>

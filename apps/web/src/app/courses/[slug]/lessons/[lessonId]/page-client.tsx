@@ -21,7 +21,8 @@ export async function generateStaticParams() {
 export default function LessonPage() {
   const { slug, lessonId } = useParams<{ slug: string; lessonId: string }>();
   const router = useRouter();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const autoplayNext = user?.settings?.autoplayNext ?? false;
 
   const [lesson, setLesson] = useState<LessonDetail | null>(null);
   /** Separate from `!lesson`: a failed fetch left the skeleton running forever. */
@@ -162,6 +163,23 @@ export default function LessonPage() {
     }
   };
 
+  /* N / P move through the course without reaching for the mouse. The check on
+     the event target keeps the shortcut out of the notes and the assistant box. */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (event.key === "n" && lesson?.nextLesson) {
+        router.push(`/courses/${slug}/lessons/${lesson.nextLesson.id}`);
+      } else if (event.key === "p" && lesson?.previousLesson) {
+        router.push(`/courses/${slug}/lessons/${lesson.previousLesson.id}`);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lesson, router, slug]);
+
   if (gone) {
     return (
       <main className="page" style={{ maxWidth: 860 }}>
@@ -232,7 +250,21 @@ export default function LessonPage() {
       {tab === "watch" ? (
         <div className="p-4">
           {videoUrl ? (
-            <video controls autoPlay className="w-full rounded-lg bg-black" src={videoUrl} onError={() => setVideoError(true)} />
+            <video
+              controls
+              autoPlay
+              className="w-full rounded-lg bg-black"
+              src={videoUrl}
+              onError={() => setVideoError(true)}
+              onEnded={() => {
+                // Watching a lesson to the end is completion; don't make the
+                // reader press a second button for the thing they just did.
+                if (!done) void toggleComplete();
+                if (autoplayNext && lesson.nextLesson) {
+                  router.push(`/courses/${slug}/lessons/${lesson.nextLesson.id}`);
+                }
+              }}
+            />
           ) : (
             <div className="flex aspect-video flex-col items-center justify-center gap-3 rounded-lg border border-border bg-surface p-6 text-center">
               {videoError ? (
@@ -267,6 +299,36 @@ export default function LessonPage() {
               )}
             </div>
           )}
+
+          {/* Course-order navigation. It also makes the autoplay setting
+              visible: if it is on, the next lesson says so before it starts. */}
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-xs">
+            {lesson.previousLesson ? (
+              <Link href={`/courses/${slug}/lessons/${lesson.previousLesson.id}`} className="font-semibold text-accent">
+                ← Previous
+              </Link>
+            ) : (
+              <span className="text-dim">Start of course</span>
+            )}
+            <span className="min-w-0 flex-1 text-dim">
+              {lesson.nextLesson ? (
+                <>
+                  Up next <span className="font-medium text-text">{lesson.nextLesson.title}</span>
+                  {autoplayNext && <span className="ml-1 text-accent">· autoplays</span>}
+                </>
+              ) : (
+                "Last lesson in this course"
+              )}
+            </span>
+            {lesson.nextLesson && (
+              <Link href={`/courses/${slug}/lessons/${lesson.nextLesson.id}`} className="font-semibold text-accent">
+                Next →
+              </Link>
+            )}
+            <span className="w-full text-[10px] text-dim">
+              Keyboard: <kbd>N</kbd> next · <kbd>P</kbd> previous
+            </span>
+          </div>
 
           {/* Progress + the lesson-level AI shortcut. Both free: the paywall is
               the certificate, not the tracking. */}

@@ -102,11 +102,17 @@ export function CourseCard({
   wide?: boolean;
 }) {
   const router = useRouter();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   // Start from what the API already knows. The old `useState(false)` made the
   // first click on an already-saved course perform an unsave while the icon
   // still said "save".
   const [saved, setSaved] = useState(Boolean(course.saved));
+  /* Trailers are opt-in. A card that starts moving on its own is hostile, so
+     the setting gates it and hover is the trigger; touch devices never see it. */
+  const [hovering, setHovering] = useState(false);
+  const [previewBroken, setPreviewBroken] = useState(false);
+  const trailerOn =
+    !!user?.settings?.previewAutoplay && !!course.previewVideoUrl && !previewBroken;
   const [saving, setSaving] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const { toast, setToast } = useToast();
@@ -118,7 +124,12 @@ export function CourseCard({
   // usually is not, and printing the separator anyway left every card reading
   // "All Levels · —". Joined here rather than emitted as sibling spans so there
   // is no separator without something on both sides of it.
-  const facts = [course.level, formatDuration(course.durationMin)].filter(Boolean);
+  const facts = [
+    // "All Levels" is the default and says nothing; printing it on every card
+    // turned the grid into a wall of the same two words.
+    course.level === "All Levels" ? null : course.level,
+    formatDuration(course.durationMin),
+  ].filter(Boolean);
 
   const toggleSave = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -145,9 +156,33 @@ export function CourseCard({
 
   return (
     <>
-    <Link href={`/courses/${course.slug}`} className={`course-card ${fill ? "course-card-fill" : ""}`} data-testid={`card-course-${course.slug}`}>
+    <Link
+      href={`/courses/${course.slug}`}
+      className={`course-card ${fill ? "course-card-fill" : ""}`}
+      data-testid={`card-course-${course.slug}`}
+      onMouseEnter={() => trailerOn && setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      onFocus={() => trailerOn && setHovering(true)}
+      onBlur={() => setHovering(false)}
+    >
       <div className="cover-wrap" style={{ position: "relative" }}>
         <CoverArt course={course} large={wide} />
+        {trailerOn && hovering && (
+          <video
+            className="pointer-events-none absolute inset-0 z-[1] h-full w-full object-cover"
+            src={course.previewVideoUrl ?? undefined}
+            muted
+            autoPlay
+            loop
+            playsInline
+            preload="metadata"
+            aria-hidden
+            onError={() => {
+              setPreviewBroken(true);
+              setHovering(false);
+            }}
+          />
+        )}
         {!course.isPremium && (
           <span className="poster-mark" aria-hidden>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
@@ -238,8 +273,10 @@ export function CourseRow({
   /** Fired when the row is followed — used by search to learn from choices. */
   onOpen?: () => void;
 }) {
+  // A row that reads "0 downloads" is telling the reader nothing, and the
+  // separator must not survive when the fact after it is gone.
   const facts = [
-    `${compact(course.downloadCount)} downloads`,
+    course.downloadCount > 0 ? `${compact(course.downloadCount)} downloads` : null,
     formatDuration(course.durationMin),
   ].filter(Boolean);
   return (
@@ -259,10 +296,10 @@ export function CourseRow({
             <>
               <Star size={11} fill="currentColor" className="rating" />
               <span className="rating">{course.ratingAvg.toFixed(1)}</span>
-              <span className="text-dim">·</span>
+              {facts.length > 0 && <span className="text-dim">·</span>}
             </>
           )}
-          <span>{facts.join(" · ")}</span>
+          {facts.length > 0 && <span>{facts.join(" · ")}</span>}
         </div>
       </div>
       <Play size={14} className="text-dim" />

@@ -8,6 +8,7 @@ import type { CategoryNode } from "@/lib/types";
 import { MobileHeader } from "@/components/Nav";
 import { LoadError } from "@/components/LoadError";
 import { SkCards } from "@/components/Skeleton";
+import BackButton from "@/components/BackButton";
 
 /**
  * Book shelves.
@@ -32,6 +33,7 @@ export default function BooksPage() {
   return (
     <main className="page">
       <MobileHeader title="Books" />
+      <BackButton fallback="/" />
 
       <header style={{ marginBottom: 24 }}>
         <span className="eyebrow">Library · books</span>

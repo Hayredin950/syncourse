@@ -201,7 +201,11 @@ h3 { font-size: 16px; }
 .nav-pill--ask:hover { color: #f0b055; border-color: rgba(232,161,58,.7); background: rgba(232,161,58,.08); }
 .icon-btn--ask { color: #e8a13a; }
 .nav-pill .nav-label { display: inline; }
-@media (max-width: 1320px) {
+/* The right-hand rail carries eight actions; at laptop widths their labels
+   squeeze the catalogue chips until the last one is clipped mid-pill. Icons
+   with aria-labels and titles stay legible, and every shelf fits. The account
+   pill keeps its label because "Me" is the one identity anchor. */
+@media (max-width: 1560px) {
   .nav-pill { padding: 0 11px; }
   .nav-pill .nav-label { display: none; }
   .nav-pill--me .nav-label { display: inline; }
@@ -264,6 +268,18 @@ h3 { font-size: 16px; }
 .nav-cat:hover { border-color: rgba(245,242,234,.4); color: #f5f2ea; }
 .nav-cat.active { background: #e8a13a; border-color: #e8a13a; color: #0e0e0d; box-shadow: 0 1px 2px rgba(0,0,0,.4); }
 .nav-cat.active svg { color: #0e0e0d; }
+/* Five labelled chips need ~535px. Between the mobile header (899px) and the
+   point where the centre column clears that, the fifth one was sliced in half
+   at the scroll edge. Icons keep every shelf one tap away and match the
+   icon-only action rail above; the active shelf keeps its label so the current
+   section is still named, and title/aria-label cover the rest. */
+@media (max-width: 1080px) {
+  .nav-cat span { display: none; }
+  .nav-cat { padding: 8px; }
+  .nav-cats { gap: 5px; }
+  .nav-cat.active { padding: 8px 11px 8px 9px; }
+  .nav-cat.active span { display: inline; }
+}
 
 /* --- download app pill, at the right end of the chip row ------------------ */
 /* The slot copies the header row's geometry (max 1520px, 32px gutter) so the
@@ -461,6 +477,29 @@ h3 { font-size: 16px; }
   font-weight: 600;
 }
 .browse-tabs { display: none; }
+
+/* The second row of the resource filter: the specific kinds inside the open
+   group. It is a separate row on purpose — one strip for four groups and ten
+   types was the thing that made the library read as an unsorted dump. */
+.res-subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+.res-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid rgba(245,242,234,.14);
+  border-radius: 999px;
+  background: rgba(32,30,27,.55);
+  color: #b8afa4;
+  font-family: var(--app-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.res-subtab:hover { color: #f5f2ea; border-color: rgba(245,242,234,.3); background: rgba(245,242,234,.06); }
+.res-subtab.active { background: #e8a13a; border-color: #e8a13a; color: #0e0e0d; font-weight: 600; }
+.res-subtab b { font-family: var(--app-font-mono); font-size: 10px; font-weight: 500; opacity: .8; }
 
 /* --- buttons --------------------------------------------------------------- */
 .btn {
@@ -1735,9 +1774,11 @@ a.lesson:hover, button.lesson:hover { background: #1a1815; border-color: rgba(24
 }
 .me-page .stat span {
   font-family: var(--app-font-mono);
-  font-size: 9px;
+  /* 9px with .14em tracking was a caption you had to lean in to read, and on a
+     five-column phone strip it was the smallest text on the page. */
+  font-size: 10.5px;
   font-weight: 500;
-  letter-spacing: .14em;
+  letter-spacing: .06em;
   color: #b8afa4;
 }
 
@@ -1858,9 +1899,9 @@ a.lesson:hover, button.lesson:hover { background: #1a1815; border-color: rgba(24
 .me-page .stat-panel h3 {
   margin-bottom: 14px;
   font-family: var(--app-font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   font-weight: 500;
-  letter-spacing: .13em;
+  letter-spacing: .05em;
   color: #b8afa4;
 }
 .me-page .stat-panel h3 b { color: #f5f2ea; font-weight: 500; }

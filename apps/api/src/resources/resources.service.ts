@@ -37,6 +37,27 @@ export type ResourceType = (typeof RESOURCE_TYPES)[number];
 /** Types that belong to the Ethiopian study shelves. */
 export const STUDY_TYPES = ['notes', 'lecture-notes', 'slides', 'test', 'mid', 'exam'] as const;
 
+/**
+ * The library is three different things wearing one URL. A reader looking for a
+ * reference sheet is not shopping the exam shelf, so the index groups the types
+ * instead of printing one eleven-item strip. The API filters by the group so
+ * pagination and counts stay correct; the client never filters a partial page.
+ */
+export const RESOURCE_GROUPS = {
+  reference: ['cheat-sheet', 'roadmap', 'note'],
+  books: ['book'],
+  coursework: ['notes', 'lecture-notes', 'slides'],
+  exams: ['test', 'mid', 'exam'],
+} as const;
+export type ResourceGroup = keyof typeof RESOURCE_GROUPS;
+
+export function groupTypes(group: string | undefined): readonly string[] | null {
+  // `in` would accept prototype keys (`toString`, `constructor`) and hand a
+  // function to Prisma's `in` filter, turning a stray query string into a 500.
+  if (!group || !Object.prototype.hasOwnProperty.call(RESOURCE_GROUPS, group)) return null;
+  return RESOURCE_GROUPS[group as ResourceGroup];
+}
+
 const resourceInclude = {
   category: true,
   organization: true,
@@ -241,6 +262,7 @@ export class ResourcesService {
 
   async list(filters: {
     type?: string;
+    group?: string;
     category?: string;
     organization?: string;
     lecturer?: string;
@@ -252,7 +274,9 @@ export class ResourcesService {
     offset?: number;
   }) {
     const where: Prisma.ResourceWhereInput = { deletedAt: null };
+    const typesInGroup = groupTypes(filters.group);
     if (filters.type && RESOURCE_TYPES.includes(filters.type as ResourceType)) where.type = filters.type;
+    else if (typesInGroup) where.type = { in: [...typesInGroup] };
     if (filters.category) where.category = { slug: filters.category };
     if (Number.isFinite(filters.year)) where.yearOfStudy = filters.year;
     if (filters.organization) where.organization = { slug: filters.organization };

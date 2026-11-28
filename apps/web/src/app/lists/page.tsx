@@ -16,6 +16,7 @@ import Modal from "@/components/Modal";
 import { EditListSheet } from "@/components/EditListSheet";
 import type { CollectionSummary } from "@/lib/types";
 import { Toast } from "@/components/Toast";
+import BackButton from "@/components/BackButton";
 import { LoadError } from "@/components/LoadError";
 
 export default function ListsPage() {
@@ -95,6 +96,7 @@ export default function ListsPage() {
   return (
     <main className="page">
       <MobileHeader title="Lists" />
+      <BackButton fallback="/me" />
       <div className="profile-head">
         <div>
           <span className="eyebrow">Collections</span>

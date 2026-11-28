@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, Clock, Mail, MessageCircle, Phone, Send } from "lucide-react";
+import { ArrowRight, CheckCircle2, Clock, Mail, MessageCircle, Phone, Send, Sparkles } from "lucide-react";
 import { get, post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import BackButton from "@/components/BackButton";
+import { openAssistant } from "@/lib/assistantDock";
 
 interface SupportSettings {
   email: string;
@@ -208,6 +210,7 @@ export default function SupportPage() {
 
   return (
     <main className="page">
+      <BackButton fallback="/me" />
       <div className="page-head">
         <div className="page-head__main">
           <span className="eyebrow">Help</span>
@@ -217,6 +220,27 @@ export default function SupportPage() {
             happened and we will fix it. Include the course or resource link when you can.
           </p>
         </div>
+      </div>
+
+      <div
+        className="dark-panel dark-panel--pad"
+        style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}
+      >
+        <Sparkles size={18} style={{ flex: "none", color: "hsl(var(--primary))" }} />
+        <div style={{ minWidth: 220, flex: 1 }}>
+          <strong style={{ display: "block", fontSize: 14 }}>Ask the study assistant first</strong>
+          <p className="muted" style={{ margin: "3px 0 0", fontSize: 13 }}>
+            It answers questions about a course, a download or Premium instantly. If it cannot solve
+            the problem, open a ticket below and a person will reply.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => openAssistant({ question: "I need help with my Syncourse account" })}
+        >
+          Ask now
+        </button>
       </div>
 
       <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14 }}>

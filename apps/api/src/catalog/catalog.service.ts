@@ -826,6 +826,8 @@ export class CatalogService {
       lecturerNames: lecturersOf(c).map((l) => l.name),
       organizationName: c.organization?.name ?? null,
       publishedAt: c.publishedAt,
+      /** Used by the opt-in "play trailers while browsing" setting. */
+      previewVideoUrl: c.previewVideoUrl,
       /** True for the first week after publishing — drives the card badge. */
       isNew: this.isNew(c.publishedAt),
       /** Set only while a new drop is still Premium-first. */

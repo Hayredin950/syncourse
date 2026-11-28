@@ -222,7 +222,11 @@ function BrowseInner() {
         <div className="page-head__main">
           <span className="eyebrow">{category ? "Topic index" : lecturerName ? "Instructor" : "Library index"}</span>
           <h1 className="display page-head__title" style={{ textTransform: "capitalize" }}>{heading}</h1>
-          <p className="muted mono" style={{ fontSize: 11, margin: 0 }}>{plural(total, "result")}</p>
+          {/* A failed request has no count. "0 results" next to an error card
+              reads like a true, empty catalogue. */}
+          <p className="muted mono" style={{ fontSize: 11, margin: 0 }}>
+            {failed ? "—" : plural(total, "result")}
+          </p>
         </div>
       </div>
 

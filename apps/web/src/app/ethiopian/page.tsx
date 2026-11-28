@@ -8,6 +8,7 @@ import type { CategoryNode } from "@/lib/types";
 import { MobileHeader } from "@/components/Nav";
 import { LoadError } from "@/components/LoadError";
 import { SkCards } from "@/components/Skeleton";
+import BackButton from "@/components/BackButton";
 
 /**
  * Ethiopian study material.
@@ -33,6 +34,7 @@ export default function EthiopianPage() {
   return (
     <main className="page">
       <MobileHeader title="Ethiopian study material" />
+      <BackButton fallback="/" />
 
       <header style={{ marginBottom: 24 }}>
         <span className="eyebrow">Ethiopian · study material</span>

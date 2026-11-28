@@ -1973,6 +1973,19 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 /* Type tabs sit between the field and the results, so choosing "Courses" does
    not push the first card halfway down the page. */
 .s-filter { margin-top: 14px; }
+/* Five filter pills wrapped to a lone "Channels" on a second row on a phone.
+   One row that scrolls keeps the results where the reader expects them. */
+@media (max-width: 700px) {
+  .s-filter {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    scroll-snap-type: x proximity;
+  }
+  .s-filter::-webkit-scrollbar { display: none; }
+  .s-filter > * { flex: 0 0 auto; scroll-snap-align: start; }
+}
 
 .s-idle { padding-top: 22px; }
 .s-idle__hint { margin: 32px 0 0; font-size: 12px; color: hsl(var(--muted-foreground)); text-align: center; }

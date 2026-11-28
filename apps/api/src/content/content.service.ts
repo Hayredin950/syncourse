@@ -35,6 +35,24 @@ export class ContentService {
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
 
+    // The player needs to know what follows without fetching the whole course.
+    // Sections and lessons are ordered exactly as the course page renders them,
+    // so "next" here is the same lesson a reader would click there.
+    const courseSections = await this.prisma.section.findMany({
+      where: { courseId: lesson.courseId },
+      orderBy: { orderIndex: 'asc' },
+      select: {
+        lessons: {
+          orderBy: { orderIndex: 'asc' },
+          select: { id: true, title: true },
+        },
+      },
+    });
+    const flatLessons = courseSections.flatMap((s) => s.lessons);
+    const here = flatLessons.findIndex((l) => l.id === lesson.id);
+    const nextLesson = here >= 0 ? flatLessons[here + 1] ?? null : null;
+    const previousLesson = here > 0 ? flatLessons[here - 1] : null;
+
     // Premium payloads (notes, attachments, note images) are gated exactly like
     // the video: previews open, otherwise an active premium plan is required.
     // This endpoint is public, so without this check the raw storage URLs in
@@ -57,6 +75,9 @@ export class ContentService {
       isPreview: lesson.isPreview,
       sectionTitle: lesson.section?.title ?? null,
       course: { id: lesson.course.id, title: lesson.course.title, slug: lesson.course.slug },
+      /** Neighbours in course order, used by autoplay and keyboard navigation. */
+      nextLesson,
+      previousLesson,
       /** True when the viewer needs Premium to see the notes/attachments. */
       locked,
       /** Set while the course is still inside its Premium-first week. */

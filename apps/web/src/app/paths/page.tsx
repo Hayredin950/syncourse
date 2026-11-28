@@ -10,6 +10,7 @@ import { MobileHeader } from "@/components/Nav";
 import { SkCards } from "@/components/Skeleton";
 import { LoadError } from "@/components/LoadError";
 import { useUrlState } from "@/lib/useUrlState";
+import BackButton from "@/components/BackButton";
 
 export default function PathsPage() {
   const [paths, setPaths] = useState<LearningPathRow[]>([]);
@@ -49,6 +50,7 @@ export default function PathsPage() {
   return (
     <main className="page">
       <MobileHeader title="Learning paths" />
+      <BackButton fallback="/" />
       <span className="eyebrow">Learning paths</span>
       <h1 className="display page-head__title">
         Featured learning paths

@@ -20,6 +20,8 @@ export interface CourseSummary {
   lecturerNames: string[];
   organizationName: string | null;
   publishedAt: string;
+  /** Trailer URL, when the course has one. Used by the opt-in preview setting. */
+  previewVideoUrl?: string | null;
   rank?: number;
   isNew?: boolean;
   /** True when the signed-in reader already saved this course. */
@@ -256,6 +258,9 @@ export interface LessonDetail {
   isPreview: boolean;
   sectionTitle: string | null;
   course: { id: string; title: string; slug: string };
+  /** Course-order neighbours, so autoplay and keyboard nav need no extra call. */
+  nextLesson: { id: string; title: string } | null;
+  previousLesson: { id: string; title: string } | null;
   notes: {
     id: string;
     title: string;
