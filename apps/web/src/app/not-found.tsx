@@ -8,16 +8,19 @@ import { ResourceDetailView } from "./resources/[slug]/page-client";
 import LecturerPage from "./lecturers/[slug]/page-client";
 import PublisherPage from "@/components/PublisherPage";
 import CertificatePage from "./certificates/[serial]/page-client";
+import PathDetailPage from "./paths/[id]/page-client";
+import LessonPage from "./courses/[slug]/lessons/[lessonId]/page-client";
 
 /**
  * Smart 404 — Cloudflare Pages serves this page for ANY unmatched URL.
  *
  * That build is a static export (`STATIC_EXPORT=1`), so a course, resource,
- * lecturer or channel created after the last build (via the Telegram bot or the
- * admin console) has no pre-built HTML file. Instead of a dead 404, this page
- * detects a detail URL, verifies the row exists on the API by rendering the real
- * view, and shows that view's own not-found state if the slug is genuinely dead
- * — so new content goes live instantly with zero redeploys.
+ * lecturer, channel, path, lesson or certificate created after the last build
+ * (via the Telegram bot or the admin console) has no pre-built HTML file.
+ * Instead of a dead 404, this page detects a detail URL, verifies the row exists
+ * on the API by rendering the real view, and shows that view's own not-found
+ * state if the slug is genuinely dead — so new content goes live instantly with
+ * zero redeploys.
  *
  * This is the fallback only for the exported build. The Vercel deployment is a
  * Next.js server, where every one of these routes renders on demand and never
@@ -28,7 +31,9 @@ type Hit =
   | { kind: "resource"; slug: string }
   | { kind: "lecturer"; slug: string }
   | { kind: "publisher"; slug: string }
-  | { kind: "certificate"; slug: string };
+  | { kind: "certificate"; slug: string }
+  | { kind: "path"; slug: string }
+  | { kind: "lesson"; slug: string; lessonId: string };
 
 /** First capture group is the slug. */
 const ROUTES: [RegExp, Hit["kind"]][] = [
@@ -41,6 +46,9 @@ const ROUTES: [RegExp, Hit["kind"]][] = [
   // Certificates are issued after the build, so a shared serial is always a
   // fallback hit on the exported build.
   [/^\/certificates\/([^/]+)\/?$/, "certificate"],
+  [/^\/paths\/([^/]+)\/?$/, "path"],
+  // A lesson belongs to a course; the first group is the course slug.
+  [/^\/courses\/([^/]+)\/lessons\/([^/]+)\/?$/, "lesson"],
 ];
 
 export default function NotFound() {
@@ -51,7 +59,15 @@ export default function NotFound() {
     for (const [pattern, kind] of ROUTES) {
       const match = path.match(pattern);
       if (match) {
-        setHit({ kind, slug: decodeURIComponent(match[1]) } as Hit);
+        if (kind === "lesson") {
+          setHit({
+            kind,
+            slug: decodeURIComponent(match[1]),
+            lessonId: decodeURIComponent(match[2]),
+          });
+        } else {
+          setHit({ kind, slug: decodeURIComponent(match[1]) } as Hit);
+        }
         return;
       }
     }
@@ -109,5 +125,9 @@ export default function NotFound() {
       return <PublisherPage slug={hit.slug} backHref="/organizations" />;
     case "certificate":
       return <CertificatePage serial={hit.slug} />;
+    case "path":
+      return <PathDetailPage id={hit.slug} />;
+    case "lesson":
+      return <LessonPage slug={hit.slug} lessonId={hit.lessonId} />;
   }
 }

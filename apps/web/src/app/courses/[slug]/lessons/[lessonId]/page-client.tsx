@@ -18,8 +18,13 @@ export async function generateStaticParams() {
   return [{ slug: "course", lessonId: "lesson" }];
 }
 
-export default function LessonPage() {
-  const { slug, lessonId } = useParams<{ slug: string; lessonId: string }>();
+export default function LessonPage({
+  slug: slugProp,
+  lessonId: lessonIdProp,
+}: { slug?: string; lessonId?: string } = {}) {
+  const params = useParams<{ slug: string; lessonId: string }>();
+  const slug = slugProp ?? params.slug;
+  const lessonId = lessonIdProp ?? params.lessonId;
   const router = useRouter();
   const { token, user } = useAuth();
   const autoplayNext = user?.settings?.autoplayNext ?? false;

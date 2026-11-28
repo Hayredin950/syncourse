@@ -8,6 +8,7 @@ import { get } from "@/lib/api";
 import type { CourseSummary } from "@/lib/types";
 import { CourseRow } from "@/components/CourseCard";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 import { SkHero } from "@/components/Skeleton";
 
 interface PathDetail {
@@ -27,8 +28,9 @@ interface PathDetail {
   };
 }
 
-export default function PathDetailPage() {
-  const { id } = useParams<{ id: string }>();
+export default function PathDetailPage({ id: idProp }: { id?: string } = {}) {
+  const params = useParams<{ id: string }>();
+  const id = idProp ?? params.id;
   const [path, setPath] = useState<PathDetail | null>(null);
   const [error, setError] = useState(false);
 
@@ -43,6 +45,7 @@ export default function PathDetailPage() {
     return (
       <main className="page">
         <MobileHeader title="Learning path" />
+        <BackButton fallback="/paths" />
         <div className="dark-panel dark-panel--pad-xl" style={{ textAlign: "center" }}>
           <h3>Learning path not found</h3>
           <p className="muted">It may have been removed.</p>
@@ -56,6 +59,7 @@ export default function PathDetailPage() {
     return (
       <main className="page">
         <MobileHeader title="Learning path" />
+        <BackButton fallback="/paths" />
         <SkHero label="Loading the learning path" />
       </main>
     );
@@ -64,6 +68,7 @@ export default function PathDetailPage() {
   return (
     <main className="page">
       <MobileHeader title="Learning path" />
+      <BackButton fallback="/paths" />
 
       {/* Franchise-style hero */}
       <div
