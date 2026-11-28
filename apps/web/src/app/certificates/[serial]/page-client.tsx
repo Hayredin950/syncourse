@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowRight, CheckCircle2, Download, ShieldX } from "lucide-react";
 import { apiUrl, get } from "@/lib/api";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 import { formatDate } from "@/lib/format";
 
 interface Verified {
@@ -36,6 +37,7 @@ export default function CertificatePage() {
   return (
     <main className="page" style={{ maxWidth: 720 }}>
       <MobileHeader title="Certificate" />
+      <BackButton fallback="/certificates" />
 
       {missing ? (
         <div className="empty-state" style={{ marginTop: 24 }}>
