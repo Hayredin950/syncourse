@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./phono.css";
 import { AuthProvider } from "@/lib/auth";
@@ -10,9 +10,19 @@ export const metadata: Metadata = {
   description:
     "Discover, track, and enjoy courses, mini-courses, cheat-sheets and roadmaps. Browse trending content, manage your learning, and explore by category on Syncourse.",
   icons: {
-    icon: "/logo.png",
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
     shortcut: "/logo.png",
-    apple: "/logo.png",
+    apple: "/icons/apple-touch-icon.png",
+  },
+  // iOS keeps its own switch for the home-screen app; the manifest covers
+  // Android and desktop, and this covers the iPhone/iPad title and status bar.
+  appleWebApp: {
+    capable: true,
+    title: "Syncourse",
+    statusBarStyle: "black-translucent",
   },
   openGraph: {
     title: "Syncourse — Learn anything, stay in sync.",
@@ -28,6 +38,11 @@ export const metadata: Metadata = {
     description: "Watch anywhere, keep your progress in sync.",
     images: ["/social-preview.png"],
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0e0e0d",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

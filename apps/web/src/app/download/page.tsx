@@ -117,11 +117,27 @@ export default function DownloadPage() {
         </div>
         <div className="dark-panel dl-note">
           <h3>
+            <Smartphone size={15} /> iPhone &amp; iPad
+          </h3>
+          <p>
+            A signed iOS build needs an Apple developer account and notarisation, which this project
+            does not have yet, so there is no App Store download. Open{" "}
+            <a href={APP_WEB_URL} target="_blank" rel="noreferrer">
+              syncourse.pages.dev
+            </a>{" "}
+            in Safari, then Share → Add to Home Screen: it opens full-screen with the same account and
+            progress.
+          </p>
+        </div>
+        <div className="dark-panel dl-note">
+          <h3>
             <Globe size={15} /> Web first
           </h3>
           <p>
-            Nothing requires an install. The web app is installable as a PWA from the browser menu, and
-            a link always shows the newest release: {" "}
+            Nothing requires an install. In Chrome or Edge, use the install button in the address bar;
+            in Safari, use Add to Home Screen. The installed web app still needs a connection —
+            offline downloads are a feature of the native builds. A link always shows the newest
+            release:{" "}
             <a href={APP_LATEST} target="_blank" rel="noreferrer">
               latest build <ArrowUpRight size={10} />
             </a>

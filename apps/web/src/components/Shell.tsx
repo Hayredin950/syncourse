@@ -86,6 +86,20 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("syncourse:shortcuts", open);
   }, []);
 
+  /* Installable web app. The manifest supplies the name, icons and standalone
+     display; this worker is the piece Chrome also requires before it offers
+     "Install". It forwards requests to the network, so it never serves a stale
+     deploy. Development is skipped so a broken worker cannot survive a reload. */
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production") return;
+    if (!("serviceWorker" in navigator)) return;
+    const register = () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    };
+    if (document.readyState === "complete") register();
+    else window.addEventListener("load", register, { once: true });
+  }, []);
+
   // The console is a full application, not a page of the site: it brings its own
   // breadcrumb bar, its own nav and its own "back to site" exit. Rendering the
   // public top bar above it stacked two navigations — and since both are sticky,
