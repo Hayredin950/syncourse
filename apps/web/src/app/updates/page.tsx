@@ -44,7 +44,7 @@ export default function UpdatesPage() {
       <BackButton fallback="/" />
       <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 6 }}>
         <Sparkles size={20} className="rating" />
-        <h1 style={{ margin: 0 }}>What&apos;s new</h1>
+        <h1 style={{ margin: 0 }}>Product updates</h1>
       </div>
       <p className="muted" style={{ marginTop: 0 }}>
         Product changes, fixes and improvements — written by the team, newest first.

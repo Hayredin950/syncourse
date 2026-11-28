@@ -33,7 +33,7 @@ export default function EthiopianPage() {
 
   return (
     <main className="page">
-      <MobileHeader title="Ethiopian study material" />
+      <MobileHeader title="Ethiopian" />
       <BackButton fallback="/" />
 
       <header style={{ marginBottom: 24 }}>

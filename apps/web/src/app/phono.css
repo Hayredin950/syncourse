@@ -205,11 +205,18 @@ h3 { font-size: 16px; }
    squeeze the catalogue chips until the last one is clipped mid-pill. Icons
    with aria-labels and titles stay legible, and every shelf fits. The account
    pill keeps its label because "Me" is the one identity anchor. */
-@media (max-width: 1560px) {
+@media (max-width: 1320px) {
   .nav-pill { padding: 0 11px; }
   .nav-pill .nav-label { display: none; }
   .nav-pill--me .nav-label { display: inline; }
   .nav-cat { padding: 6px 10px 6px 9px; font-size: 12px; }
+}
+/* Between 1321 and 1400 the action rail still has labels, so the centre column
+   is tight. Dropping the chip glyphs (not the words) buys ~115px and keeps
+   every shelf named; above 1400 there is room for both. */
+@media (min-width: 1321px) and (max-width: 1400px) {
+  .nav-cat svg { display: none; }
+  .nav-cat { padding: 7px 12px; }
 }
 .nav-pill--me.active { border-color: rgba(232,161,58,.6); color: #e8a13a; }
 .nav-me__avatar {
@@ -268,6 +275,11 @@ h3 { font-size: 16px; }
 .nav-cat:hover { border-color: rgba(245,242,234,.4); color: #f5f2ea; }
 .nav-cat.active { background: #e8a13a; border-color: #e8a13a; color: #0e0e0d; box-shadow: 0 1px 2px rgba(0,0,0,.4); }
 .nav-cat.active svg { color: #0e0e0d; }
+/* The release URL is long enough to fill a 360px line; the decorative arrow
+   was the only thing pushed onto a line of its own. */
+@media (max-width: 700px) {
+  .dl-hero__note a svg { display: none; }
+}
 /* Five labelled chips need ~535px. Between the mobile header (899px) and the
    point where the centre column clears that, the fifth one was sliced in half
    at the scroll edge. Icons keep every shelf one tap away and match the
@@ -1562,7 +1574,7 @@ a.lesson:hover, button.lesson:hover { background: #1a1815; border-color: rgba(24
   padding: 12px 0 8px;
   margin-bottom: 10px;
 }
-.mobile-head .brand { font-size: 22px; height: 40px; }
+.mobile-head .brand { font-size: 22px; height: 40px; min-width: 0; overflow: hidden; }
 .mobile-head .icon-btn { width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 999px; }
 .mobile-nav {
   position: fixed;
@@ -2047,11 +2059,15 @@ a.lesson:hover, button.lesson:hover { background: #1a1815; border-color: rgba(24
 .brand-word .brand-ourse { font-style: italic; }
 .brand-word.is-small { font-size: 22px; }
 .mobile-page-title {
+  min-width: 0;
+  overflow: hidden;
   font-family: var(--app-font-heading);
   font-size: 20px;
   font-weight: 500;
   letter-spacing: -.02em;
   color: #f5f2ea;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* --- browse / search grids ------------------------------------------------- */

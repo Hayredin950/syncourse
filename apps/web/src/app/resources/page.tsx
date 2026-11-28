@@ -152,7 +152,7 @@ function ResourcesInner() {
       <header className="res-head">
         <span className="eyebrow">Library · reference</span>
         <h1 className="display page-title">
-          Resources
+          The whole library, sorted
         </h1>
         <p className="muted res-head__lede">
           Cheat-sheets, roadmaps and the notes worth keeping. Each one is published in full here — read it

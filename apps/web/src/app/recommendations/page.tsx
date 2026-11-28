@@ -81,7 +81,7 @@ export default function ForYouPage() {
             <Sparkles size={12} style={{ display: "inline", verticalAlign: "middle", marginRight: 5 }} />
             Picked for you
           </span>
-          <h1 className="display page-head__title">For you</h1>
+          <h1 className="display page-head__title">Your next course</h1>
           <p className="muted" style={{ margin: 0, maxWidth: "58ch" }}>
             {data?.source === "personalised"
               ? "Built from what you have saved, downloaded and rated — the topics and lecturers you keep coming back to."

@@ -125,7 +125,6 @@ export default function DownloadPage() {
             <a href={APP_LATEST} target="_blank" rel="noreferrer">
               latest build <ArrowUpRight size={10} />
             </a>
-            .
           </p>
         </div>
       </section>
