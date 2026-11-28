@@ -318,17 +318,17 @@ export function TopNav() {
           <Link
             href="/assistant"
             aria-label="Ask the study assistant"
-            className={`nav-pill nav-pill--ask ${active("/assistant") ? "active" : ""}`}
+            className={`nav-pill nav-pill--ask nav-pill--secondary ${active("/assistant") ? "active" : ""}`}
           >
             <Sparkles size={19} strokeWidth={1.8} /> <span className="nav-label">Ask</span>
           </Link>
-          <Link href="/browse" aria-label="Browse" className={`nav-pill ${active("/browse") ? "active" : ""}`}>
+          <Link href="/browse" aria-label="Browse" className={`nav-pill nav-pill--secondary ${active("/browse") ? "active" : ""}`}>
             <LayoutGrid size={19} strokeWidth={1.8} /> <span className="nav-label">Browse</span>
           </Link>
-          <Link href="/circles" aria-label="Circles" className={`nav-pill ${active("/circles") ? "active" : ""}`}>
+          <Link href="/circles" aria-label="Circles" className={`nav-pill nav-pill--secondary ${active("/circles") ? "active" : ""}`}>
             <MessageCircle size={19} strokeWidth={1.8} /> <span className="nav-label">Circles</span>
           </Link>
-          <Link href="/lists" aria-label="Collections" className={`nav-pill ${active("/lists") ? "active" : ""}`}>
+          <Link href="/lists" aria-label="Collections" className={`nav-pill nav-pill--secondary ${active("/lists") ? "active" : ""}`}>
             <Bookmark size={19} strokeWidth={1.8} /> <span className="nav-label">Collections</span>
           </Link>
           {isPremium ? (
@@ -342,7 +342,7 @@ export function TopNav() {
           )}
           {user?.isStaff && (
             <Link href="/admin" aria-label="Admin console" className={`nav-pill nav-pill--admin ${active("/admin") ? "active" : ""}`}>
-              Admin
+              <span className="nav-label">Admin</span>
             </Link>
           )}
           {user ? (

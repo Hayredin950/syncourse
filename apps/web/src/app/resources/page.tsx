@@ -135,6 +135,12 @@ function ResourcesInner() {
   const countFor = (types: readonly string[]) =>
     types.reduce((sum, type) => sum + (counts[type] ?? 0), 0);
   const narrowed = Boolean(f.q || f.category || f.tag || f.type || f.group);
+  /* A shelf that exists but holds nothing is not a failed search. Saying
+     "nothing matches" there tells the reader to widen a filter they never set. */
+  const emptyShelf =
+    activeGroup && !f.q && !f.category && !f.tag && !f.type && countFor(activeGroup.types) === 0
+      ? activeGroup
+      : null;
   // Editors mark these with the Featured switch. Only worth a wide card on the
   // unfiltered view — inside a search the reader already knows what they want.
   const featured = useMemo(
@@ -306,19 +312,33 @@ function ResourcesInner() {
         ) : grid.length === 0 ? (
           <div className="dark-panel res-empty">
             <Search size={26} style={{ color: "hsl(var(--primary))" }} />
-            <h3>{narrowed ? "Nothing matches that." : "Nothing published yet."}</h3>
+            <h3>
+              {emptyShelf
+                ? `Nothing in ${emptyShelf.label} yet.`
+                : narrowed
+                  ? "Nothing matches that."
+                  : "Nothing published yet."}
+            </h3>
             <p className="muted">
-              {narrowed
-                ? "Try a broader search, or clear the filters."
-                : "Cheat-sheets, roadmaps and notes published in the admin console appear here straight away."}
+              {emptyShelf
+                ? "This shelf is ready — nothing has been published here yet."
+                : narrowed
+                  ? "Try a broader search, or clear the filters."
+                  : "Cheat-sheets, roadmaps and notes published in the admin console appear here straight away."}
             </p>
-            {narrowed && (
-              <button
-                className="btn"
-                onClick={() => apply({ type: "", group: "", q: "", category: "", tag: "", sort: "newest" })}
-              >
-                Clear filters
+            {emptyShelf ? (
+              <button className="btn" onClick={() => apply({ group: "", type: "" })}>
+                Show all resources
               </button>
+            ) : (
+              narrowed && (
+                <button
+                  className="btn"
+                  onClick={() => apply({ type: "", group: "", q: "", category: "", tag: "", sort: "newest" })}
+                >
+                  Clear filters
+                </button>
+              )
             )}
           </div>
         ) : (
@@ -333,7 +353,7 @@ function ResourcesInner() {
                 <AutoLoadMore
                   onLoad={() => setOffset(items.length)}
                   disabled={loading || error}
-                  resetKey={`${f.type}:${f.q}:${f.category}:${f.tag}:${f.sort}:${items.length}`}
+                  resetKey={`${f.group}:${f.type}:${f.q}:${f.category}:${f.tag}:${f.sort}:${items.length}`}
                 />
                 <button className="btn" disabled={loading} onClick={() => setOffset(items.length)}>
                   {loading ? "Loading…" : `Show more (${total - items.length} left)`}

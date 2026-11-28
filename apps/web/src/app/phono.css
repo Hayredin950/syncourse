@@ -211,12 +211,29 @@ h3 { font-size: 16px; }
   .nav-pill--me .nav-label { display: inline; }
   .nav-cat { padding: 6px 10px 6px 9px; font-size: 12px; }
 }
-/* Between 1321 and 1400 the action rail still has labels, so the centre column
-   is tight. Dropping the chip glyphs (not the words) buys ~115px and keeps
-   every shelf named; above 1400 there is room for both. */
-@media (min-width: 1321px) and (max-width: 1400px) {
+/* The last narrow desktop before the mobile header (900–1000) still has eight
+   icon pills; trimming their padding and the centre gutter keeps the five
+   shelf icons from scrolling under the edge. */
+@media (min-width: 900px) and (max-width: 1000px) {
+  .topbar-center { margin: 0 8px; }
+  .nav-pill { padding: 0 8px; }
+  .nav-cats { gap: 4px; }
+  .nav-cat { padding: 7px; }
+}
+/* Eight action pills with labels leave the centre column ~444px even on a
+   1520px header — 98px less than the chip row needs with glyphs. The shelves
+   keep their words; the chip glyph is decorative once the label is readable. */
+@media (min-width: 1241px) {
   .nav-cat svg { display: none; }
   .nav-cat { padding: 7px 12px; }
+}
+/* Between 1321 and 1519 all eight labels cannot share the row with five named
+   shelves. The four secondary destinations go icon-only (title and aria-label
+   still name them); Premium, Admin and the account pill keep their words, so
+   the paid action and the identity anchor never become mystery icons. */
+@media (min-width: 1321px) and (max-width: 1519px) {
+  .nav-pill--secondary .nav-label { display: none; }
+  .nav-pill--secondary { padding: 0 11px; }
 }
 .nav-pill--me.active { border-color: rgba(232,161,58,.6); color: #e8a13a; }
 .nav-me__avatar {
@@ -284,8 +301,9 @@ h3 { font-size: 16px; }
    point where the centre column clears that, the fifth one was sliced in half
    at the scroll edge. Icons keep every shelf one tap away and match the
    icon-only action rail above; the active shelf keeps its label so the current
-   section is still named, and title/aria-label cover the rest. */
-@media (max-width: 1080px) {
+   section is still named, and title/aria-label cover the rest. 1240 is where
+   the text row starts fitting; below it the icons are the honest form. */
+@media (max-width: 1240px) {
   .nav-cat span { display: none; }
   .nav-cat { padding: 8px; }
   .nav-cats { gap: 5px; }
