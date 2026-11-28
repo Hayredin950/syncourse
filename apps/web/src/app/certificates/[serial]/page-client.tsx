@@ -20,8 +20,14 @@ interface Verified {
   thumbnailUrl: string | null;
 }
 
-export default function CertificatePage() {
-  const { serial } = useParams<{ serial: string }>();
+/**
+ * `serial` is passed only by the static-export fallback (`app/not-found.tsx`),
+ * where the route params do not exist. On the normal route it comes from the
+ * URL as before.
+ */
+export default function CertificatePage({ serial: serialProp }: { serial?: string } = {}) {
+  const params = useParams<{ serial: string }>();
+  const serial = serialProp ?? params.serial;
   const router = useRouter();
   const [data, setData] = useState<Verified | null>(null);
   const [missing, setMissing] = useState(false);

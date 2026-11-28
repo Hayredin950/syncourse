@@ -7,6 +7,7 @@ import { CourseDetailView } from "./courses/[slug]/page-client";
 import { ResourceDetailView } from "./resources/[slug]/page-client";
 import LecturerPage from "./lecturers/[slug]/page-client";
 import PublisherPage from "@/components/PublisherPage";
+import CertificatePage from "./certificates/[serial]/page-client";
 
 /**
  * Smart 404 — Cloudflare Pages serves this page for ANY unmatched URL.
@@ -26,7 +27,8 @@ type Hit =
   | { kind: "course"; slug: string }
   | { kind: "resource"; slug: string }
   | { kind: "lecturer"; slug: string }
-  | { kind: "publisher"; slug: string };
+  | { kind: "publisher"; slug: string }
+  | { kind: "certificate"; slug: string };
 
 /** First capture group is the slug. */
 const ROUTES: [RegExp, Hit["kind"]][] = [
@@ -36,6 +38,9 @@ const ROUTES: [RegExp, Hit["kind"]][] = [
   // The publishers route renders the same organization row as /organizations.
   [/^\/organizations\/([^/]+)\/?$/, "publisher"],
   [/^\/publishers\/([^/]+)\/?$/, "publisher"],
+  // Certificates are issued after the build, so a shared serial is always a
+  // fallback hit on the exported build.
+  [/^\/certificates\/([^/]+)\/?$/, "certificate"],
 ];
 
 export default function NotFound() {
@@ -102,5 +107,7 @@ export default function NotFound() {
       return <LecturerPage slug={hit.slug} />;
     case "publisher":
       return <PublisherPage slug={hit.slug} backHref="/organizations" />;
+    case "certificate":
+      return <CertificatePage serial={hit.slug} />;
   }
 }
