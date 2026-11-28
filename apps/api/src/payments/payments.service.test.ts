@@ -27,6 +27,8 @@ interface FakeSub {
   status: string;
   periodStart: Date | null;
   periodEnd: Date | null;
+  amount?: number;
+  currency?: string;
 }
 
 class FakeDb {
@@ -98,14 +100,22 @@ function setup() {
     status: 'pending',
     periodStart: null,
     periodEnd: null,
+    amount: 149,
+    currency: 'ETB',
   });
-  const email = { sendReceipt: async () => ({ sent: true }) };
+  const receipts: Array<{ plan: string; amount: string; method: string }> = [];
+  const email = {
+    sendReceipt: async (_to: string, _name: string, details: { plan: string; amount: string; method: string }) => {
+      receipts.push(details);
+      return { sent: true };
+    },
+  };
   const service = new PaymentsService(
     db as unknown as PrismaService,
     email as unknown as EmailService,
     { configured: false } as never,
   );
-  return { db, service };
+  return { db, service, receipts };
 }
 
 const status = (e: unknown) => (e as { getStatus?: () => number }).getStatus?.();
@@ -173,6 +183,29 @@ test('a replayed webhook acknowledges but does not extend the plan', async () =>
     assert.deepEqual(replay, { ok: true, provider: 'stripe', duplicate: true });
     assert.equal(db.users.get('reader')!.planExpiresAt!.getTime(), expiresAfterFirst);
   });
+});
+
+test('a prorated upgrade receipt shows what was charged, not the list price', async () => {
+  const { db, service, receipts } = setup();
+  // A 3-month upgrade after crediting the live month costs 200 ETB, not 349.
+  db.subs.set('sub1', {
+    id: 'sub1',
+    userId: 'reader',
+    planName: '3m',
+    status: 'pending',
+    periodStart: null,
+    periodEnd: null,
+    amount: 200,
+    currency: 'ETB',
+  });
+  await withEnv({ PAYMENTS_WEBHOOK_SECRET: 'shared-secret' }, async () => {
+    await service.webhookActivate('sub1', 'stripe', 'shared-secret');
+  });
+  // The receipt is deliberately fire-and-forget; let its microtask run.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0]?.amount, '200 ETB');
+  assert.equal(receipts[0]?.plan, '3 Months');
 });
 
 test('a webhook with the wrong secret changes nothing', async () => {

@@ -767,7 +767,16 @@ export class PaymentsService {
     const payment = await this.prisma.tikurPayment.findUnique({
       where: { id: paymentId },
       include: {
-        subscription: { select: { userId: true, planName: true, id: true, periodEnd: true } },
+        subscription: {
+          select: {
+            userId: true,
+            planName: true,
+            id: true,
+            periodEnd: true,
+            amount: true,
+            currency: true,
+          },
+        },
       },
     });
     if (!payment) return { duplicate: false };
@@ -776,6 +785,8 @@ export class PaymentsService {
       id: payment.subscription.id,
       planName: payment.subscription.planName,
       periodEnd: payment.subscription.periodEnd,
+      amount: payment.subscription.amount,
+      currency: payment.subscription.currency,
     });
     if (!activated) return { duplicate: true };
     return { duplicate: false };
@@ -1028,7 +1039,14 @@ export class PaymentsService {
    */
   private async activate(
     userId: string,
-    sub: { id: string; planName: string; periodEnd?: Date | null },
+    sub: {
+      id: string;
+      planName: string;
+      periodEnd?: Date | null;
+      /** What the reader was actually charged — a prorated upgrade is not list price. */
+      amount?: number | null;
+      currency?: string | null;
+    },
   ): Promise<boolean> {
     const plan = PLANS.find((p) => p.id === sub.planName);
     const now = new Date();
@@ -1077,7 +1095,9 @@ export class PaymentsService {
         void this.email
           .sendReceipt(user.email, user.name, {
             plan: plan?.name ?? sub.planName,
-            amount: `${(plan?.priceEtb ?? 0).toLocaleString()} ETB`,
+            // The list price is wrong after a prorated upgrade: the reader paid
+            // the difference, and the receipt has to say what left their wallet.
+            amount: `${(sub.amount ?? plan?.priceEtb ?? 0).toLocaleString()} ${sub.currency ?? 'ETB'}`,
             method: 'Syncourse premium',
           })
           .then((result) => {
