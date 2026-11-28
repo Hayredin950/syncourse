@@ -184,6 +184,11 @@ jobs:
     name: Publish release
     needs: [android, linux, windows, macos]
     runs-on: ubuntu-latest
+    env:
+      # Cross-repository publishing needs a token; expose it at job level so the
+      # mirror step can test for it, because `secrets` is not available in a
+      # step-level `if` expression.
+      DOWNLOADS_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -219,11 +224,11 @@ jobs:
       # DOWNLOADS_TOKEN. Without it this step is skipped rather than failing the
       # build, but the public mirror then has to be updated by hand.
       - name: Mirror to the public downloads repository
-        if: ${{ secrets.DOWNLOADS_TOKEN != '' }}
+        if: ${{ env.DOWNLOADS_TOKEN != '' }}
         uses: softprops/action-gh-release@v2
         with:
           repository: Hayredin950/syncourse-downloads
-          token: ${{ secrets.DOWNLOADS_TOKEN }}
+          token: ${{ env.DOWNLOADS_TOKEN }}
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'app-latest' }}
           name: ${{ github.ref_type == 'tag' && github.ref_name || 'Syncourse latest builds' }}
           make_latest: true
