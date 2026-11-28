@@ -367,6 +367,62 @@ class Plan {
         isBestValue = j['isBestValue'] as bool? ?? false;
 }
 
+/// What one plan would cost *this* reader right now.
+///
+/// The server decides the kind — a live pass cannot be bought again at the
+/// same or a shorter tier, and a longer one credits the unused time — so the
+/// app only has to render the answer, never compute a price.
+class PlanQuote {
+  final String planId;
+  final String kind; // new | upgrade | blocked
+  final double amountEtb, creditEtb;
+  final DateTime? targetExpiry;
+  final String? blockedReason;
+
+  PlanQuote.fromJson(Map<String, dynamic> j)
+      : planId = j['planId'] as String,
+        kind = j['kind'] as String? ?? 'new',
+        amountEtb = (j['amountEtb'] as num?)?.toDouble() ?? 0,
+        creditEtb = (j['creditEtb'] as num?)?.toDouble() ?? 0,
+        targetExpiry = j['targetExpiry'] is String
+            ? DateTime.tryParse(j['targetExpiry'] as String)
+            : null,
+        blockedReason = j['blockedReason'] as String?;
+
+  bool get blocked => kind == 'blocked';
+  bool get upgrade => kind == 'upgrade';
+}
+
+class ActivePass {
+  final String planId, planName;
+  final DateTime? expiresAt;
+  ActivePass.fromJson(Map<String, dynamic> j)
+      : planId = j['planId'] as String? ?? '',
+        planName = j['planName'] as String? ?? 'Premium',
+        expiresAt = j['expiresAt'] is String
+            ? DateTime.tryParse(j['expiresAt'] as String)
+            : null;
+}
+
+class PlanStatus {
+  final ActivePass? active;
+  final List<PlanQuote> quotes;
+  PlanStatus.fromJson(Map<String, dynamic> j)
+      : active = j['active'] is Map
+            ? ActivePass.fromJson(Map<String, dynamic>.from(j['active'] as Map))
+            : null,
+        quotes = ((j['quotes'] as List?) ?? [])
+            .map((e) => PlanQuote.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+
+  PlanQuote? quoteFor(String planId) {
+    for (final q in quotes) {
+      if (q.planId == planId) return q;
+    }
+    return null;
+  }
+}
+
 class UserProfile {
   final String id, name, username, email;
   final String? avatarUrl;

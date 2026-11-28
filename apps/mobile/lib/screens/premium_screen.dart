@@ -13,6 +13,18 @@ import '../widgets/ui.dart';
 /// amount), then either sends the customer to the hosted page or lets them
 /// paste the bank receipt here. The server verifies the transfer against the
 /// bank ledger and unlocks the plan; the app only reports what it decided.
+
+/// A short, unambiguous date ("20 Dec 2026") without pulling in `intl`.
+String _fmtDate(DateTime? d) {
+  if (d == null) return '—';
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final local = d.toLocal();
+  return '${local.day} ${months[local.month - 1]} ${local.year}';
+}
+
 class PremiumScreen extends StatefulWidget {
   const PremiumScreen({super.key});
 
@@ -25,6 +37,9 @@ class _PremiumScreenState extends State<PremiumScreen> {
 
   /// Prices come from `/payments/plans`; nothing on this screen is baked in.
   List<Plan>? _plans;
+
+  /// What each plan costs *this* reader. Null while signed out or unreachable.
+  PlanStatus? _status;
   bool _failed = false;
   final _giftController = TextEditingController();
   bool _redeeming = false;
@@ -72,13 +87,23 @@ class _PremiumScreenState extends State<PremiumScreen> {
     });
     try {
       final plans = await Api.plans();
-      if (mounted) setState(() => _plans = plans);
+      // The status is a convenience, never a blocker: if it fails the reader
+      // still sees the list price and the server still refuses a bad purchase.
+      final status = await Api.planStatus();
+      if (mounted) {
+        setState(() {
+          _plans = plans;
+          _status = status;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
   }
 
   Future<void> _start(Plan plan) async {
+    final quote = _status?.quoteFor(plan.id);
+    if (quote != null && quote.blocked) return;
     final token = await Api.loadToken();
     if (token == null) {
       if (mounted) Navigator.pushNamed(context, '/auth');
@@ -99,6 +124,9 @@ class _PremiumScreenState extends State<PremiumScreen> {
         builder: (_) =>
             _PaySheet(session: Map<String, dynamic>.from(data as Map)),
       );
+      // A verified payment changes what is for sale, so re-ask rather than
+      // leaving the old price list on screen.
+      if (mounted) await _load();
     } on ApiException catch (e) {
       _say(e.message);
     } catch (_) {
@@ -153,6 +181,33 @@ class _PremiumScreenState extends State<PremiumScreen> {
                 title: 'Bigger AI quota',
                 desc: 'A much larger daily assistant allowance'),
             const SizedBox(height: 24),
+            if (_status?.active != null) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.accent, width: 1.2),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${_status!.active!.planName} pass is active',
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Ends ${_fmtDate(_status!.active!.expiresAt)}. A longer plan can '
+                      'start now — the unused part of this pass is credited, so you '
+                      'pay only the difference.',
+                      style: const TextStyle(
+                          fontSize: 12.5, color: AppColors.muted, height: 1.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             if (_failed)
               Column(
                 children: [
@@ -175,6 +230,8 @@ class _PremiumScreenState extends State<PremiumScreen> {
               for (final plan in _plans!)
                 _PlanCard(
                   plan: plan,
+                  quote: _status?.quoteFor(plan.id),
+                  activeUntil: _status?.active?.expiresAt,
                   busy: _busy == plan.id,
                   onTap: _busy == null ? () => _start(plan) : null,
                 ),
@@ -464,9 +521,15 @@ class _Benefit extends StatelessWidget {
 
 class _PlanCard extends StatelessWidget {
   const _PlanCard(
-      {required this.plan, required this.busy, required this.onTap});
+      {required this.plan,
+      required this.quote,
+      required this.activeUntil,
+      required this.busy,
+      required this.onTap});
 
   final Plan plan;
+  final PlanQuote? quote;
+  final DateTime? activeUntil;
   final bool busy;
   final VoidCallback? onTap;
 
@@ -492,72 +555,110 @@ class _PlanCard extends StatelessWidget {
     final headline = monthly != null
         ? '$monthly ${monthly == 1 ? 'Month' : 'Months'}'
         : plan.name;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: plan.isBestValue
-              ? Border.all(color: AppColors.accent, width: 2)
-              : null,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(headline,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 16)),
-                      if (plan.isBestValue) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                              color: AppColors.accent,
-                              borderRadius: BorderRadius.circular(6)),
-                          child: const Text('BEST VALUE',
-                              style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.black)),
-                        ),
+    final blocked = quote?.blocked ?? false;
+    final upgrade = quote?.upgrade ?? false;
+    final amount = quote?.amountEtb ?? plan.priceEtb;
+
+    return Opacity(
+      opacity: blocked ? 0.55 : 1,
+      child: InkWell(
+        onTap: blocked ? null : onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: plan.isBestValue && !blocked
+                ? Border.all(color: AppColors.accent, width: 2)
+                : null,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(headline,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 16)),
+                        if (plan.isBestValue && !blocked) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                                color: AppColors.accent,
+                                borderRadius: BorderRadius.circular(6)),
+                            child: const Text('BEST VALUE',
+                                style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.black)),
+                          ),
+                        ],
+                        if (upgrade) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                                color: AppColors.surfaceRaised,
+                                borderRadius: BorderRadius.circular(6)),
+                            child: const Text('UPGRADE',
+                                style: TextStyle(
+                                    fontSize: 10, fontWeight: FontWeight.w800)),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                  Text(
-                    '${plan.durationDays} days · access on every device · no renewal',
-                    style:
-                        const TextStyle(fontSize: 12, color: AppColors.muted),
-                  ),
-                  if (plan.weeklyEtb > 0)
-                    Text('≈ ${plan.weeklyEtb} ETB / week',
-                        style: const TextStyle(
-                            fontSize: 12, color: AppColors.muted)),
-                ],
+                    ),
+                    Text(
+                      blocked
+                          ? 'Active until ${_fmtDate(activeUntil)}'
+                          : upgrade
+                              ? '${_etb(quote?.creditEtb ?? 0)} ETB credited · ends '
+                                  '${_fmtDate(quote?.targetExpiry)}'
+                              : '${plan.durationDays} days · access on every device · no renewal',
+                      style:
+                          const TextStyle(fontSize: 12, color: AppColors.muted),
+                    ),
+                    if (plan.weeklyEtb > 0 && !blocked && !upgrade)
+                      Text('≈ ${plan.weeklyEtb} ETB / week',
+                          style: const TextStyle(
+                              fontSize: 12, color: AppColors.muted)),
+                  ],
+                ),
               ),
-            ),
-            if (busy)
-              const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-            else ...[
-              Text('${_etb(plan.priceEtb)} ETB',
-                  style: const TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.w800)),
-              const SizedBox(width: 6),
-              const Icon(Icons.chevron_right, color: AppColors.dim, size: 18),
+              if (busy)
+                const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+              else ...[
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (upgrade)
+                      Text('${_etb(plan.priceEtb)} ETB',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.dim,
+                            decoration: TextDecoration.lineThrough,
+                          )),
+                    Text(blocked ? '—' : '${_etb(amount)} ETB',
+                        style: const TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.w800)),
+                  ],
+                ),
+                const SizedBox(width: 6),
+                Icon(blocked ? Icons.lock_outline : Icons.chevron_right,
+                    color: AppColors.dim, size: 18),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

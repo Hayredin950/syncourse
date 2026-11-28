@@ -549,6 +549,17 @@ class Api {
         .toList();
   }
 
+  /// The live pass and each plan's price for this reader. Best-effort: a
+  /// signed-out reader or a flaky call just means the plain price list.
+  static Future<PlanStatus?> planStatus() async {
+    try {
+      final d = await get('/payments/plan-status');
+      return PlanStatus.fromJson(Map<String, dynamic>.from(d as Map));
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Ask the bot to send this lesson's file link to the linked Telegram chat.
   /// This is the real delivery path; the app does not keep a local media cache.
   static Future<Map<String, dynamic>> downloadToTelegram(

@@ -21,6 +21,7 @@ import 'screens/list_detail_screen.dart';
 import 'screens/lists_screen.dart';
 import 'screens/my_learning_screen.dart';
 import 'screens/notifications_screen.dart';
+import 'screens/support_screen.dart';
 import 'screens/offline_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/path_screens.dart';
@@ -213,6 +214,7 @@ class _SynCourseAppState extends State<SynCourseApp> {
         '/organizations': (_) => const OrganizationsScreen(),
         '/download': (_) => const DownloadScreen(),
         '/notifications': (_) => const NotificationsScreen(),
+        '/support': (_) => const SupportScreen(),
         '/onboarding': (_) => const OnboardingScreen(),
       },
       onGenerateRoute: (settings) {

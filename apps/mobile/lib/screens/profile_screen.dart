@@ -1231,25 +1231,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const Icon(Icons.chat_bubble_outline,
                     size: 19, color: AppColors.accent),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Contact support',
+                      const Text('Contact support',
                           style: TextStyle(
                               fontSize: 13, fontWeight: FontWeight.w800)),
-                      SizedBox(height: 2),
-                      Text(
+                      const SizedBox(height: 2),
+                      const Text(
                         'Questions about billing, accounts or a course? We reply within a day.',
                         style: TextStyle(fontSize: 11, color: AppColors.dim),
                       ),
+                      if (supportEmail.isNotEmpty)
+                        GestureDetector(
+                          onTap: () => _open('mailto:$supportEmail'),
+                          child: Text(
+                            supportEmail,
+                            style: const TextStyle(
+                                fontSize: 11, color: AppColors.accent),
+                          ),
+                        ),
                     ],
                   ),
                 ),
                 TextButton(
-                  onPressed: supportEmail.isEmpty
-                      ? null
-                      : () => _open('mailto:$supportEmail'),
+                  onPressed: () => Navigator.pushNamed(context, '/support'),
                   child: const Text('Message'),
                 ),
               ],

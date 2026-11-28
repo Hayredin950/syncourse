@@ -61,3 +61,21 @@ jobs:
 
       - name: Build packages, API and web
         run: npm run build
+
+  mobile:
+    # The Flutter app is a shipped surface (APK, DMG, ZIP, tar.gz). It used to
+    # be typechecked only on the release runner, so a Dart break could reach a
+    # tag before anything noticed. Analyse and test it on every push instead.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze lib
+      - run: flutter test
