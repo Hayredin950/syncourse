@@ -70,7 +70,7 @@ export default function DownloadPage() {
           you already have.
         </h1>
         <p>
-          One codebase, four native builds and the web. Courses, notes, collections and your progress
+          One catalogue, four native builds and the web. Courses, notes, collections and your progress
           stay in sync because every client reads the same API.
         </p>
         <div className="dl-hero__actions">

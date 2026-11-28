@@ -101,12 +101,21 @@ function MonthBars({ data }: { data: { month: string; count: number }[] }) {
   const max = Math.max(...data.map((d) => d.count), 1);
   return (
     <div className="month-bars">
-      {data.map((d) => (
-        <div className="mb-col" key={d.month} title={`${d.month}: ${d.count}`}>
-          <div className={`mb-bar ${d.count === 0 ? "empty" : ""}`} style={{ height: `${Math.max((d.count / max) * 100, d.count > 0 ? 6 : 2)}%` }} />
-          <span className="mb-label">{d.month.slice(5)}</span>
-        </div>
-      ))}
+      {data.map((d) => {
+        // Month keys arrive as `2026-11`; weekday keys as `Mon`. The old
+        // `slice(5)` turned every weekday label into an empty string, so the
+        // "Your week" chart had bars with no days under them.
+        const label = d.month.length > 3 ? d.month.slice(5) : d.month;
+        return (
+          <div className="mb-col" key={d.month} title={`${d.month}: ${d.count}`}>
+            <div
+              className={`mb-bar ${d.count === 0 ? "empty" : ""}`}
+              style={{ height: `${Math.max((d.count / max) * 100, d.count > 0 ? 6 : 2)}%` }}
+            />
+            <span className="mb-label">{label}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -791,6 +800,9 @@ export default function MePage() {
                   <div className="empty-state">
                     <div className="empty-icon">🔄</div>
                     <p>Progress against curated learning paths fills in as you download the courses inside them.</p>
+                    <Link href="/paths" className="btn" style={{ marginTop: 14 }}>
+                      Browse learning paths
+                    </Link>
                   </div>
                 )}
               </div>
