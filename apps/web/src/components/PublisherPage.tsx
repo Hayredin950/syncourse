@@ -93,11 +93,13 @@ export default function PublisherPage({
             <CoverImage src={o.logoUrl} transform={{ width: 160, height: 160 }} alt={o.name} eager />
           </div>
           <div>
-            <span className="eyebrow">Publisher</span>
+            <span className="eyebrow">{typeLabel}</span>
             <h1 className="display" style={{ fontSize: 39, margin: "8px 0 10px" }}>{o.name}</h1>
             <p className="muted" style={{ margin: 0 }}>
-              <span className="badge" style={{ textTransform: "uppercase", letterSpacing: ".08em" }}>{typeLabel}</span>
-              <span style={{ marginLeft: 10 }}>· {compact(o.subscribers)} learners · {o.courses.length} courses</span>
+              {/* "0 learners" read as a failed channel; the course count is the
+                  fact a reader can act on. */}
+              {o.subscribers > 0 ? `${compact(o.subscribers)} learners · ` : ""}
+              {o.courses.length} {o.courses.length === 1 ? "course" : "courses"}
             </p>
           </div>
         </div>

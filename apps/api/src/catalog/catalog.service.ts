@@ -794,8 +794,13 @@ export class CatalogService {
   // ---------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------
-  private isNew(publishedAt: Date, now: Date) {
-    return now.getTime() - publishedAt.getTime() < 30 * 24 * 60 * 60 * 1000;
+  /**
+   * "New" is a short welcome, not a permanent label. A month made half the
+   * catalogue look fresh; a week is long enough to notice a drop and short
+   * enough to stay meaningful.
+   */
+  private isNew(publishedAt: Date, now: Date = new Date()) {
+    return now.getTime() - publishedAt.getTime() < 7 * 24 * 60 * 60 * 1000;
   }
 
   private summary(c: CourseWith, saved?: Set<string>) {
@@ -821,6 +826,8 @@ export class CatalogService {
       lecturerNames: lecturersOf(c).map((l) => l.name),
       organizationName: c.organization?.name ?? null,
       publishedAt: c.publishedAt,
+      /** True for the first week after publishing — drives the card badge. */
+      isNew: this.isNew(c.publishedAt),
       /** Set only while a new drop is still Premium-first. */
       earlyAccessUntil: isEarlyAccess(c.publishedAt)
         ? earlyAccessUntil(c.publishedAt)?.toISOString() ?? null

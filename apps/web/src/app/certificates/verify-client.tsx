@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 
 export default function VerifyPage() {
   const router = useRouter();
@@ -12,6 +13,7 @@ export default function VerifyPage() {
   return (
     <main className="page" style={{ maxWidth: 560 }}>
       <MobileHeader title="Certificates" />
+      <BackButton fallback="/me" />
       <div className="dark-panel dark-panel--pad-lg" style={{ marginTop: 12 }}>
         <ShieldCheck size={28} className="rating" />
         <h1 className="display" style={{ fontSize: 22, margin: "8px 0 4px" }}>Verify a certificate</h1>

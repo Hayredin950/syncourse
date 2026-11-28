@@ -546,7 +546,14 @@ export function Footer() {
         <div>
           <Link href="/support">Contact support</Link> · <Link href="/legal/terms">Terms</Link> ·{" "}
           <Link href="/legal/privacy">Privacy</Link> · <Link href="/legal/refund">Refunds</Link> ·{" "}
-          <Link href="/updates">What&apos;s new</Link>
+          <Link href="/updates">What&apos;s new</Link> ·{" "}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => window.dispatchEvent(new Event("syncourse:shortcuts"))}
+          >
+            Shortcuts
+          </button>
         </div>
         <div style={{ marginTop: 6 }}>
           <Link href="/ethiopian">Ethiopian study material</Link> · <Link href="/books">Books</Link>

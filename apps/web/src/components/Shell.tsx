@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { TopNav, Footer, BottomNav } from "@/components/Nav";
+import Modal from "@/components/Modal";
 import AssistantDock from "@/components/AssistantDock";
 import LegalConsent from "@/components/LegalConsent";
 import TelegramConnectPrompt from "@/components/TelegramConnectPrompt";
@@ -15,6 +16,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const isAssistant = pathname?.startsWith("/assistant");
   // Sign-in is a focused, full-screen task; a chat bubble over it is noise.
   const isAuth = pathname?.startsWith("/auth");
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   // One search shortcut for the whole site. Desktop lands the caret in the top
   // bar; a phone has no top bar, so it opens the search page, which already
@@ -40,6 +42,50 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [isAdmin, pathname, router]);
 
+  /* `/` jumps to search, `?` shows the shortcut sheet — the two keys people
+     reach for without being told. Both stand down while a field has focus so
+     typing a question mark still types one. */
+  useEffect(() => {
+    if (isAdmin) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const el = event.target as HTMLElement | null;
+      const typing =
+        !!el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable);
+      if (typing) return;
+      if (event.key === "?") {
+        event.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      if (event.key === "/") {
+        const field = document.querySelector<HTMLInputElement>("[data-global-search]");
+        if (field) {
+          event.preventDefault();
+          field.focus();
+          field.select();
+        } else if (!pathname?.startsWith("/search")) {
+          event.preventDefault();
+          router.push("/search");
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isAdmin, pathname, router]);
+
+  /* The footer links to this sheet; an event keeps the footer free of Shell's
+     state. */
+  useEffect(() => {
+    const open = () => setShortcutsOpen(true);
+    window.addEventListener("syncourse:shortcuts", open);
+    return () => window.removeEventListener("syncourse:shortcuts", open);
+  }, []);
+
   // The console is a full application, not a page of the site: it brings its own
   // breadcrumb bar, its own nav and its own "back to site" exit. Rendering the
   // public top bar above it stacked two navigations — and since both are sticky,
@@ -58,6 +104,30 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       {!isAdmin && !isAssistant && !isAuth && <AssistantDock />}
       {!isAdmin && !isAuth && <TelegramConnectPrompt />}
       {!isAdmin && !isAuth && <Onboarding />}
+      <Modal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        title="Keyboard shortcuts"
+        subtitle="Everything on the site can be reached without a mouse."
+        width={460}
+      >
+        <ul className="shortcut-list">
+          {[
+            ["Ctrl / ⌘ + K", "Focus the search box"],
+            ["/", "Jump to search from anywhere"],
+            ["Enter", "Open the highlighted result"],
+            ["↑ / ↓", "Move through search suggestions"],
+            ["Esc", "Close a menu, sheet or dialog"],
+            ["Tab / Shift + Tab", "Move between controls"],
+            ["?", "Open this list"],
+          ].map(([key, what]) => (
+            <li key={key}>
+              <kbd>{key}</kbd>
+              <span>{what}</span>
+            </li>
+          ))}
+        </ul>
+      </Modal>
       <LegalConsent />
     </div>
   );

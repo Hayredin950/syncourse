@@ -11,6 +11,7 @@ import type { HomeData, Plan } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import { CoverImage } from "@/components/CoverImage";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 import { Sk } from "@/components/Skeleton";
 import { LoadError } from "@/components/LoadError";
 import { Toast } from "@/components/Toast";
@@ -222,6 +223,7 @@ export default function PremiumPage() {
   return (
     <main className="page">
       <MobileHeader title="Premium" />
+      <BackButton fallback="/me" />
 
       {/* hero — blurred course collage background */}
       <div className="premium-hero">
@@ -412,7 +414,7 @@ export default function PremiumPage() {
                     target="_blank"
                     rel="noreferrer"
                     className="btn primary"
-                    style={{ display: "inline-block", marginTop: 12 }}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 7, marginTop: 12, whiteSpace: "nowrap" }}
                   >
                     Pay now on the secure checkout page <ArrowRight size={14} />
                   </a>

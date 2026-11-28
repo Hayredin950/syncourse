@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Sparkles } from "lucide-react";
+import { Search, Sparkles } from "lucide-react";
 import { get } from "@/lib/api";
 import type { CourseSummary } from "@/lib/types";
 import { CourseCard } from "@/components/CourseCard";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
+import { Menu } from "@/components/Menu";
 import { SkCard } from "@/components/Skeleton";
 import { useAuth } from "@/lib/auth";
 
@@ -28,6 +30,9 @@ export default function ForYouPage() {
   const { user, loading } = useAuth();
   const [data, setData] = useState<ForYou | null>(null);
   const [error, setError] = useState(false);
+  const [q, setQ] = useState("");
+  const [level, setLevel] = useState("all");
+  const [sort, setSort] = useState("match");
 
   useEffect(() => {
     if (loading) return;
@@ -41,10 +46,35 @@ export default function ForYouPage() {
   }, [user, loading]);
 
   const courses = data?.courses ?? [];
+  const levels = useMemo(
+    () => Array.from(new Set(courses.map((c) => c.level).filter(Boolean))),
+    [courses],
+  );
+  /* The API already ordered by relevance. Filtering and re-sorting happen here
+     because the whole shelf is in memory — a round trip per keystroke would
+     only add latency. */
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const next = courses.filter((c) => {
+      if (level !== "all" && c.level !== level) return false;
+      if (!needle) return true;
+      return (
+        c.title.toLowerCase().includes(needle) ||
+        (c.description ?? "").toLowerCase().includes(needle) ||
+        c.categoryNames.some((n) => n.toLowerCase().includes(needle))
+      );
+    });
+    if (sort === "rating") return [...next].sort((a, b) => b.ratingAvg - a.ratingAvg);
+    if (sort === "newest") return [...next].sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || ""));
+    if (sort === "downloads") return [...next].sort((a, b) => b.downloadCount - a.downloadCount);
+    if (sort === "a-z") return [...next].sort((a, b) => a.title.localeCompare(b.title));
+    return next;
+  }, [courses, q, level, sort]);
 
   return (
     <main className="page">
       <MobileHeader title="For you" />
+      <BackButton fallback="/" />
       <div className="page-head">
         <div className="page-head__main">
           <span className="eyebrow">
@@ -104,11 +134,64 @@ export default function ForYouPage() {
           </Link>
         </div>
       ) : (
-        <div className="grid" style={{ marginTop: 22 }}>
-          {courses.map((c) => (
-            <CourseCard key={c.id} course={c} fill />
-          ))}
-        </div>
+        <>
+          <div className="filters browse-toolbar" style={{ marginTop: 18 }}>
+            <input
+              className="filter-search"
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search your shelf…"
+              aria-label="Search recommendations"
+            />
+            <Menu
+              value={level}
+              onChange={setLevel}
+              label="Filter by level"
+              prefix="Level"
+              options={[
+                { value: "all", label: "All levels" },
+                ...levels.map((l) => ({ value: l, label: l })),
+              ]}
+            />
+            <Menu
+              value={sort}
+              onChange={setSort}
+              label="Sort recommendations"
+              prefix="Sort"
+              options={[
+                { value: "match", label: "Best match" },
+                { value: "rating", label: "Top rated" },
+                { value: "newest", label: "Newest" },
+                { value: "downloads", label: "Most downloaded" },
+                { value: "a-z", label: "A–Z" },
+              ]}
+            />
+          </div>
+          {shown.length === 0 ? (
+            <div className="dark-panel dark-panel--pad-xl" style={{ textAlign: "center", marginTop: 18 }}>
+              <Search size={26} className="rating" />
+              <h2 style={{ margin: "10px 0 6px", fontSize: 20 }}>Nothing matches those filters</h2>
+              <p className="muted" style={{ margin: "0 0 16px" }}>Try a broader word or another level.</p>
+              <button
+                className="btn"
+                onClick={() => {
+                  setQ("");
+                  setLevel("all");
+                  setSort("match");
+                }}
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : (
+            <div className="grid" style={{ marginTop: 22 }}>
+              {shown.map((c) => (
+                <CourseCard key={c.id} course={c} fill />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </main>
   );

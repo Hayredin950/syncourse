@@ -1179,6 +1179,11 @@ select.badge option, .toolbar-select option { background: #1a1815; color: #f5f2e
   outline: none;
   transition: border-color .15s, background .15s;
 }
+/* Password dots inherit the 14px text size and render as pinpricks in Urbanist.
+   A step up plus a little tracking makes the masked value legible without
+   turning the field into a different control. */
+.form-input[type="password"], .auth-input input[type="password"] { font-size: 18px; letter-spacing: .16em; }
+.form-input[type="password"]::placeholder { font-size: 14px; letter-spacing: 0; }
 .form-input::placeholder, .auth-input input::placeholder { color: rgba(184,175,164,.55); }
 .form-input:focus, .auth-input input:focus { border-color: rgba(232,161,58,.65); background: #161513; }
 textarea.form-input { padding: 12px 16px; min-height: 110px; resize: vertical; }
@@ -2028,6 +2033,52 @@ a.lesson:hover, button.lesson:hover { background: #1a1815; border-color: rgba(24
 .filter-search:focus { border-color: rgba(232,161,58,.6); background: #161513; }
 .filter-search::placeholder { color: rgba(184,175,164,.5); }
 .filters .pills { flex-wrap: wrap; }
+
+/* Browse keeps one toolbar row: search grows, the sort menu and the single
+   view toggle keep their width, and Filters closes the line. */
+.browse-toolbar { flex-wrap: nowrap; }
+.browse-toolbar .filter-search { flex: 1 1 200px; }
+.browse-toolbar .menu-btn { height: 42px; }
+.browse-toolbar .icon-btn { flex: none; width: 42px; height: 42px; padding: 0; }
+.browse-toolbar .btn { flex: none; }
+.menu-prefix { color: #7d756a; font-weight: 500; }
+.shortcut-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.shortcut-list li { display: flex; align-items: center; justify-content: space-between; gap: 18px; font-size: 13px; }
+.shortcut-list kbd {
+  flex: none;
+  min-width: 92px;
+  padding: 5px 9px;
+  border: 1px solid rgba(245,242,234,.16);
+  border-bottom-width: 2px;
+  border-radius: 8px;
+  background: #131211;
+  color: #f5f2ea;
+  font-family: var(--app-font-mono);
+  font-size: 11px;
+  text-align: center;
+}
+.shortcut-list span { color: #b8afa4; text-align: right; }
+/* A dialog owns the screen; the floating launcher would sit over its corner. */
+body:has(.sheet) button[aria-controls="assistant-dock"] { display: none; }
+.titles-toolbar__controls { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
+.titles-toolbar__controls .menu-btn { height: 38px; }
+.titles-toolbar__controls .icon-btn { flex: none; width: 38px; height: 38px; padding: 0; }
+@media (max-width: 620px) {
+  .titles-toolbar__controls { flex-wrap: wrap; width: 100%; }
+  .titles-toolbar__controls .filter-search { flex: 1 1 100%; width: 100% !important; }
+}
+@media (max-width: 640px) {
+  .browse-toolbar { flex-wrap: wrap; }
+  .browse-toolbar .filter-search { flex-basis: 100%; }
+  .browse-toolbar .btn { flex: 1 1 auto; justify-content: center; }
+}
+
+/* No more than six posters in a row. Beyond that the titles truncate to two
+   words and the covers stop being recognisable. */
+@media (min-width: 1100px) {
+  .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .course-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
 .s-more { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 34px; }
 .s-more__note { color: #e1877b; font-size: 12px; }
 

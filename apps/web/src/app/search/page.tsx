@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Building2, FileText, Mic, Search, Square, X } from "lucide-react";
 import { get, post } from "@/lib/api";
 import { openAssistant } from "@/lib/assistantDock";
@@ -115,6 +115,7 @@ function ResourceHit({ r }: { r: ResourceSummary }) {
 
 function SearchInner() {
   const params = useSearchParams();
+  const router = useRouter();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [kind, setKind] = useState<SearchKind>(() => {
     const fromUrl = params.get("type");
@@ -165,6 +166,30 @@ function SearchInner() {
   };
 
   useEffect(() => () => rec.current?.stop(), []);
+
+  /* The top bar sends people to `/search?q=…`. `useState` reads the URL once,
+     on mount, so arriving that way while this page was already open left the
+     box — and therefore the results — on the old query. Mirror the URL whenever
+     it changes. Typing does not touch the URL, so this never fights the input. */
+  useEffect(() => {
+    const urlQ = params.get("q") ?? "";
+    setQ((current) => (current === urlQ ? current : urlQ));
+    const fromUrl = params.get("type");
+    if (isKind(fromUrl)) setKind(fromUrl);
+  }, [params]);
+
+  /* Keep the address bar shareable: submitting the box rewrites `q` without a
+     navigation, so a reload or a copied link keeps the search. */
+  const commitQuery = () => {
+    const query = q.trim();
+    const next = new URLSearchParams(params.toString());
+    if (query) next.set("q", query);
+    else next.delete("q");
+    if (kind !== "all") next.set("type", kind);
+    else next.delete("type");
+    const url = next.toString();
+    router.replace(url ? `/search?${url}` : "/search", { scroll: false });
+  };
 
   useEffect(() => {
     get<{ trending: string[] }>("/search/trending")
@@ -283,6 +308,12 @@ function SearchInner() {
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commitQuery();
+            }
+          }}
           placeholder="Search courses, resources, lecturers, channels"
           aria-label="Search the catalogue"
           enterKeyHint="search"

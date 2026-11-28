@@ -709,7 +709,10 @@ p { text-wrap: pretty; }
 .activity-card:nth-child(2) .activity-icon { background: rgba(255,255,255,.08); color: #d1d5db; }
 .activity-card:nth-child(3) .activity-icon { background: rgba(239, 68, 68, .16); color: #ef4444; }
 .activity-card strong { display: block; font-size: 17px; }
-.activity-card span.muted { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+/* Was 11px uppercase with letter-spacing — the "harsh" text on the Premium
+   page. Supporting copy is read, not scanned, so it keeps sentence case and a
+   normal measure. */
+.activity-card span.muted { font-size: 12.5px; line-height: 1.5; letter-spacing: 0; text-transform: none; }
 
 /* horizontal ranked bars */
 .bar-list { display: flex; flex-direction: column; gap: 9px; }
@@ -746,7 +749,10 @@ p { text-wrap: pretty; }
 .avatar-cell { text-align: center; }
 .avatar-cell .avatar-sm { position: relative; width: 48px; height: 48px; border-radius: 50%; margin: 0 auto 5px; display: grid; place-items: center; font-weight: 800; font-size: 15px; background: hsl(var(--accent) / .14); color: hsl(var(--accent)); overflow: hidden; }
 .avatar-cell .avatar-sm img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.avatar-cell .avatar-name { font-size: 10px; color: hsl(var(--muted-foreground)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* `display: block` is what makes the ellipsis work. As an inline span the name
+   ignored the cell width and spilled into its neighbour — the overlapping
+   instructor names on the stats tab. */
+.avatar-cell .avatar-name { display: block; font-size: 10.5px; color: hsl(var(--muted-foreground)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* settings rows */
 /* Wraps, and the label side can shrink. These are label-and-action rows — "Google

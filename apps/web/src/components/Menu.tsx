@@ -17,6 +17,7 @@ export function Menu({
   options,
   onChange,
   label,
+  prefix,
   align = "left",
   className = "",
 }: {
@@ -24,6 +25,8 @@ export function Menu({
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
   label?: string;
+  /** A quiet caption before the current choice, e.g. "Sort". */
+  prefix?: string;
   align?: "left" | "right";
   className?: string;
 }) {
@@ -89,6 +92,7 @@ export function Menu({
         aria-expanded={open}
         aria-label={label}
       >
+        {prefix && <span className="menu-prefix">{prefix}</span>}
         <span>{current?.label ?? label ?? "Select"}</span>
         <ChevronDown className="chev" size={14} strokeWidth={2.2} />
       </button>

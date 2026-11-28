@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Bookmark, Check, Download, LayoutGrid, List, Play } from "lucide-react";
+import { Menu } from "@/components/Menu";
 import { useAuth } from "@/lib/auth";
 import { post } from "@/lib/api";
 import { CoverImage } from "@/components/CoverImage";
@@ -164,26 +165,36 @@ export function TitleToolbar({
       <h2>
         Titles <span className="muted">{plural(total, "title")}</span>
       </h2>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      <div className="titles-toolbar__controls">
         <input
           className="filter-search"
-          style={{ width: 180, height: 36 }}
+          style={{ width: 180, height: 38 }}
           placeholder="Filter titles…"
+          aria-label="Filter titles"
           onChange={(e) => onFilter(e.target.value)}
         />
-        <select className="toolbar-select" value={sort} onChange={(e) => setSort(e.target.value as SortMode)} aria-label="Sort">
-          <option value="top">Top rated</option>
-          <option value="newest">Newest</option>
-          <option value="az">A–Z</option>
-        </select>
-        <div className="view-toggle" role="group" aria-label="View">
-          <button className={view === "list" ? "active" : ""} onClick={() => setView("list")} aria-label="List view">
-            <List size={14} />
-          </button>
-          <button className={view === "grid" ? "active" : ""} onClick={() => setView("grid")} aria-label="Grid view">
-            <LayoutGrid size={14} />
-          </button>
-        </div>
+        <Menu
+          value={sort}
+          onChange={(v) => setSort(v as SortMode)}
+          label="Sort titles"
+          prefix="Sort"
+          options={[
+            { value: "top", label: "Top rated" },
+            { value: "newest", label: "Newest" },
+            { value: "az", label: "A–Z" },
+          ]}
+        />
+        {/* One button, two states — a grid and a list icon side by side read as
+            two choices and left both looking selectable at once. */}
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => setView(view === "grid" ? "list" : "grid")}
+          aria-label={view === "grid" ? "Switch to list view" : "Switch to grid view"}
+          title={view === "grid" ? "Switch to list view" : "Switch to grid view"}
+        >
+          {view === "grid" ? <List size={15} /> : <LayoutGrid size={15} />}
+        </button>
       </div>
     </div>
   );

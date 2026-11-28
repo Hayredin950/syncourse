@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Download, Heart, LayoutGrid, List, Search, Star } from "lucide-react";
+import { Download, Filter, Heart, LayoutGrid, List, RotateCcw, Search, Star } from "lucide-react";
 import { get } from "@/lib/api";
 import type { LibraryData, LibraryCourse } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
@@ -12,6 +12,8 @@ import { SkRows } from "@/components/Skeleton";
 import { LoadError } from "@/components/LoadError";
 import { CoverImage } from "@/components/CoverImage";
 import { hueFromString } from "@/components/CourseCard";
+import { Menu } from "@/components/Menu";
+import Modal from "@/components/Modal";
 
 /**
  * A reader's library: downloaded, saved, liked.
@@ -178,6 +180,7 @@ function MyLibrary() {
   const [level, setLevel] = useState("all");
   const [plan, setPlan] = useState<"all" | "premium" | "free">("all");
   const [sort, setSort] = useState<"newest" | "rating" | "a-z" | "premium">("newest");
+  const [showFilters, setShowFilters] = useState(false);
 
   const load = useCallback(() => {
     setFailed(false);
@@ -223,6 +226,7 @@ function MyLibrary() {
   }, [rows, query, level, plan, sort]);
 
   const filtersOn = query.trim() !== "" || level !== "all" || plan !== "all";
+  const filterCount = (level !== "all" ? 1 : 0) + (plan !== "all" ? 1 : 0);
   const clearFilters = () => {
     setQuery("");
     setLevel("all");
@@ -280,7 +284,7 @@ function MyLibrary() {
 
       {rows.length > 0 && (
         <>
-          <div className="filters" style={{ marginTop: 14 }}>
+          <div className="filters browse-toolbar" style={{ marginTop: 14 }}>
             <input
               className="filter-search"
               type="search"
@@ -289,68 +293,31 @@ function MyLibrary() {
               placeholder="Search your library"
               aria-label="Search your library"
             />
-            <div className="pills" role="group" aria-label="Filter by level">
-              <button
-                className={`badge ${level === "all" ? "primary" : ""}`}
-                onClick={() => setLevel("all")}
-                aria-pressed={level === "all"}
-                aria-label="All levels"
-              >
-                All
-              </button>
-              {levels.map((l) => (
-                <button
-                  key={l}
-                  className={`badge ${level === l ? "primary" : ""}`}
-                  onClick={() => setLevel(level === l ? "all" : l)}
-                  aria-pressed={level === l}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
-            <div className="pills" role="group" aria-label="Filter by plan">
-              {(["all", "free", "premium"] as const).map((p) => (
-                <button
-                  key={p}
-                  className={`badge ${plan === p ? "primary" : ""}`}
-                  onClick={() => setPlan(p)}
-                  aria-pressed={plan === p}
-                >
-                  {p === "all" ? "All plans" : p === "premium" ? "Premium" : "Free"}
-                </button>
-              ))}
-            </div>
-            <label className="mono" style={{ fontSize: 11, display: "flex", gap: 6, alignItems: "center" }}>
-              Sort
-              <select
-                className="badge"
-                value={sort}
-                onChange={(e) => setSort(e.target.value as typeof sort)}
-                aria-label="Sort your library"
-              >
-                <option value="newest">Newest</option>
-                <option value="rating">Top rated</option>
-                <option value="a-z">A–Z</option>
-                <option value="premium">Premium first</option>
-              </select>
-            </label>
-            <div className="pills" role="group" aria-label="Layout">
-              <button
-                className={`badge ${view === "grid" ? "primary" : ""}`}
-                onClick={() => setView("grid")}
-                aria-pressed={view === "grid"}
-              >
-                <LayoutGrid size={13} /> Grid
-              </button>
-              <button
-                className={`badge ${view === "list" ? "primary" : ""}`}
-                onClick={() => setView("list")}
-                aria-pressed={view === "list"}
-              >
-                <List size={13} /> List
-              </button>
-            </div>
+            <Menu
+              value={sort}
+              onChange={(v) => setSort(v as typeof sort)}
+              label="Sort your library"
+              prefix="Sort"
+              options={[
+                { value: "newest", label: "Newest" },
+                { value: "rating", label: "Top rated" },
+                { value: "a-z", label: "A–Z" },
+                { value: "premium", label: "Premium first" },
+              ]}
+            />
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setView(view === "grid" ? "list" : "grid")}
+              aria-label={view === "grid" ? "Switch to list view" : "Switch to grid view"}
+              title={view === "grid" ? "Switch to list view" : "Switch to grid view"}
+            >
+              {view === "grid" ? <List size={16} /> : <LayoutGrid size={16} />}
+            </button>
+            <button type="button" className="btn" onClick={() => setShowFilters(true)}>
+              <Filter size={14} /> Filters{" "}
+              <span className="badge" style={{ padding: "2px 7px", marginLeft: 4 }}>{filterCount}</span>
+            </button>
           </div>
           {filtersOn && (
             <p
@@ -363,6 +330,56 @@ function MyLibrary() {
                 Clear filters
               </button>
             </p>
+          )}
+          {showFilters && (
+            <Modal
+              open
+              onClose={() => setShowFilters(false)}
+              title="Filters"
+              subtitle={filterCount === 0 ? "Nothing narrowed yet." : `${filterCount} filter${filterCount === 1 ? "" : "s"} on`}
+              width={440}
+              footer={
+                <div className="sheet-foot__row">
+                  <button type="button" className="btn danger" onClick={clearFilters} disabled={!filtersOn}>
+                    <RotateCcw size={14} /> Clear all
+                  </button>
+                  <button type="button" className="btn primary btn--grow" onClick={() => setShowFilters(false)}>
+                    Show {filtered.length} of {rows.length}
+                  </button>
+                </div>
+              }
+            >
+              <div style={{ marginBottom: 18 }}>
+                <div className="mono" style={{ fontSize: 10, letterSpacing: ".12em", color: "#c79b62", marginBottom: 10 }}>Level</div>
+                <div className="pills">
+                  <button className={`badge ${level === "all" ? "primary" : ""}`} onClick={() => setLevel("all")}>All levels</button>
+                  {levels.map((l) => (
+                    <button
+                      key={l}
+                      className={`badge ${level === l ? "primary" : ""}`}
+                      onClick={() => setLevel(level === l ? "all" : l)}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="mono" style={{ fontSize: 10, letterSpacing: ".12em", color: "#c79b62", marginBottom: 10 }}>Access</div>
+                <div className="pills">
+                  {(["all", "free", "premium"] as const).map((p) => (
+                    <button
+                      key={p}
+                      className={`badge ${plan === p ? "primary" : ""}`}
+                      onClick={() => setPlan(p)}
+                      aria-pressed={plan === p}
+                    >
+                      {p === "all" ? "All plans" : p === "premium" ? "Premium" : "Free"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </Modal>
           )}
         </>
       )}

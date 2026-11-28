@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 import {
   APP_BUILDS,
   APP_LATEST,
@@ -59,6 +60,7 @@ export default function DownloadPage() {
   return (
     <main className="page dl-page">
       <MobileHeader title="Get the app" />
+      <BackButton fallback="/" />
 
       <header className="dl-hero">
         <span className="eyebrow">Syncourse everywhere</span>

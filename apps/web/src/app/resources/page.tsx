@@ -166,7 +166,10 @@ function ResourcesInner() {
             <LayoutGrid size={13} /> All
             {libraryTotal > 0 && <b>{libraryTotal}</b>}
           </button>
-          {TYPE_ORDER.map((t) => {
+          {/* Only kinds that actually exist. The taxonomy has room for books,
+              lecture notes, slides, tests and exams; showing eleven tabs with
+              seven empty counts made the library look unfinished. */}
+          {TYPE_ORDER.filter((t) => counts[t] || f.type === t).map((t) => {
             const meta = typeMeta(t);
             const Icon = meta.icon;
             return (

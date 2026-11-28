@@ -78,9 +78,10 @@ export function CoverArt({
           {course.isNew && (
             <span
               className="cover-badge added"
+              title="Published in the last 7 days"
               style={course.isPremium ? { top: "auto", bottom: 10, left: "auto", right: 10 } : undefined}
             >
-              Added
+              New
             </span>
           )}
         </>
@@ -205,7 +206,6 @@ export function CourseCard({
         </div>
       </div>
       <div className="card-title">{course.title}</div>
-      {course.isNew && <span className="card-added">Added</span>}
       <div className="card-meta">
         {/* An unrated course scored 0.0 out of five, which is worse than saying
             nothing: it reads as a verdict rather than as a course nobody has

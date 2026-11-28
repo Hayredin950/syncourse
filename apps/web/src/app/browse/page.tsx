@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { BookOpen, Crown, Filter, LayoutGrid, RotateCcw, Search, SlidersHorizontal, Zap } from "lucide-react";
+import { BookOpen, Crown, Filter, LayoutGrid, List, RotateCcw, Search, Zap } from "lucide-react";
 import { get } from "@/lib/api";
 import { plural } from "@/lib/format";
 import type { CourseSummary } from "@/lib/types";
@@ -18,9 +18,6 @@ import { LoadError } from "@/components/LoadError";
 import { tabKeyDown } from "@/lib/tabKeys";
 
 const LEVELS = ["All Levels", "Beginner", "Intermediate", "Advanced"];
-// Courses only — cheat-sheets, roadmaps and notes are Resources with their own
-// index at /resources, so filtering the catalogue to either returned nothing.
-const TYPES = ["course", "mini-course"];
 /** One page of the grid. The API caps at 100, so this is a calm first screen. */
 const BROWSE_PAGE = 24;
 /** The tab strip that replaced the site-wide second nav row. */
@@ -48,6 +45,24 @@ function BrowseInner() {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [view, setView] = useState<"grid" | "list">("grid");
+  // The choice is a preference, not a per-visit decision.
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("syncourse.browse.view");
+      if (saved === "grid" || saved === "list") setView(saved);
+    } catch {
+      /* private mode — the default is fine */
+    }
+  }, []);
+  const toggleView = () => {
+    const next = view === "grid" ? "list" : "grid";
+    setView(next);
+    try {
+      window.localStorage.setItem("syncourse.browse.view", next);
+    } catch {
+      /* ignore */
+    }
+  };
   const [categories, setCategories] = useState<{ name: string; slug: string }[]>([]);
   /* The full instructor list, with the number of live courses each one teaches.
      A dropdown is the only shape that fits 40+ names in a 480px sheet. */
@@ -209,10 +224,6 @@ function BrowseInner() {
           <h1 className="display page-head__title" style={{ textTransform: "capitalize" }}>{heading}</h1>
           <p className="muted mono" style={{ fontSize: 11, margin: 0 }}>{plural(total, "result")}</p>
         </div>
-        <button className="btn" onClick={() => setShowFilters(true)}>
-          <Filter size={14} /> Filters{" "}
-          <span className="badge" style={{ padding: "2px 7px", marginLeft: 4 }}>{activeFilterCount}</span>
-        </button>
       </div>
 
       {/* The content-type tabs the top bar used to carry. Here they can show what
@@ -247,15 +258,19 @@ function BrowseInner() {
         ))}
       </div>
 
-      <div className="filters">
+      {/* One row: the box, the sort, the single view toggle and the sheet.
+          Category, instructor, access and rating live in Filters — repeating
+          them here made the toolbar the busiest thing on the page. */}
+      <div className="filters browse-toolbar">
         <input
           className="filter-search"
+          type="search"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
             setLoading(true);
           }}
-          placeholder="Search courses as you type — or press Enter for ranked search"
+          placeholder="Search courses…"
           aria-label="Search these courses"
           onKeyDown={(e) => {
             if (e.key === "Enter" && q.trim()) {
@@ -263,47 +278,26 @@ function BrowseInner() {
             }
           }}
         />
-        <div className="pills">
-          {/* Two dropdowns replace the eight-category strip: the full list is
-              searchable, and the row stays one line on a phone. */}
-          <SearchableMenu
-            value={category}
-            onChange={(v) => setParam("category", v)}
-            label="Filter by category"
-            placeholder="Filter categories…"
-            options={[
-              { value: "", label: "All categories" },
-              ...categories.map((c) => ({ value: c.slug, label: c.name })),
-            ]}
-          />
-          <SearchableMenu
-            value={lecturer}
-            onChange={(v) => setParam("lecturer", v)}
-            label="Filter by instructor"
-            placeholder="Filter instructors…"
-            options={[
-              { value: "", label: "All instructors" },
-              ...lecturers.map((l) => ({ value: l.slug, label: l.name, meta: `${l.courseCount}` })),
-            ]}
-          />
-          <button className="badge" onClick={() => setView(view === "grid" ? "list" : "grid")}>
-            <SlidersHorizontal size={13} /> {view === "grid" ? "Grid" : "List"}
-          </button>
-          <button
-            className={`badge ${premium === "premium" ? "primary" : ""}`}
-            onClick={() => setParam("premium", premium === "premium" ? "" : "premium")}
-            aria-pressed={premium === "premium"}
-          >
-            <Crown size={12} /> Premium
-          </button>
-          <button
-            className={`badge ${premium === "free" ? "primary" : ""}`}
-            onClick={() => setParam("premium", premium === "free" ? "" : "free")}
-            aria-pressed={premium === "free"}
-          >
-            Free
-          </button>
-        </div>
+        <Menu
+          value={sort}
+          onChange={(v) => setParam("sort", v === "newest" ? "" : v)}
+          label="Sort courses"
+          prefix="Sort"
+          options={SORTS}
+        />
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={toggleView}
+          aria-label={view === "grid" ? "Switch to list view" : "Switch to grid view"}
+          title={view === "grid" ? "Switch to list view" : "Switch to grid view"}
+        >
+          {view === "grid" ? <List size={16} /> : <LayoutGrid size={16} />}
+        </button>
+        <button type="button" className="btn" onClick={() => setShowFilters(true)}>
+          <Filter size={14} /> Filters{" "}
+          <span className="badge" style={{ padding: "2px 7px", marginLeft: 4 }}>{activeFilterCount}</span>
+        </button>
       </div>
 
       {loading ? (
@@ -383,16 +377,6 @@ function BrowseInner() {
             </div>
           }
         >
-            <FilterGroup title="Content type">
-              <div className="pills">
-                {TYPES.map((t) => (
-                  <Chip key={t} active={type === t} onClick={() => setParam("type", type === t ? "" : t)}>
-                    {t}
-                  </Chip>
-                ))}
-              </div>
-            </FilterGroup>
-
             <FilterGroup title="Access">
               <div className="pills">
                 <Chip active={!premium} onClick={() => setParam("premium", "")}>All</Chip>
@@ -449,21 +433,11 @@ function BrowseInner() {
               </FilterGroup>
             </div>
 
-            <FilterGroup title="Min rating">
+            <FilterGroup title="Min rating" last>
               <div className="pills">
                 {["", "4", "4.5", "4.8"].map((r) => (
                   <Chip key={r || "any"} active={minRating === r} onClick={() => setParam("minRating", minRating === r ? "" : r)}>
                     {r ? `${r}★+` : "Any"}
-                  </Chip>
-                ))}
-              </div>
-            </FilterGroup>
-
-            <FilterGroup title="Sort" last>
-              <div className="pills">
-                {SORTS.map((s) => (
-                  <Chip key={s.value} active={sort === s.value} onClick={() => setParam("sort", sort === s.value ? "newest" : s.value)}>
-                    {s.label}
                   </Chip>
                 ))}
               </div>
