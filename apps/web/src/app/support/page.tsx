@@ -79,6 +79,23 @@ export default function SupportPage() {
     loadTickets();
   }, [loadTickets]);
 
+  /**
+   * A support_reply notification deep-links to `/support?ticket=<id>`. Land on
+   * that conversation with the reply box already open, instead of making the
+   * reader find it in the list. Read from `location` rather than
+   * `useSearchParams` so the static export keeps prerendering this page.
+   */
+  useEffect(() => {
+    if (!tickets || tickets.length === 0) return;
+    const id = new URLSearchParams(window.location.search).get("ticket");
+    if (!id) return;
+    const match = tickets.find((t) => t.id === id);
+    if (!match) return;
+    setReplyFor(id);
+    const el = document.getElementById(`ticket-${id}`);
+    el?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [tickets]);
+
   useEffect(() => {
     get<SupportSettings>("/support/settings")
       .then((s) => setSettings({ ...FALLBACK, ...s }))
@@ -231,7 +248,7 @@ export default function SupportPage() {
           </div>
           <div style={{ display: "grid", gap: 12 }}>
             {tickets.map((t) => (
-              <article key={t.id} className="dark-panel dark-panel--pad">
+              <article key={t.id} id={`ticket-${t.id}`} className="dark-panel dark-panel--pad">
                 <header
                   style={{
                     display: "flex",

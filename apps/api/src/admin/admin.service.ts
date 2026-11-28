@@ -2443,7 +2443,9 @@ export class AdminService {
             type: 'support_reply',
             title: 'Support replied',
             body: message.length > 240 ? `${message.slice(0, 237)}…` : message,
-            deepLink: '/support',
+            // Straight to the conversation, not the top of the support page:
+            // the answer is only useful next to the question it replies to.
+            deepLink: `/support?ticket=${ticket.id}`,
           },
         })
         .catch(() => undefined);

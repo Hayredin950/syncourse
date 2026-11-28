@@ -31,10 +31,18 @@ class _SupportScreenState extends State<SupportScreen> {
   bool _signedOut = false;
   String? _error;
   String? _notice;
+  String? _initialTicket;
+  bool _argsRead = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_argsRead) return;
+    _argsRead = true;
+    // A support_reply notification opens `/support?ticket=<id>`; the router
+    // passes that id as the route argument so the thread opens straight away.
+    final arg = ModalRoute.of(context)?.settings.arguments;
+    if (arg is String && arg.isNotEmpty) _initialTicket = arg;
     _load();
   }
 
@@ -65,8 +73,9 @@ class _SupportScreenState extends State<SupportScreen> {
         _signedOut = false;
         _loading = false;
       });
-      final open = _openId;
-      if (open != null) await _open(open, silent: true);
+      final open = _openId ?? _initialTicket;
+      if (open != null) await _open(open, silent: _openId == null);
+      _initialTicket = null;
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {

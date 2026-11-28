@@ -75,7 +75,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
     if (!mounted) return;
     if (link != null && link.startsWith('/')) {
-      Navigator.pushNamed(context, link);
+      // `/support?ticket=<id>` is one screen with an argument, not a route
+      // name; splitting keeps a deep link from landing on a 404.
+      final parts = link.split('?');
+      final args = parts.length > 1
+          ? Uri.splitQueryString(parts[1])['ticket']
+          : null;
+      Navigator.pushNamed(context, parts.first, arguments: args);
     }
   }
 
