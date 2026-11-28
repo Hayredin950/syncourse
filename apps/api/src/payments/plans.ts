@@ -24,8 +24,98 @@ export const PLANS: Plan[] = [
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Legacy plan ids were stored as words (`1_month`) before the short ids landed.
+ * Reading both keeps an old subscription from being treated as an unknown plan
+ * — which used to grant 30 days whatever the row actually said.
+ */
+const PLAN_ALIASES: Record<string, string> = {
+  '1_month': '1m',
+  '3_months': '3m',
+  '6_months': '6m',
+  '1month': '1m',
+  '3months': '3m',
+  '6months': '6m',
+};
+
 export function planForId(id: string | null | undefined): Plan | undefined {
-  return PLANS.find((p) => p.id === id);
+  if (!id) return undefined;
+  const key = PLAN_ALIASES[id] ?? id;
+  return PLANS.find((p) => p.id === key);
+}
+
+/** Longest plan wins: a tier can only be replaced by a longer one. */
+export const PLAN_RANK: Record<string, number> = { '1m': 1, '3m': 2, '6m': 3 };
+
+export function planRank(id: string | null | undefined): number {
+  const plan = planForId(id);
+  return plan ? PLAN_RANK[plan.id] ?? 0 : 0;
+}
+
+/**
+ * What buying `targetPlanId` means for a reader who already has a pass.
+ *
+ * Three outcomes, and the checkout refuses to guess between them:
+ *   - `new`     — no live pass; pay the list price.
+ *   - `blocked` — the live pass is the same tier or longer; buying it again
+ *                 would stack a second period the reader did not ask for.
+ *   - `upgrade` — a longer plan replaces the live one. The unused part of the
+ *                 old pass is credited against the new price, so the reader
+ *                 pays the difference rather than the whole plan twice.
+ */
+export type PlanChange =
+  | { kind: 'new' }
+  | { kind: 'blocked'; currentPlan: Plan; currentExpiry: Date; message: string }
+  | {
+      kind: 'upgrade';
+      currentPlan: Plan;
+      creditEtb: number;
+      amountEtb: number;
+      targetExpiry: Date;
+    };
+
+export function planChange(
+  currentPlanId: string | null | undefined,
+  currentExpiry: Date | null | undefined,
+  targetPlanId: string,
+  now = new Date(),
+): PlanChange {
+  const target = planForId(targetPlanId);
+  if (!target) return { kind: 'new' };
+
+  const current = planForId(currentPlanId);
+  if (!current || !currentExpiry || currentExpiry.getTime() <= now.getTime()) {
+    return { kind: 'new' };
+  }
+
+  if (planRank(target.id) <= planRank(current.id)) {
+    const until = currentExpiry.toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    return {
+      kind: 'blocked',
+      currentPlan: current,
+      currentExpiry,
+      message:
+        `Your ${current.name} pass is active until ${until}. ` +
+        'Move up to a longer plan now, or buy this one again once it ends.',
+    };
+  }
+
+  const remainingDays = (currentExpiry.getTime() - now.getTime()) / DAY_MS;
+  // Only one plan's worth of time is credited; any stacked extra days are
+  // carried over to the new end date instead of being thrown away.
+  const creditedDays = Math.min(remainingDays, current.durationDays);
+  const creditEtb = Math.round((creditedDays * current.priceEtb) / current.durationDays);
+  const amountEtb = Math.max(1, Math.round(target.priceEtb - creditEtb));
+  const extraDays = Math.max(0, remainingDays - current.durationDays);
+  const targetExpiry = new Date(
+    now.getTime() + (target.durationDays + extraDays) * DAY_MS,
+  );
+
+  return { kind: 'upgrade', currentPlan: current, creditEtb, amountEtb, targetExpiry };
 }
 
 /**

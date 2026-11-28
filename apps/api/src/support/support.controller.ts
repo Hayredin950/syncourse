@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { SupportService } from './support.service';
@@ -25,6 +25,13 @@ class CreateSupportTicketDto {
   @IsOptional()
   @IsEmail()
   email?: string;
+}
+
+class ReplySupportTicketDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(4000)
+  message: string;
 }
 
 /**
@@ -78,5 +85,27 @@ export class SupportController {
           message: dto.message,
         });
     return { id: ticket.id, status: ticket.status };
+  }
+
+  // --- The reader's own conversations ---------------------------------------
+
+  @Get('tickets')
+  listMine(@CurrentUser() user: AuthUser) {
+    return this.support.listTicketsForUser(user.id);
+  }
+
+  @Get('tickets/:id')
+  getMine(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.support.getTicketForUser(user.id, id);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('tickets/:id/messages')
+  reply(
+    @Param('id') id: string,
+    @Body() dto: ReplySupportTicketDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.support.addUserMessageForUser(user.id, id, dto.message, user.username);
   }
 }

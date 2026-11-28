@@ -35,6 +35,20 @@ interface TikurConfig {
   rails: Record<string, { accountNumber?: string; accountName?: string; phoneNumber?: string }>;
 }
 
+interface PlanQuote {
+  planId: string;
+  kind: "new" | "upgrade" | "blocked";
+  amountEtb: number;
+  creditEtb: number;
+  targetExpiry: string | null;
+  blockedReason: string | null;
+}
+
+interface PlanStatus {
+  active: { planId: string; planName: string; expiresAt: string } | null;
+  quotes: PlanQuote[];
+}
+
 /**
  * One rail, one flow.
  *
@@ -74,6 +88,13 @@ export default function PremiumPage() {
   const { refresh } = useAuth();
   const [gift, setGift] = useState("");
   const [redeeming, setRedeeming] = useState(false);
+  const [status, setStatus] = useState<PlanStatus | null>(null);
+
+  const loadStatus = useCallback(() => {
+    get<PlanStatus>("/payments/plan-status")
+      .then(setStatus)
+      .catch(() => undefined);
+  }, []);
 
   const loadPlans = useCallback(() => {
     setPlansFailed(false);
@@ -92,9 +113,10 @@ export default function PremiumPage() {
   useEffect(() => {
     if (!token) return;
     loadPlans();
+    loadStatus();
     // The catalogue strip further down is decoration; its absence costs nothing.
     get<HomeData>("/home").then(setHome).catch(() => undefined);
-  }, [loadPlans, token]);
+  }, [loadPlans, loadStatus, token]);
 
   useEffect(() => {
     // Public on purpose: the checkout page needs to know whether the bank rail
@@ -185,6 +207,7 @@ export default function PremiumPage() {
         if (s.status === "completed") {
           setPaid(true);
           void refresh();
+          loadStatus();
         }
       } catch {
         // A network blip is not a failed payment; the next tick retries.
@@ -196,9 +219,14 @@ export default function PremiumPage() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [method, checkout?.paymentNumber, paid, refresh]);
+  }, [method, checkout?.paymentNumber, paid, refresh, loadStatus]);
 
-  const price = (p: Plan) => `${p.priceEtb} ETB`;
+  const quoteFor = (id: string) => status?.quotes.find((q) => q.planId === id);
+  const price = (p: Plan) => `${quoteFor(p.id)?.amountEtb ?? p.priceEtb} ETB`;
+  const fmtDate = (iso: string | null | undefined) =>
+    iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+  const currentQuote = current ? quoteFor(current.id) : undefined;
+  const canBuy = methods.length > 0 && currentQuote?.kind !== "blocked";
   const methodLabel = methods.find((m) => m.value === method)?.label ?? method;
   /** Receiving accounts: the session's own copy first, then the server's config. */
   const rails = checkout?.methods ?? tikur?.rails ?? {};
@@ -268,6 +296,18 @@ export default function PremiumPage() {
           Pay from CBE, Telebirr or M-Pesa. One secure checkout, verified against the bank ledger.
         </p>
 
+        {status?.active && (
+          <div className="dark-panel dark-panel--pad" style={{ marginBottom: 16 }}>
+            <strong style={{ display: "block", fontSize: 14 }}>
+              Your {status.active.planName} pass is active
+            </strong>
+            <p className="muted" style={{ margin: "4px 0 0", fontSize: 12.5, lineHeight: 1.55 }}>
+              Ends {fmtDate(status.active.expiresAt)}. A longer plan can start now — the unused part
+              of this pass is credited, so you pay only the difference.
+            </p>
+          </div>
+        )}
+
         {/* payment methods — cards, not pills */}
         <div className="method-grid">
           {methods.map((m) => (
@@ -303,32 +343,66 @@ export default function PremiumPage() {
         {/* plans: selectable rows + summary panel */}
         <div className="plans-layout">
           <div className="plans-list">
-            {plans.map((p) => (
-              <button
-                key={p.id}
-                className={`plan-row ${selected === p.id ? "selected" : ""}`}
-                onClick={() => {
-                  setSelected(p.id);
-                  setCheckout(null);
-                }}
-              >
-                <span className="plan-row__radio">
-                  <span className={selected === p.id ? "on" : ""} />
-                </span>
-                <span className="plan-row__body">
-                  <strong>
-                    {p.name} {p.isBestValue && <span className="badge badge--solid" style={{ fontSize: 9, marginLeft: 8 }}>Best value</span>}
-                  </strong>
-                  <small>{p.durationDays} days · access on every device · no renewal</small>
-                  {p.weeklyEtb > 0 && (
-                    <small className="muted" style={{ display: "block", marginTop: 2 }}>
-                      ≈ {p.weeklyEtb} ETB / week
+            {plans.map((p) => {
+              const quote = quoteFor(p.id);
+              const blocked = quote?.kind === "blocked";
+              const upgrade = quote?.kind === "upgrade";
+              return (
+                <button
+                  key={p.id}
+                  className={`plan-row ${selected === p.id ? "selected" : ""} ${blocked ? "disabled" : ""}`}
+                  disabled={blocked}
+                  aria-disabled={blocked}
+                  onClick={() => {
+                    if (blocked) return;
+                    setSelected(p.id);
+                    setCheckout(null);
+                  }}
+                >
+                  <span className="plan-row__radio">
+                    <span className={selected === p.id && !blocked ? "on" : ""} />
+                  </span>
+                  <span className="plan-row__body">
+                    <strong>
+                      {p.name}{" "}
+                      {p.isBestValue && (
+                        <span className="badge badge--solid" style={{ fontSize: 9, marginLeft: 8 }}>
+                          Best value
+                        </span>
+                      )}
+                      {upgrade && (
+                        <span className="badge" style={{ fontSize: 9, marginLeft: 8 }}>
+                          Upgrade
+                        </span>
+                      )}
+                    </strong>
+                    <small>
+                      {blocked
+                        ? `Active until ${fmtDate(status?.active?.expiresAt)}`
+                        : upgrade
+                          ? `${quote?.creditEtb ?? 0} ETB credited · ends ${fmtDate(quote?.targetExpiry)}`
+                          : `${p.durationDays} days · access on every device · no renewal`}
                     </small>
-                  )}
-                </span>
-                <span className="plan-row__price">{price(p)}</span>
-              </button>
-            ))}
+                    {!blocked && !upgrade && p.weeklyEtb > 0 && (
+                      <small className="muted" style={{ display: "block", marginTop: 2 }}>
+                        ≈ {p.weeklyEtb} ETB / week
+                      </small>
+                    )}
+                  </span>
+                  <span className="plan-row__price">
+                    {upgrade && (
+                      <s
+                        className="muted"
+                        style={{ display: "block", fontSize: 10, fontWeight: 500 }}
+                      >
+                        {p.priceEtb} ETB
+                      </s>
+                    )}
+                    {blocked ? "—" : `${quote?.amountEtb ?? p.priceEtb} ETB`}
+                  </span>
+                </button>
+              );
+            })}
             {plans.length === 0 &&
               (plansFailed ? (
                 <LoadError
@@ -354,16 +428,31 @@ export default function PremiumPage() {
               <span className="eyebrow">Your selection</span>
               <h3>{current.name}</h3>
               <div className="plan-summary__price">{price(current)}</div>
-              <p className="muted" style={{ fontSize: 12 }}>
-                Pay with {methodLabel} securely — {current.durationDays} days of Premium, no auto-renewal.
-              </p>
+              {currentQuote?.kind === "upgrade" ? (
+                <p className="muted" style={{ fontSize: 12 }}>
+                  {currentQuote.creditEtb} ETB credited from your current pass. New end date{" "}
+                  {fmtDate(currentQuote.targetExpiry)}. No auto-renewal.
+                </p>
+              ) : currentQuote?.kind === "blocked" ? (
+                <p className="muted" style={{ fontSize: 12 }}>
+                  This pass is already active. Choose a longer plan to add time.
+                </p>
+              ) : (
+                <p className="muted" style={{ fontSize: 12 }}>
+                  Pay with {methodLabel} securely — {current.durationDays} days of Premium, no
+                  auto-renewal.
+                </p>
+              )}
               <button
                 className="btn primary"
                 style={{ width: "100%" }}
                 onClick={() => startCheckout(current.id)}
-                disabled={methods.length === 0}
+                disabled={!canBuy}
               >
-                Continue with {methodLabel} <ArrowRight size={14} />
+                {currentQuote?.kind === "upgrade"
+                  ? `Upgrade for ${price(current)}`
+                  : `Continue with ${methodLabel}`}{" "}
+                <ArrowRight size={14} />
               </button>
               <Link href="/support" className="plan-summary__support">
                 <MessageCircle size={13} style={{ display: "inline", verticalAlign: "middle" }} /> Contact support — we answer fast

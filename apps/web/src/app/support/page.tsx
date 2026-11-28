@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, Mail, MessageCircle, Phone, Send } from "lucide-react";
 import { get, post } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
 interface SupportSettings {
   email: string;
@@ -13,6 +14,23 @@ interface SupportSettings {
   whatsapp: string | null;
   hours: string | null;
   note: string | null;
+}
+
+interface TicketMessage {
+  id: string;
+  direction: string;
+  body: string;
+  authorName: string | null;
+  createdAt: string;
+}
+
+interface SupportTicket {
+  id: string;
+  subject: string;
+  status: string;
+  createdAt: string;
+  lastMessageAt: string;
+  messages: TicketMessage[];
 }
 
 /** Used only until the operator's live card arrives; never a hardcoded claim. */
@@ -35,11 +53,31 @@ const FALLBACK: SupportSettings = {
  * support inbox and the operator's Telegram.
  */
 export default function SupportPage() {
+  const { token } = useAuth();
   const [settings, setSettings] = useState<SupportSettings>(FALLBACK);
   const [form, setForm] = useState({ name: "", email: "", subject: "", message: "" });
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tickets, setTickets] = useState<SupportTicket[] | null>(null);
+  const [replyFor, setReplyFor] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [replying, setReplying] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
+
+  const loadTickets = useCallback(() => {
+    if (!token) {
+      setTickets([]);
+      return;
+    }
+    get<SupportTicket[]>("/support/tickets")
+      .then(setTickets)
+      .catch(() => setTickets([]));
+  }, [token]);
+
+  useEffect(() => {
+    loadTickets();
+  }, [loadTickets]);
 
   useEffect(() => {
     get<SupportSettings>("/support/settings")
@@ -66,10 +104,35 @@ export default function SupportPage() {
       });
       setSent(res.id);
       setForm({ name: "", email: "", subject: "", message: "" });
+      loadTickets();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send your message. Try again.");
     } finally {
       setSending(false);
+    }
+  };
+
+  const sendReply = async (ticketId: string) => {
+    const text = replyText.trim();
+    if (text.length < 2) return;
+    setReplying(true);
+    setReplyError(null);
+    try {
+      const updated = await post<{ id: string; status: string; messages: TicketMessage[] }>(
+        `/support/tickets/${ticketId}/messages`,
+        { message: text },
+      );
+      setTickets((rows) =>
+        (rows ?? []).map((t) =>
+          t.id === ticketId ? { ...t, status: updated.status, messages: updated.messages } : t,
+        ),
+      );
+      setReplyText("");
+      setReplyFor(null);
+    } catch (err) {
+      setReplyError(err instanceof Error ? err.message : "Could not send your reply. Try again.");
+    } finally {
+      setReplying(false);
     }
   };
 
@@ -159,6 +222,128 @@ export default function SupportPage() {
             )}
           </div>
         </div>
+      )}
+
+      {token && tickets && tickets.length > 0 && (
+        <section style={{ marginTop: 22 }}>
+          <div className="section-head">
+            <h2>Your conversations</h2>
+          </div>
+          <div style={{ display: "grid", gap: 12 }}>
+            {tickets.map((t) => (
+              <article key={t.id} className="dark-panel dark-panel--pad">
+                <header
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    justifyContent: "space-between",
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <strong style={{ display: "block", fontSize: 14.5 }}>{t.subject}</strong>
+                    <p className="muted" style={{ margin: "3px 0 0", fontSize: 12 }}>
+                      Ticket #{t.id.slice(-6)} · opened {shortDate(t.createdAt)}
+                    </p>
+                  </div>
+                  <span
+                    className={`badge ${t.status === "answered" ? "primary" : ""}`}
+                    style={{ flex: "none", textTransform: "capitalize" }}
+                  >
+                    {t.status}
+                  </span>
+                </header>
+
+                <div style={{ display: "grid", gap: 8, margin: "14px 0" }}>
+                  {t.messages.map((m) => (
+                    <div
+                      key={m.id}
+                      style={{
+                        maxWidth: "88%",
+                        marginLeft: m.direction === "user" ? "auto" : 0,
+                        padding: "8px 11px",
+                        borderRadius: 12,
+                        border: "1px solid hsl(var(--border))",
+                        background:
+                          m.direction === "user" ? "hsl(var(--primary) / .08)" : "var(--s-2)",
+                      }}
+                    >
+                      <span
+                        className="mono"
+                        style={{
+                          display: "block",
+                          fontSize: 9.5,
+                          letterSpacing: ".08em",
+                          color: "#8f877c",
+                          marginBottom: 3,
+                        }}
+                      >
+                        {m.direction === "admin" ? m.authorName || "Syncourse" : "You"} ·{" "}
+                        {shortDate(m.createdAt)}
+                      </span>
+                      <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, whiteSpace: "pre-wrap" }}>
+                        {m.body}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {t.status !== "closed" &&
+                  (replyFor === t.id ? (
+                    <div style={{ display: "grid", gap: 8 }}>
+                      <textarea
+                        className="form-input"
+                        rows={3}
+                        placeholder="Write a follow-up…"
+                        value={replyText}
+                        onChange={(e) => setReplyText(e.target.value)}
+                        maxLength={4000}
+                        autoFocus
+                      />
+                      {replyError && (
+                        <p style={{ margin: 0, fontSize: 12.5, color: "hsl(var(--destructive))" }}>
+                          {replyError}
+                        </p>
+                      )}
+                      <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                        <button
+                          type="button"
+                          className="btn primary"
+                          onClick={() => void sendReply(t.id)}
+                          disabled={replying || replyText.trim().length < 2}
+                        >
+                          {replying ? "Sending…" : "Send reply"} <Send size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => {
+                            setReplyFor(null);
+                            setReplyText("");
+                            setReplyError(null);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setReplyFor(t.id);
+                        setReplyText("");
+                        setReplyError(null);
+                      }}
+                    >
+                      Reply
+                    </button>
+                  ))}
+              </article>
+            ))}
+          </div>
+        </section>
       )}
 
       <div className="dark-panel dark-panel--pad" style={{ marginTop: 18 }}>
@@ -253,4 +438,14 @@ export default function SupportPage() {
 function handleOf(url: string): string {
   const handle = url.match(/(?:t\.me|telegram\.me)\/([A-Za-z0-9_]+)/i)?.[1];
   return handle ? `@${handle}` : url;
+}
+
+/** Today shows a time; anything older shows the date. */
+function shortDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  if (d.toDateString() === new Date().toDateString()) {
+    return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }

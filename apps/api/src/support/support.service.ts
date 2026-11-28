@@ -169,6 +169,66 @@ export class SupportService {
     });
   }
 
+  /**
+   * The signed-in reader's own conversations, newest activity first.
+   *
+   * The inbox is staff-only, but a person still has to be able to read the
+   * answer and write back. Returning the thread with every message means the
+   * support page can render history without a second round trip per ticket.
+   */
+  async listTicketsForUser(userId: string) {
+    const rows = await this.prisma.supportTicket.findMany({
+      where: { userId },
+      orderBy: { lastMessageAt: 'desc' },
+      take: 20,
+      include: {
+        messages: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+    return rows.map((t) => ({
+      id: t.id,
+      subject: t.subject,
+      status: t.status,
+      createdAt: t.createdAt,
+      lastMessageAt: t.lastMessageAt,
+      messages: t.messages.map((m) => ({
+        id: m.id,
+        direction: m.direction,
+        body: m.body,
+        authorName: m.authorName,
+        createdAt: m.createdAt,
+      })),
+    }));
+  }
+
+  /** One conversation, only if it belongs to this reader. */
+  async getTicketForUser(userId: string, ticketId: string) {
+    const ticket = await this.prisma.supportTicket.findFirst({
+      where: { id: ticketId, userId },
+      include: { messages: { orderBy: { createdAt: 'asc' } } },
+    });
+    if (!ticket) throw new NotFoundException('Ticket not found');
+    return {
+      id: ticket.id,
+      subject: ticket.subject,
+      status: ticket.status,
+      createdAt: ticket.createdAt,
+      lastMessageAt: ticket.lastMessageAt,
+      messages: ticket.messages,
+    };
+  }
+
+  /** A follow-up from the reader who owns the ticket. */
+  async addUserMessageForUser(userId: string, ticketId: string, body: string, authorName?: string | null) {
+    const ticket = await this.prisma.supportTicket.findFirst({
+      where: { id: ticketId, userId },
+      select: { id: true },
+    });
+    if (!ticket) throw new NotFoundException('Ticket not found');
+    const updated = await this.addUserMessage(ticketId, body, authorName ?? null);
+    return { id: updated.id, status: updated.status, messages: updated.messages };
+  }
+
   /** The newest live ticket for a Telegram user, if any. */
   async openTicketForTelegram(telegramId: bigint | number) {
     return this.prisma.supportTicket.findFirst({

@@ -2067,6 +2067,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const delivered = ticket.telegramId
       ? await this.sendSupportReply(Number(ticket.telegramId), ticket.id, body)
       : false;
+    // A signed-in reader gets the answer in the bell too. The Telegram copy is
+    // the fast path, but not every account links one, and a reply that only
+    // exists in a chat the reader never opened is not an answer.
+    if (ticket.userId) {
+      await this.prisma.notification
+        .create({
+          data: {
+            userId: ticket.userId,
+            type: 'support_reply',
+            title: 'Support replied',
+            body: body.length > 240 ? `${body.slice(0, 237)}…` : body,
+            deepLink: '/support',
+          },
+        })
+        .catch(() => undefined);
+    }
     await this.sendRich(
       chatId,
       delivered

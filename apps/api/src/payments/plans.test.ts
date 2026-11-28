@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PLANS, premiumExpiresAt } from './plans';
+import { PLANS, planChange, planForId, premiumExpiresAt } from './plans';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-11-18T12:00:00.000Z');
@@ -27,4 +27,50 @@ test('buying after expiry starts from now, not from the lapsed date', () => {
 
 test('an unknown plan id falls back to the shortest paid period', () => {
   assert.equal(premiumExpiresAt(null, 'legacy_monthly', NOW).toISOString(), daysFrom(NOW, 30).toISOString());
+});
+
+test('legacy word ids still resolve to their real duration', () => {
+  assert.equal(planForId('6_months')?.id, '6m');
+  assert.equal(premiumExpiresAt(null, '6_months', NOW).toISOString(), daysFrom(NOW, 182).toISOString());
+});
+
+test('a first purchase is a new plan, not an upgrade', () => {
+  assert.deepEqual(planChange(null, null, '3m', NOW), { kind: 'new' });
+});
+
+test('a lapsed pass starts fresh', () => {
+  assert.deepEqual(planChange('1m', daysFrom(NOW, -1), '1m', NOW), { kind: 'new' });
+});
+
+test('the same or a shorter tier is refused while the pass is live', () => {
+  const same = planChange('1m', daysFrom(NOW, 10), '1m', NOW);
+  assert.equal(same.kind, 'blocked');
+  const shorter = planChange('3m', daysFrom(NOW, 10), '1m', NOW);
+  assert.equal(shorter.kind, 'blocked');
+});
+
+test('upgrading credits the unused part and charges the difference', () => {
+  const change = planChange('1m', daysFrom(NOW, 30), '3m', NOW);
+  assert.equal(change.kind, 'upgrade');
+  if (change.kind !== 'upgrade') return;
+  assert.equal(change.creditEtb, 149);
+  assert.equal(change.amountEtb, 200);
+  assert.equal(change.targetExpiry.toISOString(), daysFrom(NOW, 90).toISOString());
+});
+
+test('an upgrade halfway through credits half the old plan', () => {
+  const change = planChange('1m', daysFrom(NOW, 15), '6m', NOW);
+  assert.equal(change.kind, 'upgrade');
+  if (change.kind !== 'upgrade') return;
+  assert.equal(change.creditEtb, 75);
+  assert.equal(change.amountEtb, 474);
+});
+
+test('stacked time beyond one plan is carried over, not thrown away', () => {
+  const change = planChange('1m', daysFrom(NOW, 45), '3m', NOW);
+  assert.equal(change.kind, 'upgrade');
+  if (change.kind !== 'upgrade') return;
+  assert.equal(change.creditEtb, 149);
+  // 90 days of the new plan plus the 15 extra days already paid for.
+  assert.equal(change.targetExpiry.toISOString(), daysFrom(NOW, 105).toISOString());
 });

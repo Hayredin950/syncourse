@@ -14,7 +14,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { pdfText } from '../common/pdf-text';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
-import { PLANS, premiumExpiresAt } from './plans';
+import { PLANS, planChange, planForId, premiumExpiresAt } from './plans';
 import { expirePremium, type PremiumExpiryResult } from './premium-expiry';
 import { TikurPayClient } from './tikurpay.client';
 
@@ -37,6 +37,80 @@ export class PaymentsService {
 
   plans() {
     return PLANS;
+  }
+
+  /**
+   * The reader's live pass and what each plan would cost from here.
+   *
+   * The checkout page used to show three list prices and let a reader buy the
+   * same month twice; the API then stacked a second period they never asked
+   * for. This is the one place that decides whether a plan is new, an upgrade
+   * (with the unused time credited) or refused until the current pass ends.
+   */
+  async planStatus(userId: string) {
+    const now = new Date();
+    const active = await this.activePlan(userId, now);
+    return {
+      active: active
+        ? {
+            planId: active.planId,
+            planName: planForId(active.planId)?.name ?? active.planName,
+            expiresAt: active.periodEnd,
+          }
+        : null,
+      quotes: PLANS.map((plan) => {
+        const change = planChange(active?.planId, active?.periodEnd, plan.id, now);
+        return {
+          planId: plan.id,
+          kind: change.kind,
+          amountEtb: change.kind === 'upgrade' ? change.amountEtb : plan.priceEtb,
+          creditEtb: change.kind === 'upgrade' ? change.creditEtb : 0,
+          targetExpiry: change.kind === 'upgrade' ? change.targetExpiry : null,
+          blockedReason: change.kind === 'blocked' ? change.message : null,
+        };
+      }),
+    };
+  }
+
+  /**
+   * The plan behind the current entitlement. A paid pass has a subscription
+   * row; a gift or comped pass has only a redemption, which still names the
+   * plan it granted. Null means "no live pass", and the reader is treated as
+   * new rather than guessed at.
+   */
+  private async activePlan(userId: string, now = new Date()) {
+    const sub = await this.prisma.subscription.findFirst({
+      where: { userId, status: 'approved', periodEnd: { gt: now } },
+      orderBy: { periodEnd: 'desc' },
+      select: { id: true, planName: true, periodEnd: true },
+    });
+    const paidPlan = planForId(sub?.planName);
+    if (sub?.periodEnd && paidPlan) {
+      return { subscriptionId: sub.id, planId: paidPlan.id, planName: paidPlan.id, periodEnd: sub.periodEnd };
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { planType: true, planExpiresAt: true },
+    });
+    if (!user || user.planType !== 'premium' || !user.planExpiresAt || user.planExpiresAt <= now) {
+      return null;
+    }
+    const redemption = await this.prisma.redeemRedemption
+      .findFirst({
+        where: { userId },
+        orderBy: { redeemedAt: 'desc' },
+        include: { code: { select: { planName: true } } },
+      })
+      .catch(() => null);
+    const giftPlan = planForId(redemption?.code.planName);
+    if (!giftPlan) return null;
+    return {
+      subscriptionId: null,
+      planId: giftPlan.id,
+      planName: giftPlan.id,
+      periodEnd: user.planExpiresAt,
+    };
   }
 
   /**
@@ -294,6 +368,14 @@ export class PaymentsService {
       );
     }
 
+    const now = new Date();
+    const active = await this.activePlan(userId, now);
+    const change = planChange(active?.planId, active?.periodEnd, plan.id, now);
+    if (change.kind === 'blocked') throw new BadRequestException(change.message);
+    // An upgrade charges the list price minus the unused part of the live
+    // pass; a fresh purchase charges the list price.
+    const amountEtb = change.kind === 'upgrade' ? change.amountEtb : plan.priceEtb;
+
     // Only the newest checkout is the one the shopper is looking at. Opening
     // the page a few times used to leave a trail of payable-looking pending
     // orders (and a "finish your payment" nag for a 15-minute session that had
@@ -308,16 +390,19 @@ export class PaymentsService {
         userId,
         planName: plan.id,
         paymentMethod: 'tikurpay',
-        amount: plan.priceEtb,
+        amount: amountEtb,
         currency: 'ETB',
         status: 'pending',
+        // An upgrade replaces the live pass at a known end date. `activate`
+        // reads this instead of stacking the full duration on top.
+        ...(change.kind === 'upgrade' ? { periodEnd: change.targetExpiry } : {}),
       },
     });
 
     let session;
     try {
       session = await this.tikur.createCheckout({
-        amount: plan.priceEtb,
+        amount: amountEtb,
         currency: 'ETB',
         description: `Syncourse ${plan.name} premium · order ${subscription.id.slice(-6).toUpperCase()}`,
         expiresInMinutes: this.tikur.timeoutMinutes,
@@ -344,7 +429,7 @@ export class PaymentsService {
         subscriptionId: subscription.id,
         paymentNumber: session.payment_number,
         checkoutUrl: session.checkout_url,
-        amount: plan.priceEtb,
+        amount: amountEtb,
         currency: session.currency || 'ETB',
         status: 'pending',
         expiresAt: Number.isNaN(expiresAt.getTime()) ? null : expiresAt,
@@ -622,12 +707,36 @@ export class PaymentsService {
           include: { subscription: true },
         });
 
-        // The amount the order was opened for must still be the plan's price.
-        // A plan table edit between checkout and settlement should never make
-        // a 149 ETB transfer buy a 549 ETB pass.
-        const plan = PLANS.find((p) => p.id === payment.subscription.planName);
-        if (plan && Math.abs(payment.subscription.amount - plan.priceEtb) > 0.01) {
-          throw new BadRequestException('The order amount no longer matches the plan.');
+        // The amount the order was opened for must still be a legitimate
+        // price. A plan table edit between checkout and settlement should
+        // never make a 149 ETB transfer buy a 549 ETB pass; a prorated upgrade
+        // is the one case where the charged amount is below the list price,
+        // and it is re-derived from the live pass before it is accepted.
+        const plan = planForId(payment.subscription.planName);
+        if (plan) {
+          const expected = payment.subscription.amount;
+          if (!(expected > 0) || expected > plan.priceEtb + 0.01) {
+            throw new BadRequestException('The order amount no longer matches the plan.');
+          }
+          if (Math.abs(expected - plan.priceEtb) > 0.01) {
+            const live = await tx.subscription.findFirst({
+              where: {
+                userId: payment.subscription.userId,
+                status: 'approved',
+                periodEnd: { gt: new Date() },
+                NOT: { id: payment.subscriptionId },
+              },
+              orderBy: { periodEnd: 'desc' },
+            });
+            const quote = live
+              ? planChange(live.planName, live.periodEnd, plan.id, new Date())
+              : null;
+            const prorated =
+              quote?.kind === 'upgrade' && Math.abs(quote.amountEtb - expected) <= 5;
+            if (!prorated) {
+              throw new BadRequestException('The order amount no longer matches the plan.');
+            }
+          }
         }
 
         await tx.paymentReference.create({
@@ -657,13 +766,16 @@ export class PaymentsService {
 
     const payment = await this.prisma.tikurPayment.findUnique({
       where: { id: paymentId },
-      include: { subscription: { select: { userId: true, planName: true, id: true } } },
+      include: {
+        subscription: { select: { userId: true, planName: true, id: true, periodEnd: true } },
+      },
     });
     if (!payment) return { duplicate: false };
 
     const activated = await this.activate(payment.subscription.userId, {
       id: payment.subscription.id,
       planName: payment.subscription.planName,
+      periodEnd: payment.subscription.periodEnd,
     });
     if (!activated) return { duplicate: true };
     return { duplicate: false };
@@ -914,7 +1026,10 @@ export class PaymentsService {
    * time and each add a full plan period. The loser now claims nothing and
    * reports a duplicate instead.
    */
-  private async activate(userId: string, sub: { id: string; planName: string }): Promise<boolean> {
+  private async activate(
+    userId: string,
+    sub: { id: string; planName: string; periodEnd?: Date | null },
+  ): Promise<boolean> {
     const plan = PLANS.find((p) => p.id === sub.planName);
     const now = new Date();
 
@@ -926,8 +1041,11 @@ export class PaymentsService {
       if (claim.count === 0) return false;
 
       const current = await tx.user.findUnique({ where: { id: userId } });
-      // stacking: if a pass is running, add to what's left
-      const stacked = premiumExpiresAt(current?.planExpiresAt, sub.planName, now);
+      // An upgrade arrives with the end date it already quoted the reader.
+      // A normal purchase has no preset and stacks on whatever is left.
+      const preset =
+        sub.periodEnd && sub.periodEnd.getTime() > now.getTime() ? sub.periodEnd : null;
+      const stacked = preset ?? premiumExpiresAt(current?.planExpiresAt, sub.planName, now);
       await tx.subscription.update({ where: { id: sub.id }, data: { periodEnd: stacked } });
       await tx.user.update({
         where: { id: userId },

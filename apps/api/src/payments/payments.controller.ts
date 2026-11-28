@@ -113,6 +113,12 @@ export class PaymentsController {
     return this.payments.mySubscription(user.id);
   }
 
+  /** Live pass + what each plan costs from here (new, upgrade or blocked). */
+  @Get('plan-status')
+  planStatus(@CurrentUser() user: AuthUser) {
+    return this.payments.planStatus(user.id);
+  }
+
   // --- Receipts, perks and gift passes ---------------------------------------
 
   @Get('receipts')
