@@ -84,7 +84,7 @@ export default function DownloadPage() {
         <p className="dl-hero__note mono">
           Version history, checksums and every platform:{" "}
           <a href={APP_RELEASES} target="_blank" rel="noreferrer">
-            github.com/Hayredin950/syncourse/releases <ArrowUpRight size={10} />
+            github.com/Hayredin950/syncourse-downloads/releases <ArrowUpRight size={10} />
           </a>
         </p>
       </header>

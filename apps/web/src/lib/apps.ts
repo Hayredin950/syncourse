@@ -6,8 +6,14 @@
  * release workflow uploads, addressed through GitHub's `releases/latest`
  * redirect, so a link starts working the moment a release is published and
  * never needs a redeploy of the site.
+ *
+ * The binaries live in a public, downloads-only repository. The source repo is
+ * private, and GitHub returns 404 for release assets on a private repo to
+ * anyone who is not signed in — so pointing these links at the source repo made
+ * every download button fail for visitors. This repository holds only the
+ * built artefacts, never source.
  */
-export const APP_REPO = "https://github.com/Hayredin950/syncourse";
+export const APP_REPO = "https://github.com/Hayredin950/syncourse-downloads";
 export const APP_RELEASES = `${APP_REPO}/releases`;
 export const APP_LATEST = `${APP_REPO}/releases/latest`;
 

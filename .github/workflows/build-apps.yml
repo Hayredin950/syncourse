@@ -212,3 +212,20 @@ jobs:
             Desktop builds are unsigned: macOS asks for right-click → Open the first
             time, and Windows SmartScreen may ask once.
           files: dist/*
+      # The source repository is private, so its release assets 404 for anyone
+      # who is not signed in. The public downloads repository is what the site
+      # links to; mirror the same files there. Cross-repository publishing needs
+      # a fine-grained token (contents: write on syncourse-downloads) stored as
+      # DOWNLOADS_TOKEN. Without it this step is skipped rather than failing the
+      # build, but the public mirror then has to be updated by hand.
+      - name: Mirror to the public downloads repository
+        if: ${{ secrets.DOWNLOADS_TOKEN != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: Hayredin950/syncourse-downloads
+          token: ${{ secrets.DOWNLOADS_TOKEN }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'app-latest' }}
+          name: ${{ github.ref_type == 'tag' && github.ref_name || 'Syncourse latest builds' }}
+          make_latest: true
+          fail_on_unmatched_files: true
+          files: dist/*
