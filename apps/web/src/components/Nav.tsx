@@ -107,6 +107,29 @@ export function TopNav() {
   const [hit, setHit] = useState(-1);
   const meRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLFormElement>(null);
+  /* On /search the page reads `q` from the URL, so typing in the top bar only
+     felt connected after Enter. Mirror each keystroke into the URL (debounced)
+     while the results page is open; elsewhere the box keeps its old behaviour
+     and navigates on submit. */
+  const liveSearch = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const changeSearch = useCallback(
+    (next: string) => {
+      setValue(next);
+      if (pathname !== "/search") return;
+      if (liveSearch.current) clearTimeout(liveSearch.current);
+      liveSearch.current = setTimeout(() => {
+        const query = next.trim();
+        router.replace(query ? `/search?q=${encodeURIComponent(query)}` : "/search", { scroll: false });
+      }, 300);
+    },
+    [pathname, router],
+  );
+  useEffect(
+    () => () => {
+      if (liveSearch.current) clearTimeout(liveSearch.current);
+    },
+    [],
+  );
 
   const closeMe = useCallback(() => setMeOpen(false), []);
   useEffect(() => {
@@ -255,7 +278,7 @@ export function TopNav() {
               title="Search everything (Ctrl K)"
               placeholder="Search everything"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={(e) => changeSearch(e.target.value)}
               onFocus={() => {
                 if (value.trim().length >= 2) setQuickOpen(true);
               }}
@@ -270,7 +293,7 @@ export function TopNav() {
                 className="top-search__clear"
                 aria-label="Clear search"
                 onClick={() => {
-                  setValue("");
+                  changeSearch("");
                   setQuick(null);
                   setQuickOpen(false);
                 }}
