@@ -1,0 +1,49 @@
+name: vault-login
+
+# Re-login the dedicated automation account when its saved session is revoked.
+# It publishes a rotating QR to the `vault-login-qr` branch; open
+# https://github.com/Hayredin950/syncourse/blob/vault-login-qr/qr.png while the
+# job runs and scan it with syncourse101 (Settings → Devices → Link Desktop
+# Device). The job prints the new StringSession when the scan succeeds.
+#
+# This run is private to the repository. Delete it and the temporary branch
+# after the session has been stored as the TELEGRAM_USER_SESSION secret.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vault-login
+  cancel-in-progress: true
+
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Configure git for the QR branch
+        run: |
+          git config user.name "syncourse-bot"
+          git config user.email "bot@syncourse.local"
+
+      - name: Wait for the QR scan
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_AUTOMATION_PASSWORD: ${{ secrets.TELEGRAM_AUTOMATION_PASSWORD }}
+        run: npx tsx apps/api/prisma/vault-login.ts
