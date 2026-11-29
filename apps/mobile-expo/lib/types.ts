@@ -197,6 +197,10 @@ export interface UserProfile {
   hasPassword?: boolean;
   settings?: { autoplayNext?: boolean; previewAutoplay?: boolean } | null;
   privacy?: Record<string, string> | null;
+  /** Null until the first-run flow has been answered or skipped. */
+  onboardedAt?: string | null;
+  /** Topic slugs used by the home shelves and recommendations. */
+  interests?: string[];
   stats: {
     downloaded: number;
     saved: number;

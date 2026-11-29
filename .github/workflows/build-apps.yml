@@ -32,7 +32,11 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          # Flutter 3.50's Android template pulls an AGP whose lint libraries are
+          # compiled against the Java 21 sequenced-collection API. On Java 17 the
+          # release lint task dies with NoSuchMethodError inside a plugin
+          # (`image_picker_android:lintVitalAnalyzeRelease`), failing the build.
+          java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

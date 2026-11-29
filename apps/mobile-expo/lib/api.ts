@@ -384,6 +384,8 @@ export const updateProfile = (data: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
+export const completeOnboarding = (interests: string[]) =>
+  post<{ onboardedAt: string | null; interests: string[] }>("/users/me/onboarding", { interests });
 export const linkTelegram = (telegramUsername: string) =>
   post("/auth/link-telegram", { telegramUsername });
 export const terminateSession = (sessionId: string) =>

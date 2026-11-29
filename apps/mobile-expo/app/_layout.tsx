@@ -8,14 +8,14 @@ import {
   Manrope_800ExtraBold,
 } from "@expo-google-fonts/manrope";
 import { useFonts } from "expo-font";
-import { Stack } from "expo-router";
+import { Stack, usePathname, useRouter } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import LegalConsent from "../components/LegalConsent";
 import UpdateBanner from "../components/UpdateBanner";
-import { AuthProvider } from "../lib/auth";
+import { AuthProvider, useAuth } from "../lib/auth";
 import { colors, fonts } from "../lib/tokens";
 
 const queryClient = new QueryClient({
@@ -28,6 +28,29 @@ const queryClient = new QueryClient({
 // splash screen has already gone.
 SplashScreen.preventAutoHideAsync();
 SplashScreen.setOptions({ duration: 320, fade: true });
+
+/**
+ * Sends a signed-in account that has never answered the welcome flow to it.
+ *
+ * A ref, not state: the profile refetches in the background, and a second push
+ * while the first screen is animating would stack two copies of the flow.
+ */
+function OnboardingGate() {
+  const { user } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const askedFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!user || user.onboardedAt) return;
+    if (askedFor.current === user.id) return;
+    if (pathname === "/onboarding" || pathname === "/auth") return;
+    askedFor.current = user.id;
+    router.push("/onboarding");
+  }, [user, pathname, router]);
+
+  return null;
+}
 
 export default function RootLayout() {
   // The web app is set in Manrope; this one was set in whatever the OS supplied,
@@ -71,6 +94,9 @@ export default function RootLayout() {
             <Stack.Screen name="courses/[slug]" options={{ title: "", headerBackTitle: "Back" }} />
             <Stack.Screen name="courses/[slug]/lessons/[lessonId]" options={{ title: "Lesson" }} />
             <Stack.Screen name="auth" options={{ title: "Account" }} />
+            {/* Its own full-screen step: a welcome card with a header bar and a
+                back arrow reads as a settings page. */}
+            <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="premium" options={{ title: "Premium" }} />
             {/* `/lists` is a tab now, so only the detail screen pushes here. */}
             <Stack.Screen name="lists/[id]" options={{ title: "Collection" }} />
@@ -106,6 +132,7 @@ export default function RootLayout() {
             <Stack.Screen name="publishers/[slug]" options={{ title: "Publisher", headerBackTitle: "Back" }} />
             <Stack.Screen name="subscription" options={{ title: "Subscription" }} />
           </Stack>
+          <OnboardingGate />
           <UpdateBanner />
           <LegalConsent />
         </AuthProvider>
