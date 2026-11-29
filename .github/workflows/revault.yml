@@ -10,8 +10,8 @@ name: revault
 on:
   workflow_dispatch:
     inputs:
-      limit:
-        description: 'How many copies to protect in this run'
+      page:
+        description: 'Rows fetched per round (the script loops until done)'
         required: false
         default: '200'
 
@@ -45,4 +45,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
           TELEGRAM_VAULT_CHAT_ID: ${{ secrets.TELEGRAM_VAULT_CHAT_ID }}
-        run: npx tsx apps/api/prisma/reprotect-vault.ts --limit "${{ inputs.limit || '200' }}"
+          VAULT_SEND_PER_MINUTE: '20'
+          VAULT_SEND_CONCURRENCY: '4'
+        run: npx tsx apps/api/prisma/reprotect-vault.ts --page "${{ inputs.page || '200' }}"

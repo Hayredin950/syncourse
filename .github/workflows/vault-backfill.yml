@@ -12,8 +12,8 @@ name: vault-backfill
 on:
   workflow_dispatch:
     inputs:
-      limit:
-        description: 'How many files to vault in this run (max 500)'
+      page:
+        description: 'Rows fetched per round (the script loops until done)'
         required: false
         default: '200'
 
@@ -45,4 +45,6 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-        run: npx tsx apps/api/prisma/vault-backfill.ts --limit "${{ inputs.limit || '200' }}"
+          VAULT_SEND_PER_MINUTE: '20'
+          VAULT_SEND_CONCURRENCY: '4'
+        run: npx tsx apps/api/prisma/vault-backfill.ts --page "${{ inputs.page || '200' }}"

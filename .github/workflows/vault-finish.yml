@@ -1,0 +1,82 @@
+name: vault-finish
+
+# One run to finish the whole vault migration:
+#
+#   1. re-file forum copies that landed on the wrong shelf,
+#   2. move the old admin-DM copies into the forum with `protect_content`,
+#   3. copy files that never had a vault copy at all.
+#
+# The Bot API allows roughly twenty messages a minute to one group, so a full
+# run takes about eighty minutes. The scripts page through their own backlog and
+# share a paced, concurrent sender (`apps/api/prisma/lib/vault-send.ts`), so one
+# job finishes the work instead of needing repeated batches.
+#
+# Safe to re-run: every phase skips rows that are already done.
+#
+# Required repository secrets: DATABASE_URL, TELEGRAM_BOT_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: 'Which phase to run (all, reorganize, move, backfill)'
+        required: false
+        default: all
+      dry_run:
+        description: 'Only print what reorganize would move'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vault-finish
+  cancel-in-progress: false
+
+jobs:
+  finish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Re-file misplaced forum copies
+        if: ${{ inputs.phase == 'all' || inputs.phase == 'reorganize' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          VAULT_SEND_PER_MINUTE: '20'
+          VAULT_SEND_CONCURRENCY: '4'
+        run: |
+          npx tsx apps/api/prisma/vault-reorganize.ts \
+            ${{ inputs.dry_run == 'true' && '--dry-run' || '' }}
+
+      - name: Move old DM copies into the forum
+        if: ${{ inputs.phase == 'all' || inputs.phase == 'move' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_IDS: ${{ secrets.TELEGRAM_ADMIN_IDS }}
+          TELEGRAM_VAULT_CHAT_ID: ${{ secrets.TELEGRAM_VAULT_CHAT_ID }}
+          VAULT_SEND_PER_MINUTE: '20'
+          VAULT_SEND_CONCURRENCY: '4'
+        run: npx tsx apps/api/prisma/reprotect-vault.ts --page 200
+
+      - name: Copy files that never had a vault copy
+        if: ${{ inputs.phase == 'all' || inputs.phase == 'backfill' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          VAULT_SEND_PER_MINUTE: '20'
+          VAULT_SEND_CONCURRENCY: '4'
+        run: npx tsx apps/api/prisma/vault-backfill.ts --page 200
