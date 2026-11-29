@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
+import { DEFAULT_CHANNEL_URL, sanitizeImage } from './image-sanitizer';
 
 export interface CloudinaryUpload {
   url: string;
@@ -92,6 +93,9 @@ export class CloudinaryService {
   private readonly cloudName = this.config.get<string>('CLOUDINARY_CLOUD_NAME') ?? '';
   private readonly apiKey = this.config.get<string>('CLOUDINARY_API_KEY') ?? '';
   private readonly apiSecret = this.config.get<string>('CLOUDINARY_API_SECRET') ?? '';
+  /** The QR every cleaned cover advertises. Override with TELEGRAM_CHANNEL_URL. */
+  private readonly channelUrl =
+    (this.config.get<string>('TELEGRAM_CHANNEL_URL') ?? '').trim() || DEFAULT_CHANNEL_URL;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -158,9 +162,16 @@ export class CloudinaryService {
     return createHash('sha1').update(toSign).digest('hex');
   }
 
-  /** Upload a raw image buffer (signed request). */
+  /**
+   * Upload a raw image buffer (signed request).
+   *
+   * Every image goes through the QR guard first. Covers imported from other
+   * Telegram channels often carry that channel's QR, and this is the single
+   * choke point both the bot and the admin console pass through.
+   */
   async uploadBuffer(buffer: Buffer, mime: string, folder = 'syncourse'): Promise<CloudinaryUpload> {
-    return this.uploadFile(buffer, mime, folder, 'image');
+    const clean = await sanitizeImage(buffer, mime, { channelUrl: this.channelUrl });
+    return this.uploadFile(clean.buffer, clean.mime, folder, 'image');
   }
 
   /**
@@ -224,6 +235,36 @@ export class CloudinaryService {
    * otherwise slip past the check.
    */
   async uploadFromUrl(imageUrl: string, folder = 'syncourse'): Promise<CloudinaryUpload> {
+    const { buffer, mime } = await this.fetchImage(imageUrl);
+    return this.uploadBuffer(buffer, mime, folder);
+  }
+
+  /**
+   * Clean an image that is already public, without re-uploading a clean one.
+   *
+   * Browser-direct uploads skip `uploadBuffer`, so the admin course save calls
+   * this with the URL Cloudinary handed back. A clean cover comes back
+   * unchanged (the QR guard found nothing to paint over); a leaked one is
+   * replaced with a fresh upload and the new URL is returned.
+   */
+  async sanitizeRemoteUrl(imageUrl: string, folder = 'covers'): Promise<string> {
+    if (!/^https?:\/\//i.test(imageUrl)) return imageUrl;
+    const { buffer, mime } = await this.fetchImage(imageUrl);
+    const clean = await sanitizeImage(buffer, mime, { channelUrl: this.channelUrl });
+    if (!clean.changed) return imageUrl;
+    const upload = await this.uploadFile(clean.buffer, clean.mime, folder, 'image');
+    return upload.url;
+  }
+
+  /**
+   * Fetch an image with the same SSRF rules as `uploadFromUrl`.
+   *
+   * This is a server-side fetch of a caller-supplied URL, so it validates the
+   * scheme, resolves the host, and refuses private/link-local/mapped addresses.
+   * Redirects are not followed: a public URL that 302s to 169.254.169.254 would
+   * otherwise slip past the check.
+   */
+  private async fetchImage(imageUrl: string): Promise<{ buffer: Buffer; mime: string }> {
     let url: URL;
     try {
       url = new URL(imageUrl);
@@ -257,7 +298,7 @@ export class CloudinaryService {
 
     const buffer = Buffer.from(new Uint8Array(await res.arrayBuffer()));
     if (buffer.length > MAX_IMAGE_BYTES) throw new Error('Image is too large');
-    return this.uploadBuffer(buffer, mime, folder);
+    return { buffer, mime };
   }
 
   /** True for loopback, private, link-local, multicast and IPv4-mapped equivalents. */

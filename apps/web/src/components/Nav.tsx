@@ -467,18 +467,25 @@ export function TopNav() {
 
       {/* Right end of the category row. The slot mirrors the header row's own
           max-width and 32px gutter, so the pill ends on the same pixel as the
-          Admin / Me buttons above it at every viewport width. */}
-      <div className="topbar-app-slot">
-        <Link
-          href="/download"
-          className="shelf-app"
-          aria-label="Download the Syncourse app"
-          title="Download the Syncourse app"
-        >
-          <Download size={15} strokeWidth={1.9} />
-          <span>Download app</span>
-        </Link>
-      </div>
+          Admin / Me buttons above it at every viewport width.
+
+          The slot sits in its own layer above the header row, so the Me menu
+          (inside that row) would be painted underneath it. Hiding the pill
+          while the menu is open keeps the two controls from colliding without
+          lifting the whole row over the pill's click target. */}
+      {!meOpen && (
+        <div className="topbar-app-slot">
+          <Link
+            href="/download"
+            className="shelf-app"
+            aria-label="Download the Syncourse app"
+            title="Download the Syncourse app"
+          >
+            <Download size={15} strokeWidth={1.9} />
+            <span>Download app</span>
+          </Link>
+        </div>
+      )}
 
     </header>
   );

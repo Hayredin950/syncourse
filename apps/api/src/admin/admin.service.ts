@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -178,6 +179,8 @@ export interface AdminLegalInput {
 
 @Injectable()
 export class AdminService {
+  private readonly logger = new Logger('Admin');
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
@@ -185,6 +188,24 @@ export class AdminService {
     private readonly guard: ContentGuardService,
     private readonly support: SupportService,
   ) {}
+
+  /**
+   * Run an authoring image through the QR guard.
+   *
+   * The bot's covers pass through `CloudinaryService.uploadBuffer`, but the
+   * admin form uploads straight from the browser. This catches that path when
+   * the course is saved. A fetch failure keeps the original URL and logs: a
+   * cover is decoration, and the scheduled scan will try again.
+   */
+  private async cleanImageUrl(url: string | null | undefined): Promise<string | null | undefined> {
+    if (!url || !/^https?:\/\//i.test(url)) return url;
+    try {
+      return await this.cloudinary.sanitizeRemoteUrl(url);
+    } catch (err) {
+      this.logger.warn(`QR guard could not inspect ${url}: ${(err as Error).message}`);
+      return url;
+    }
+  }
 
   private async assertStaff(userId: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { isStaff: true } });
@@ -292,6 +313,8 @@ export class AdminService {
     if (!dto.description?.trim()) throw new BadRequestException('Description is required');
     const title = dto.title.trim();
     const description = dto.description.trim();
+    const thumbnailUrl = await this.cleanImageUrl(dto.thumbnailUrl);
+    const bannerUrl = await this.cleanImageUrl(dto.bannerUrl);
 
     const slug = await this.uniqueSlug(slugify(title));
     const { levelId, lecturerIds, organizationId, categoryIds } = await this.resolveRefs(dto);
@@ -313,8 +336,8 @@ export class AdminService {
           isFeatured: dto.isFeatured ?? false,
           contentType: dto.contentType || 'course',
           prerequisites: dto.prerequisites || null,
-          thumbnailUrl: dto.thumbnailUrl || null,
-          bannerUrl: dto.bannerUrl || null,
+          thumbnailUrl: thumbnailUrl || null,
+          bannerUrl: bannerUrl || null,
           previewVideoUrl: dto.previewVideoUrl || null,
           categories: { create: categoryIds.map((categoryId) => ({ categoryId })) },
           lecturers: { create: lecturerIds.map((lecturerId, i) => ({ lecturerId, orderIndex: i })) },
@@ -392,6 +415,16 @@ export class AdminService {
 
     const { levelId, lecturerIds, organizationId, categoryIds } = await this.resolveRefs(dto, existing);
     const lecturerNames = requestedLecturers(dto);
+    // Only re-inspect an image that actually changed. Re-uploading an unchanged
+    // cover on every save would churn the URL and the CDN cache.
+    const thumbnailUrl =
+      dto.thumbnailUrl !== undefined && dto.thumbnailUrl !== existing.thumbnailUrl
+        ? await this.cleanImageUrl(dto.thumbnailUrl)
+        : dto.thumbnailUrl;
+    const bannerUrl =
+      dto.bannerUrl !== undefined && dto.bannerUrl !== existing.bannerUrl
+        ? await this.cleanImageUrl(dto.bannerUrl)
+        : dto.bannerUrl;
 
     const data: Prisma.CourseUpdateInput = {
       ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
@@ -418,8 +451,8 @@ export class AdminService {
       ...(dto.isFeatured !== undefined ? { isFeatured: dto.isFeatured } : {}),
       ...(dto.contentType !== undefined ? { contentType: dto.contentType } : {}),
       ...(dto.prerequisites !== undefined ? { prerequisites: dto.prerequisites || null } : {}),
-      ...(dto.thumbnailUrl !== undefined ? { thumbnailUrl: dto.thumbnailUrl || null } : {}),
-      ...(dto.bannerUrl !== undefined ? { bannerUrl: dto.bannerUrl || null } : {}),
+      ...(dto.thumbnailUrl !== undefined ? { thumbnailUrl: thumbnailUrl || null } : {}),
+      ...(dto.bannerUrl !== undefined ? { bannerUrl: bannerUrl || null } : {}),
       ...(dto.previewVideoUrl !== undefined ? { previewVideoUrl: dto.previewVideoUrl || null } : {}),
       ...(dto.categoryNames !== undefined
         ? { categories: { deleteMany: {}, create: categoryIds.map((categoryId) => ({ categoryId })) } }
@@ -746,15 +779,110 @@ export class AdminService {
     }
     const course = await this.prisma.course.findUnique({ where: { slug } });
     if (!course) throw new NotFoundException('Course not found');
+    const thumbnailUrl =
+      body.thumbnailUrl !== undefined && body.thumbnailUrl !== course.thumbnailUrl
+        ? await this.cleanImageUrl(body.thumbnailUrl)
+        : body.thumbnailUrl;
+    const bannerUrl =
+      body.bannerUrl !== undefined && body.bannerUrl !== course.bannerUrl
+        ? await this.cleanImageUrl(body.bannerUrl)
+        : body.bannerUrl;
     const updated = await this.prisma.course.update({
       where: { slug },
       data: {
-        ...(body.thumbnailUrl !== undefined ? { thumbnailUrl: body.thumbnailUrl || null } : {}),
-        ...(body.bannerUrl !== undefined ? { bannerUrl: body.bannerUrl || null } : {}),
+        ...(body.thumbnailUrl !== undefined ? { thumbnailUrl: thumbnailUrl || null } : {}),
+        ...(body.bannerUrl !== undefined ? { bannerUrl: bannerUrl || null } : {}),
       },
       select: { slug: true, title: true, thumbnailUrl: true, bannerUrl: true },
     });
     return updated;
+  }
+
+  /**
+   * Walk course covers and repaint any leaked Telegram QR.
+   *
+   * The ingestion and save paths clean images as they arrive; this is the
+   * safety net for anything that predates the guard or slipped through a
+   * browser-direct upload. It is idempotent — a cleaned cover has the owner's
+   * QR, which the guard leaves alone — so a scheduler can run it repeatedly.
+   *
+   * `userId` is null for the shared-secret cron route, which has already
+   * checked the scan secret in the controller.
+   */
+  async scanCourseCovers(
+    userId: string | null,
+    options: { limit?: number; sinceDays?: number; slug?: string } = {},
+  ) {
+    if (userId) await this.assertStaff(userId);
+    const limit = Math.min(Math.max(Math.round(options.limit ?? 25), 1), 200);
+    const sinceDays = Math.min(Math.max(Math.round(options.sinceDays ?? 30), 1), 3650);
+    const since = new Date(Date.now() - sinceDays * 86_400_000);
+    const rows = await this.prisma.course.findMany({
+      where: {
+        deletedAt: null,
+        OR: [{ thumbnailUrl: { not: null } }, { bannerUrl: { not: null } }],
+        ...(options.slug ? { slug: options.slug } : { updatedAt: { gte: since } }),
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: limit,
+      select: { id: true, slug: true, thumbnailUrl: true, bannerUrl: true },
+    });
+
+    const cleaned: { kind: 'course' | 'resource'; slug: string; field: string; url: string }[] = [];
+    let failed = 0;
+    for (const row of rows) {
+      const data: { thumbnailUrl?: string; bannerUrl?: string } = {};
+      for (const field of ['thumbnailUrl', 'bannerUrl'] as const) {
+        const url = row[field];
+        if (!url) continue;
+        try {
+          const next = await this.cloudinary.sanitizeRemoteUrl(url);
+          if (next !== url) {
+            data[field] = next;
+            cleaned.push({ kind: 'course', slug: row.slug, field, url: next });
+          }
+        } catch (err) {
+          failed++;
+          this.logger.warn(`QR scan could not inspect ${row.slug}/${field}: ${(err as Error).message}`);
+        }
+      }
+      if (Object.keys(data).length > 0) {
+        await this.prisma.course.update({ where: { id: row.id }, data });
+      }
+    }
+
+    // Resource covers are the other place a channel banner gets pasted in.
+    const resourceRows = await this.prisma.resource.findMany({
+      where: {
+        deletedAt: null,
+        coverUrl: { not: null },
+        ...(options.slug ? { slug: options.slug } : { updatedAt: { gte: since } }),
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: limit,
+      select: { id: true, slug: true, coverUrl: true },
+    });
+    for (const row of resourceRows) {
+      const url = row.coverUrl;
+      if (!url) continue;
+      try {
+        const next = await this.cloudinary.sanitizeRemoteUrl(url);
+        if (next !== url) {
+          await this.prisma.resource.update({ where: { id: row.id }, data: { coverUrl: next } });
+          cleaned.push({ kind: 'resource', slug: row.slug, field: 'coverUrl', url: next });
+        }
+      } catch (err) {
+        failed++;
+        this.logger.warn(`QR scan could not inspect resource ${row.slug}/coverUrl: ${(err as Error).message}`);
+      }
+    }
+
+    return {
+      scanned: rows.length + resourceRows.length,
+      cleaned: cleaned.length,
+      failed,
+      cleanedCovers: cleaned,
+    };
   }
 
   // ================= Admin console: dashboard + moderation =================
@@ -1405,6 +1533,7 @@ export class AdminService {
     const type = resourceType(dto.type);
     const refs = await this.resolveResourceRefs(dto);
     const slug = await this.uniqueSlugFor('resource', slugify(title));
+    const coverUrl = await this.cleanImageUrl(dto.coverUrl);
 
     const resource = await this.prisma.resource.create({
       data: {
@@ -1413,7 +1542,7 @@ export class AdminService {
         slug,
         summary: dto.summary?.trim() || null,
         bodyMd: dto.bodyMd ?? '',
-        coverUrl: dto.coverUrl || null,
+        coverUrl: coverUrl || null,
         categoryId: refs.categoryId,
         lecturerId: refs.lecturerId,
         organizationId: refs.organizationId,
@@ -1437,9 +1566,16 @@ export class AdminService {
 
   async updateResource(userId: string, slug: string, dto: AdminResourceInput) {
     await this.assertStaff(userId);
-    const existing = await this.prisma.resource.findUnique({ where: { slug }, select: { id: true } });
+    const existing = await this.prisma.resource.findUnique({
+      where: { slug },
+      select: { id: true, coverUrl: true },
+    });
     if (!existing) throw new NotFoundException('Resource not found');
     const refs = await this.resolveResourceRefs(dto, existing);
+    const coverUrl =
+      dto.coverUrl !== undefined && dto.coverUrl !== existing.coverUrl
+        ? await this.cleanImageUrl(dto.coverUrl)
+        : dto.coverUrl;
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const row = await tx.resource.update({
@@ -1449,7 +1585,7 @@ export class AdminService {
           ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
           ...(dto.summary !== undefined ? { summary: dto.summary.trim() || null } : {}),
           ...(dto.bodyMd !== undefined ? { bodyMd: dto.bodyMd } : {}),
-          ...(dto.coverUrl !== undefined ? { coverUrl: dto.coverUrl || null } : {}),
+          ...(dto.coverUrl !== undefined ? { coverUrl: coverUrl || null } : {}),
           ...(dto.categoryName !== undefined ? { categoryId: refs.categoryId } : {}),
           ...(dto.lecturerName !== undefined ? { lecturerId: refs.lecturerId } : {}),
           ...(dto.organizationName !== undefined ? { organizationId: refs.organizationId } : {}),

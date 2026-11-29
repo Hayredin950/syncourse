@@ -76,6 +76,26 @@ interface Perks {
   perks: { id: string; label: string; detail: string }[];
 }
 
+interface PlanQuote {
+  planId: string;
+  kind: "new" | "upgrade" | "blocked";
+  amountEtb: number;
+  creditEtb: number;
+  targetExpiry: string | null;
+  blockedReason: string | null;
+}
+
+interface PlanStatus {
+  active: { planId: string; planName: string; expiresAt: string } | null;
+  quotes: PlanQuote[];
+}
+
+const PLAN_LABEL: Record<string, string> = {
+  "1m": "1 Month",
+  "3m": "3 Months",
+  "6m": "6 Months",
+};
+
 /* ---------------- small chart/panel helpers ---------------- */
 
 function BarList({ rows, max }: { rows: { label: string; count: number }[]; max: number }) {
@@ -207,6 +227,7 @@ export default function MePage() {
   const [certs, setCerts] = useState<CertificateRow[] | null>(null);
   const [receipts, setReceipts] = useState<ReceiptRow[] | null>(null);
   const [perks, setPerks] = useState<Perks | null>(null);
+  const [planStatus, setPlanStatus] = useState<PlanStatus | null>(null);
   const [gift, setGift] = useState("");
   const [redeeming, setRedeeming] = useState(false);
 
@@ -277,6 +298,9 @@ export default function MePage() {
     get<CertificateRow[]>("/certificates/me").then(setCerts).catch(() => setCerts([]));
     get<ReceiptRow[]>("/payments/receipts").then(setReceipts).catch(() => setReceipts([]));
     get<Perks>("/payments/perks").then(setPerks).catch(() => undefined);
+    // Which longer plan, if any, the current pass can move up to. The quote
+    // already carries the credit for the unused part of the live pass.
+    get<PlanStatus>("/payments/plan-status").then(setPlanStatus).catch(() => undefined);
   }, [token, tab]);
 
   if (loading) {
@@ -301,6 +325,9 @@ export default function MePage() {
       </main>
     );
   }
+
+  const upgradeQuote = planStatus?.quotes.find((q) => q.kind === "upgrade") ?? null;
+  const activePlanName = planStatus?.active?.planName ?? null;
 
   const onShareProfile = () => {
     if (navigator.share) {
@@ -681,7 +708,13 @@ export default function MePage() {
                 <span className="icon-badge icon-badge--purple"><CreditCard size={15} /></span>
                 <span className="lesson__main">
                   <span className="lesson__title">Premium plans</span>
-                  <span className="lesson__sub">{isPremium ? "Active — manage your plan" : "Unlock every premium course and resource"}</span>
+                  <span className="lesson__sub">
+                    {isPremium
+                      ? upgradeQuote
+                        ? "Active — a longer pass is available"
+                        : "Active — manage your plan"
+                      : "Unlock every premium course and resource"}
+                  </span>
                 </span>
                 <ChevronRight size={16} className="row-chevron" />
               </Link>
@@ -909,9 +942,29 @@ export default function MePage() {
             <div className="dark-panel dark-panel--pad">
               <p style={{ margin: 0, fontSize: 13 }}>
                 {isPremium
-                  ? <>You're on <strong className="rating">Premium</strong>{user.planExpiresAt ? ` until ${formatDate(user.planExpiresAt)}.` : "."} Every premium course, resource and download is open on this account.</> 
+                  ? <>You're on <strong className="rating">Premium{activePlanName ? ` · ${activePlanName}` : ""}</strong>{user.planExpiresAt ? ` until ${formatDate(user.planExpiresAt)}.` : "."} Every premium course, resource and download is open on this account.</> 
                   : <>Browsing, lists and tracking are yours. <strong>Premium courses, resources and their files need a pass.</strong></>}
               </p>
+              {isPremium && upgradeQuote ? (
+                <>
+                  <p className="muted" style={{ margin: "8px 0 0", fontSize: 12 }}>
+                    A longer pass is available. The unused part of your current pass is credited, so you
+                    only pay the difference.
+                  </p>
+                  <Link
+                    href="/premium"
+                    className="btn primary"
+                    style={{ marginTop: 12, whiteSpace: "nowrap" }}
+                  >
+                    Upgrade to {PLAN_LABEL[upgradeQuote.planId] ?? upgradeQuote.planId}{" "}
+                    <ArrowRight size={13} />
+                  </Link>
+                </>
+              ) : isPremium ? (
+                <Link href="/premium" className="btn" style={{ marginTop: 12 }}>
+                  Manage plan <ArrowRight size={13} />
+                </Link>
+              ) : null}
             </div>
           </div>
 

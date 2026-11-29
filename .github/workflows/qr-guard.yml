@@ -1,0 +1,69 @@
+name: qr-guard
+
+# Course covers are imported from other people's Telegram channels, and many of
+# them carry that channel's QR in a corner. The API repaints every image on
+# upload and on save, so a fresh leak should never reach a page. This scheduled
+# pass is the safety net: it walks recent course covers and fixes anything that
+# arrived before the guard existed, or through a path the guard did not see.
+#
+# The endpoint is idempotent — a cover that already shows @syncourse1 is left
+# alone — so running it repeatedly costs a HEAD/GET per cover and no writes.
+#
+# Required repository secret: TELEGRAM_SCAN_SECRET (same as the content guard).
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Courses to inspect in this run (1-200)'
+        required: true
+        default: '40'
+      since_days:
+        description: 'Only courses edited in this many days (1-3650)'
+        required: false
+        default: '14'
+      slug:
+        description: 'Optional single course slug'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qr-guard
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Repaint leaked Telegram QRs
+        env:
+          API_URL: https://syncourse-api.vercel.app
+          SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
+          LIMIT: ${{ inputs.limit || '40' }}
+          SINCE_DAYS: ${{ inputs.since_days || '14' }}
+          SLUG: ${{ inputs.slug || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SCAN_SECRET" ]; then
+            echo "::error::Missing repository secret: TELEGRAM_SCAN_SECRET"
+            exit 1
+          fi
+          body=$(python3 - <<'PY'
+          import json, os
+          payload = {"limit": int(os.environ["LIMIT"]), "sinceDays": int(os.environ["SINCE_DAYS"])}
+          if os.environ.get("SLUG"):
+              payload["slug"] = os.environ["SLUG"]
+          print(json.dumps(payload))
+          PY
+          )
+          echo "scan: $body"
+          curl -sS --fail-with-body --max-time 240 \
+            -X POST "$API_URL/api/admin/media/qr/scan/cron" \
+            -H 'content-type: application/json' \
+            -H "x-scan-secret: $SCAN_SECRET" \
+            -d "$body"

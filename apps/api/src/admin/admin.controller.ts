@@ -2,7 +2,11 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
@@ -15,6 +19,7 @@ import { AdminService, type AdminBatchField, type AdminBatchMode, type AdminBatc
 import { AdminAuditInterceptor } from './admin-audit.interceptor';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
+import { Public } from '../common/public.decorator';
 
 class AdminLessonDto {
   /** Existing lesson id, so an edit can update that row in place. */
@@ -167,6 +172,27 @@ class UpdateCoverDto {
   @IsOptional()
   @IsString()
   bannerUrl?: string;
+}
+
+class QrScanDto {
+  /** How many recently edited courses to inspect. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+
+  /** Only courses edited in this many days (ignored when `slug` is set). */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  sinceDays?: number;
+
+  /** Inspect one course instead of the recent window. */
+  @IsOptional()
+  @IsString()
+  slug?: string;
 }
 
 class AdminLecturerDto {
@@ -544,6 +570,26 @@ export class AdminController {
   @Post('courses/:slug/cover')
   updateCover(@CurrentUser() user: AuthUser, @Param('slug') slug: string, @Body() dto: UpdateCoverDto) {
     return this.admin.updateCourseCover(user.id, slug, dto);
+  }
+
+  /** Staff-only. Repaint leaked Telegram QRs on recent course covers. */
+  @Post('media/qr/scan')
+  scanCovers(@CurrentUser() user: AuthUser, @Body() dto: QrScanDto) {
+    return this.admin.scanCourseCovers(user.id, dto);
+  }
+
+  /**
+   * The scheduled variant. The QR guard also runs on every upload and every
+   * cover save; this catches images that arrived before the guard existed.
+   * Uses the same shared secret as the content guard.
+   */
+  @Public()
+  @Post('media/qr/scan/cron')
+  @HttpCode(HttpStatus.OK)
+  scanCoversCron(@Headers('x-scan-secret') secret?: string, @Body() body?: QrScanDto) {
+    const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
+    if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
+    return this.admin.scanCourseCovers(null, body ?? {});
   }
 
   // --- Batch editing ---

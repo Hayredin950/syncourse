@@ -69,7 +69,11 @@ export class AdminAuditInterceptor implements NestInterceptor {
     if (!MUTATING.has(method)) return next.handle();
 
     const user = req.user;
-    if (user?.sessionId) {
+    // Public scheduler routes (the shared-secret QR scan) have no user. The
+    // JWT guard already rejected every protected route before we get here, so
+    // "no user" means "this route opted out of auth", not "auth was skipped".
+    if (!user) return next.handle();
+    if (user.sessionId) {
       const session = await this.prisma.session.findUnique({
         where: { id: user.sessionId },
         select: { createdAt: true },
