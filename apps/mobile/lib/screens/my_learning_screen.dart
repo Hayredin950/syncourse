@@ -15,15 +15,25 @@ class MyLearningScreen extends StatefulWidget {
 
 class _MyLearningScreenState extends State<MyLearningScreen> {
   late Future<MyLearning> _learning;
+  final _searchController = TextEditingController();
   int _tab = 0;
   bool _initialised = false;
   String _sort = 'newest';
   bool _premiumOnly = false;
+  bool _grid = true;
+  String _level = 'all';
+  String _query = '';
 
   @override
   void initState() {
     super.initState();
     _learning = Api.myLearning();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -95,9 +105,28 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
               ),
             ];
             final all = lists[_tab].items;
-            final items = all.where((i) => !_premiumOnly || i.isPremium).toList();
+            final levels = (all
+                    .map((i) => i.level)
+                    .whereType<String>()
+                    .where((l) => l.isNotEmpty)
+                    .toSet()
+                    .toList()
+                  ..sort());
+            final needle = _query.trim().toLowerCase();
+            final items = all.where((i) {
+              if (_premiumOnly && !i.isPremium) return false;
+              if (_level != 'all' && i.level != _level) return false;
+              if (needle.isNotEmpty &&
+                  !i.title.toLowerCase().contains(needle) &&
+                  !(i.description ?? '').toLowerCase().contains(needle)) {
+                return false;
+              }
+              return true;
+            }).toList();
             if (_sort == 'a-z') {
               items.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+            } else if (_sort == 'rating') {
+              items.sort((a, b) => b.ratingAvg.compareTo(a.ratingAvg));
             } else if (_sort == 'premium') {
               items.sort((a, b) => (b.isPremium ? 1 : 0) - (a.isPremium ? 1 : 0));
             } else {
@@ -141,7 +170,10 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                         if (i > 0) const SizedBox(width: 8),
                         Expanded(
                           child: GestureDetector(
-                            onTap: () => setState(() => _tab = i),
+                            onTap: () => setState(() {
+                              _tab = i;
+                              _level = 'all';
+                            }),
                             child: Container(
                               padding: const EdgeInsets.symmetric(vertical: 9),
                               decoration: BoxDecoration(
@@ -181,40 +213,102 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (v) => setState(() => _query = v),
+                    style: const TextStyle(fontSize: 13, color: AppColors.text),
+                    decoration: InputDecoration(
+                      hintText: 'Search your library…',
+                      prefixIcon: const Icon(Icons.search,
+                          size: 18, color: AppColors.dim),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.close, size: 16),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                              },
+                            ),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 11),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 2),
                   child: Row(
                     children: [
-                      Expanded(
-                        child: DropdownButtonHideUnderline(
+                      DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _sort,
+                          isDense: true,
+                          dropdownColor: AppColors.surfaceRaised,
+                          style: const TextStyle(
+                              fontSize: 12, color: AppColors.ink2),
+                          items: const [
+                            DropdownMenuItem(
+                                value: 'newest', child: Text('Newest first')),
+                            DropdownMenuItem(
+                                value: 'rating', child: Text('Top rated')),
+                            DropdownMenuItem(value: 'a-z', child: Text('A–Z')),
+                            DropdownMenuItem(
+                                value: 'premium',
+                                child: Text('Premium first')),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => _sort = v ?? 'newest'),
+                        ),
+                      ),
+                      if (levels.length > 1) ...[
+                        const SizedBox(width: 12),
+                        DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
-                            value: _sort,
+                            value:
+                                levels.contains(_level) ? _level : 'all',
                             isDense: true,
                             dropdownColor: AppColors.surfaceRaised,
                             style: const TextStyle(
                                 fontSize: 12, color: AppColors.ink2),
-                            items: const [
-                              DropdownMenuItem(value: 'newest', child: Text('Newest first')),
-                              DropdownMenuItem(value: 'a-z', child: Text('A–Z')),
-                              DropdownMenuItem(value: 'premium', child: Text('Premium first')),
+                            items: [
+                              const DropdownMenuItem(
+                                  value: 'all', child: Text('All levels')),
+                              for (final l in levels)
+                                DropdownMenuItem(value: l, child: Text(l)),
                             ],
-                            onChanged: (v) => setState(() => _sort = v ?? 'newest'),
+                            onChanged: (v) =>
+                                setState(() => _level = v ?? 'all'),
                           ),
                         ),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => setState(() => _premiumOnly = !_premiumOnly),
+                      ],
+                      const Spacer(),
+                      IconButton(
+                        tooltip:
+                            _premiumOnly ? 'All plans' : 'Premium only',
+                        onPressed: () => setState(
+                            () => _premiumOnly = !_premiumOnly),
                         icon: Icon(
                           _premiumOnly
                               ? Icons.workspace_premium
                               : Icons.workspace_premium_outlined,
-                          size: 15,
+                          size: 19,
                         ),
-                        label: Text(
-                          _premiumOnly ? 'Premium only' : 'All plans',
-                          style: const TextStyle(fontSize: 11.5),
+                        color:
+                            _premiumOnly ? AppColors.accent : AppColors.dim,
+                      ),
+                      IconButton(
+                        tooltip: _grid ? 'List view' : 'Grid view',
+                        onPressed: () => setState(() => _grid = !_grid),
+                        icon: Icon(
+                          _grid
+                              ? Icons.view_list_outlined
+                              : Icons.grid_view_outlined,
+                          size: 20,
                         ),
+                        color: AppColors.ink3,
                       ),
                     ],
                   ),
@@ -244,19 +338,135 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                           },
                           color: AppColors.accent,
                           backgroundColor: AppColors.surface,
-                          child: ListView.separated(
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 126),
-                            itemCount: items.length,
-                            separatorBuilder: (_, __) =>
-                                const DividerLine(indent: 0, endIndent: 0),
-                            itemBuilder: (_, i) => _ItemRow(item: items[i]),
-                          ),
+                          child: _grid
+                              ? GridView.builder(
+                                  padding: const EdgeInsets.fromLTRB(
+                                      16, 8, 16, 126),
+                                  gridDelegate:
+                                      const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 2,
+                                    mainAxisSpacing: 18,
+                                    crossAxisSpacing: 12,
+                                    childAspectRatio: .58,
+                                  ),
+                                  itemCount: items.length,
+                                  itemBuilder: (_, i) => _LibraryCard(
+                                      item: items[i], tab: _tab),
+                                )
+                              : ListView.separated(
+                                  padding: const EdgeInsets.fromLTRB(
+                                      16, 4, 16, 126),
+                                  itemCount: items.length,
+                                  separatorBuilder: (_, __) =>
+                                      const DividerLine(
+                                          indent: 0, endIndent: 0),
+                                  itemBuilder: (_, i) =>
+                                      _ItemRow(item: items[i]),
+                                ),
                         ),
                 ),
               ],
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class _LibraryCard extends StatelessWidget {
+  const _LibraryCard({required this.item, required this.tab});
+  final MyLearningItem item;
+  final int tab;
+
+  @override
+  Widget build(BuildContext context) {
+    final when =
+        item.downloadedAt ?? item.savedAt ?? item.likedAt ?? item.addedAt;
+    const stamps = ['Saved', 'Liked', 'Downloaded'];
+    return InkWell(
+      onTap: () => Navigator.pushNamed(context, '/courses/${item.slug}'),
+      borderRadius: BorderRadius.circular(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                CoverPlate(
+                  seed: item.slug,
+                  imageUrl: item.thumbnailUrl,
+                  radius: 12,
+                  glyph: '🎓',
+                ),
+                if (item.isPremium)
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text(
+                        'Premium',
+                        style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF161310)),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            item.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 13,
+                height: 1.25,
+                fontWeight: FontWeight.w700,
+                color: AppColors.ink1),
+          ),
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              if (item.ratingCount > 0) ...[
+                const Icon(Icons.star, size: 11, color: AppColors.accent),
+                const SizedBox(width: 3),
+                Text(item.ratingAvg.toStringAsFixed(1),
+                    style: const TextStyle(
+                        fontSize: 10.5, color: AppColors.ink4)),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  item.level ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 10.5, color: AppColors.dim),
+                ),
+              ),
+            ],
+          ),
+          if (when != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '${stamps[tab]} ${_ItemRow._date(when)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 9.5, color: AppColors.ink5),
+              ),
+            ),
+        ],
       ),
     );
   }

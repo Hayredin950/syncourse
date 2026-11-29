@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../api.dart';
 import '../models.dart';
@@ -19,18 +20,32 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final _controller = TextEditingController();
   final _focus = FocusNode();
+  final _scroll = ScrollController();
   Timer? _debounce;
   String _kind = 'all';
   String _query = '';
   String _sort = 'relevance';
   SearchResult? _data;
   bool _loading = false;
+  bool _moreBusy = false;
   String? _error;
   List<String> _trending = const [];
+  final SpeechToText _speech = SpeechToText();
+  bool _listening = false;
+  bool _voiceInit = false;
+  String? _voiceNote;
+  Timer? _voiceNoteTimer;
 
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(() {
+      if (!_scroll.hasClients) return;
+      if (_scroll.position.pixels >=
+          _scroll.position.maxScrollExtent - 420) {
+        _loadMore();
+      }
+    });
     Api.trendingSearches().then((rows) {
       if (mounted) setState(() => _trending = rows);
     }).catchError((_) {
@@ -58,9 +73,81 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _voiceNoteTimer?.cancel();
+    _speech.cancel();
     _controller.dispose();
     _focus.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _flashVoiceNote(String message) {
+    _voiceNoteTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _voiceNote = message);
+    _voiceNoteTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _voiceNote = null);
+    });
+  }
+
+  /// Dictate a query. The web uses the browser's SpeechRecognition, which only
+  /// exists in Chrome/Edge; here the platform recogniser does the same job and
+  /// devices without one get a short explanation instead of a dead button.
+  Future<void> _toggleVoice() async {
+    if (_listening) {
+      await _speech.stop();
+      if (mounted) setState(() => _listening = false);
+      return;
+    }
+    if (!_voiceInit) {
+      final ok = await _speech.initialize(
+        onStatus: (status) {
+          if (!mounted) return;
+          if (status == 'done' || status == 'notListening') {
+            setState(() => _listening = false);
+          }
+        },
+        onError: (_) {
+          if (!mounted) return;
+          setState(() => _listening = false);
+          _flashVoiceNote('Voice search is unavailable on this device.');
+        },
+      );
+      _voiceInit = ok;
+      if (!ok) {
+        _flashVoiceNote('Voice search is unavailable on this device.');
+        return;
+      }
+    }
+    setState(() {
+      _listening = true;
+      _voiceNote = null;
+    });
+    try {
+      await _speech.listen(
+        listenOptions: SpeechListenOptions(
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 4),
+        ),
+        onResult: (result) {
+          final words = result.recognizedWords.trim();
+          if (!mounted || words.isEmpty) return;
+          _controller.text = words;
+          _controller.selection =
+              TextSelection.collapsed(offset: words.length);
+          setState(() {});
+          if (result.finalResult) {
+            setState(() => _listening = false);
+            _run(words, _kind);
+          }
+        },
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _listening = false);
+        _flashVoiceNote('Voice search is unavailable on this device.');
+      }
+    }
   }
 
   void _onChanged(String value) {
@@ -70,12 +157,31 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
+  int get _loadedCount {
+    final d = _data;
+    if (d == null) return 0;
+    switch (_kind) {
+      case 'resources':
+        return d.resources.length;
+      case 'people':
+        return d.lecturers.length;
+      case 'channels':
+        return d.organizations.length;
+      default:
+        return d.courses.length;
+    }
+  }
+
+  bool get _hasMore => _data != null && _loadedCount < _data!.total;
+
   Future<void> _run(String query, String kind) async {
-    if (query.length < 2) {
+    if (query.isEmpty) {
       setState(() {
         _query = query;
+        _kind = kind;
         _data = null;
         _loading = false;
+        _moreBusy = false;
         _error = null;
       });
       return;
@@ -84,6 +190,7 @@ class _SearchScreenState extends State<SearchScreen> {
       _query = query;
       _kind = kind;
       _loading = true;
+      _moreBusy = false;
       _error = null;
     });
     try {
@@ -100,6 +207,53 @@ class _SearchScreenState extends State<SearchScreen> {
         _loading = false;
       });
     }
+  }
+
+  /// Append the next page for the active tab. A late page from a previous query
+  /// is dropped rather than mixed into the current results.
+  Future<void> _loadMore() async {
+    final d = _data;
+    final query = _query;
+    if (d == null || _moreBusy || _loading || query.isEmpty || !_hasMore) {
+      return;
+    }
+    setState(() => _moreBusy = true);
+    try {
+      final more = await Api.search(
+        query,
+        type: _kind,
+        offset: _loadedCount,
+      );
+      if (!mounted) return;
+      final cur = _data;
+      if (cur == null || cur.query != more.query || cur.type != more.type) {
+        setState(() => _moreBusy = false);
+        return;
+      }
+      setState(() {
+        _data = SearchResult(
+          query: cur.query,
+          type: cur.type,
+          total: more.total,
+          courses: [...cur.courses, ...more.courses],
+          lecturers: [...cur.lecturers, ...more.lecturers],
+          organizations: [...cur.organizations, ...more.organizations],
+          resources: [...cur.resources, ...more.resources],
+          trending: cur.trending,
+        );
+        _moreBusy = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _moreBusy = false);
+    }
+  }
+
+  /// Record that this result was opened, so ranking can learn which course a
+  /// query actually leads to. Fire-and-forget.
+  void _recordClick(String courseId) {
+    final query = (_data?.query ?? _query).trim();
+    if (query.length < 3) return;
+    unawaited(Api.searchClick(query, courseId).catchError((_) {}));
   }
 
   @override
@@ -143,21 +297,56 @@ class _SearchScreenState extends State<SearchScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Voice search',
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                              'Voice search is available in the web app today.'),
-                        ),
-                      );
-                    },
-                    color: AppColors.ink3,
-                    icon: const Icon(Icons.mic_none, size: 21),
+                    tooltip: _listening ? 'Stop voice search' : 'Voice search',
+                    onPressed: _toggleVoice,
+                    color: _listening ? AppColors.accent : AppColors.ink3,
+                    icon: Icon(
+                      _listening ? Icons.stop_circle_outlined : Icons.mic_none,
+                      size: 21,
+                    ),
                   ),
                 ],
               ),
             ),
+            if (_listening || _voiceNote != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 16, 8),
+                child: Text(
+                  _listening ? 'Listening — speak now' : _voiceNote!,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: _listening ? AppColors.accent : AppColors.dim,
+                  ),
+                ),
+              ),
+            if (_query.trim().length >= 3)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: GestureDetector(
+                    onTap: () => Navigator.pushNamed(context, '/ask',
+                        arguments: {'question': _query.trim()}),
+                    child: Text.rich(
+                      TextSpan(
+                        text: 'Want an answer rather than a list? ',
+                        style: const TextStyle(
+                            fontSize: 12.5, color: AppColors.dim),
+                        children: [
+                          TextSpan(
+                            text: 'Ask the assistant',
+                            style: const TextStyle(
+                              color: AppColors.accent,
+                              fontWeight: FontWeight.w700,
+                              decoration: TextDecoration.underline,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (_query.isNotEmpty)
               Align(
                 alignment: Alignment.centerLeft,
@@ -267,6 +456,7 @@ class _SearchScreenState extends State<SearchScreen> {
       courses.sort((a, b) => (b.publishedAt ?? '').compareTo(a.publishedAt ?? ''));
     }
     return ListView(
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 126),
       children: [
         if (courses.length > 1)
@@ -296,7 +486,13 @@ class _SearchScreenState extends State<SearchScreen> {
         if (courses.isNotEmpty) ...[
           _ResultLabel('Courses', courses.length),
           for (final c in courses) ...[
-            CourseRowTile(course: c),
+            CourseRowTile(
+              course: c,
+              onTap: () {
+                _recordClick(c.id);
+                Navigator.pushNamed(context, '/courses/${c.slug}');
+              },
+            ),
             const DividerLine(indent: 0, endIndent: 0),
           ],
           const SizedBox(height: 8),
@@ -329,6 +525,38 @@ class _SearchScreenState extends State<SearchScreen> {
                   Navigator.pushNamed(context, '/organizations/${o['slug']}'),
             ),
         ],
+        if (_hasMore || _moreBusy)
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Center(
+              child: _moreBusy
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : TextButton(
+                      onPressed: _loadMore,
+                      child: Text(
+                        'Load ${(data.total - _loadedCount).clamp(0, 20)} more'
+                        ' · ${data.total - _loadedCount} left',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+            ),
+          )
+        else if (_loadedCount > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Center(
+              child: Text(
+                data.total == 1
+                    ? 'The only match.'
+                    : 'All ${data.total} matches shown.',
+                style: const TextStyle(fontSize: 11, color: AppColors.dim),
+              ),
+            ),
+          ),
       ],
     );
   }

@@ -99,17 +99,92 @@ class Api {
     await setToken(data['accessToken'] as String);
   }
 
-  static Future<void> register(
+  /// Create an account. Returns true when the server wants the emailed code
+  /// before the account can be used; false when registration already signed
+  /// the reader in (the development auto-verify path).
+  static Future<bool> register(
       String name, String email, String password) async {
     final data = await post('/auth/register', {
       'name': name,
       'email': email,
       'password': password,
     });
-    await setToken(data['accessToken'] as String);
+    final token = data['accessToken'];
+    if (token is String && token.isNotEmpty) {
+      await setToken(token);
+      return false;
+    }
+    return data['requiresVerification'] == true;
   }
 
   static Future<void> logout() => setToken(null);
+
+  /// Upload a picked image as a data URL and return the hosted URL. The web
+  /// avatar flow posts the same payload to the same endpoint.
+  static Future<String> uploadImage(String dataUrl) async {
+    final d = await post('/images/upload', {'dataUrl': dataUrl});
+    return d['url'] as String;
+  }
+
+  /// Confirm a freshly registered account with the emailed 6-digit code. The
+  /// server returns a session, so the reader is signed in once it succeeds.
+  static Future<void> verifyEmail(String email, String code) async {
+    final data = await post('/auth/verify', {'email': email, 'code': code});
+    await setToken(data['accessToken'] as String);
+  }
+
+  static Future<void> resendVerification(String email) =>
+      post('/auth/resend-verification', {'email': email});
+
+  /// Password reset, step 1: email a 6-digit code.
+  static Future<void> forgotPassword(String email) =>
+      post('/auth/forgot-password', {'email': email});
+
+  /// Password reset, step 2: trade the code for a short-lived reset token.
+  static Future<String> verifyReset(String email, String code) async {
+    final d = await post('/auth/verify-reset', {'email': email, 'code': code});
+    return d['resetToken'] as String;
+  }
+
+  /// Password reset, step 3: set the new password using that token.
+  static Future<void> resetPassword(String token, String password) =>
+      post('/auth/reset-password', {'token': token, 'password': password});
+
+  /// The public half of a profile, filtered by the owner's privacy switches.
+  static Future<Map<String, dynamic>> publicProfile(String username) async {
+    final d = await get('/users/u/${Uri.encodeComponent(username)}');
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  /// A published legal document. The text is public; consent is not.
+  static Future<Map<String, dynamic>?> legalDoc(String type) async {
+    final d = await get('/legal?type=${Uri.encodeComponent(type)}');
+    final list = (d as List?) ?? const [];
+    for (final e in list) {
+      if (e is Map && e['type'] == type) {
+        return Map<String, dynamic>.from(e);
+      }
+    }
+    return null;
+  }
+
+  /// Where the signed-in reader stands with each legal document.
+  static Future<Map<String, dynamic>> legalStatus() async {
+    final d = await get('/legal/pending');
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  /// Record agreement to one or more documents. Returns the fresh standing.
+  static Future<Map<String, dynamic>> acceptLegal(List<String> types) async {
+    final d = await post('/legal/accept', {'types': types, 'source': 'mobile'});
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  /// Follow or unfollow a reader. Returns the new state.
+  static Future<bool> toggleFollow(String userId) async {
+    final d = await post('/users/$userId/follow', {});
+    return d['following'] == true;
+  }
 
   /// Public support contacts, edited by the operator in the admin console.
   /// The app must never ship its own copy of the address.
@@ -146,8 +221,14 @@ class Api {
   /// Active house banners for one placement.
   static Future<List<Map<String, dynamic>>> promotions(String placement) async {
     final d = await get('/promotions?placement=$placement');
-    return (d as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    return (d as List? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
   }
+
+  /// Count a promotion impression or tap. Both are best-effort.
+  static Future<void> promotionView(String id) => post('/promotions/$id/view');
+  static Future<void> promotionClick(String id) => post('/promotions/$id/click');
 
   /// Link state for this account. Poll this; it never mints a token.
   static Future<Map<String, dynamic>> telegramLink() async {
@@ -170,7 +251,8 @@ class Api {
 
   /// "For your year" — courses and study material for the reader's profile.
   static Future<Map<String, dynamic>> forYear({int limit = 10}) async =>
-      await get('/recommendations/for-year?limit=$limit') as Map<String, dynamic>;
+      await get('/recommendations/for-year?limit=$limit')
+          as Map<String, dynamic>;
 
   /// Raw bytes for an authenticated file (receipt and certificate PDFs), which
   /// `request` cannot return because it expects JSON.
@@ -200,6 +282,43 @@ class Api {
     String? level,
     String? lecturer,
     String? organization,
+    num? minRating,
+    String? premium,
+    List<String> tags = const [],
+    String? query,
+    int limit = 60,
+    int offset = 0,
+  }) async {
+    final page = await browsePage(
+      sort: sort,
+      category: category,
+      contentType: contentType,
+      level: level,
+      lecturer: lecturer,
+      organization: organization,
+      minRating: minRating,
+      premium: premium,
+      tags: tags,
+      query: query,
+      limit: limit,
+      offset: offset,
+    );
+    return page.results;
+  }
+
+  /// Browse with the server's real total, so the header can say how many
+  /// courses a filter combination holds and "load more" knows when to stop.
+  static Future<
+          ({int total, Map<String, int> counts, List<CourseSummary> results})>
+      browsePage({
+    String? sort,
+    String? category,
+    String? contentType,
+    String? level,
+    String? lecturer,
+    String? organization,
+    num? minRating,
+    String? premium,
     List<String> tags = const [],
     String? query,
     int limit = 60,
@@ -216,13 +335,20 @@ class Api {
       if (lecturer != null) 'lecturer=${Uri.encodeQueryComponent(lecturer)}',
       if (organization != null)
         'organization=${Uri.encodeQueryComponent(organization)}',
+      if (minRating != null) 'minRating=$minRating',
+      if (premium != null) 'premium=${Uri.encodeQueryComponent(premium)}',
       if (query != null) 'q=${Uri.encodeQueryComponent(query)}',
       for (final t in tags) 'tag=${Uri.encodeQueryComponent(t)}',
     ].join('&');
     final d = await get('/courses?$parts');
-    return ((d['results'] as List?) ?? [])
-        .map((e) => CourseSummary.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (
+      total: (d['total'] as num?)?.toInt() ?? 0,
+      counts: ((d['counts'] as Map?) ?? const {})
+          .map((k, v) => MapEntry('$k', (v as num?)?.toInt() ?? 0)),
+      results: ((d['results'] as List?) ?? [])
+          .map((e) => CourseSummary.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
   }
 
   static Future<List<CategoryRow>> categories() async {
@@ -340,9 +466,45 @@ class Api {
 
   static Future<Review> postReview(
     String courseId,
-    String body,
-  ) async {
-    final d = await post('/courses/$courseId/reviews', {'body': body});
+    String body, {
+    String? parentId,
+    bool containsSpoilers = false,
+  }) async {
+    final d = await post('/courses/$courseId/reviews', {
+      'body': body,
+      if (parentId != null) 'parentId': parentId,
+      if (containsSpoilers) 'containsSpoilers': true,
+    });
+    return Review.fromJson(d as Map<String, dynamic>);
+  }
+
+  /// The full thread, ten top-level reviews at a time. The course payload only
+  /// carries the first page, exactly like the web's "Show all reviews".
+  static Future<({int total, int page, List<Review> reviews})> listReviews(
+    String courseId, {
+    String sort = 'top',
+    int page = 1,
+  }) async {
+    final d = await get(
+        '/courses/${Uri.encodeComponent(courseId)}/reviews?sort=$sort&page=$page');
+    return (
+      total: (d['total'] as num?)?.toInt() ?? 0,
+      page: (d['page'] as num?)?.toInt() ?? page,
+      reviews: ((d['reviews'] as List?) ?? const [])
+          .map((e) => Review.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  static Future<Review> editReview(
+    String reviewId,
+    String body, {
+    bool? containsSpoilers,
+  }) async {
+    final d = await patch('/reviews/$reviewId', {
+      'body': body,
+      if (containsSpoilers != null) 'containsSpoilers': containsSpoilers,
+    });
     return Review.fromJson(d as Map<String, dynamic>);
   }
 
@@ -376,6 +538,11 @@ class Api {
     final d = await get('/search/trending');
     return ((d['trending'] as List?) ?? []).cast<String>();
   }
+
+  /// Record that a reader opened a result, so ranking can learn which course a
+  /// query actually leads to. Fire-and-forget; never surface a failure.
+  static Future<void> searchClick(String query, String courseId) =>
+      post('/search/click', {'query': query, 'courseId': courseId});
 
   // --- recommendations ---
   static Future<Map<String, dynamic>> forYou({int limit = 12}) async =>
@@ -533,8 +700,11 @@ class Api {
   static Future<void> leaveCircle(String id) => post('/circles/$id/leave');
 
   static Future<Map<String, dynamic>> createCirclePost(
-      String circleId, String body) async {
-    final d = await post('/circles/$circleId/posts', {'body': body});
+      String circleId, String body, {String? courseId}) async {
+    final d = await post('/circles/$circleId/posts', {
+      'body': body,
+      if (courseId != null && courseId.isNotEmpty) 'courseId': courseId,
+    });
     return d as Map<String, dynamic>;
   }
 

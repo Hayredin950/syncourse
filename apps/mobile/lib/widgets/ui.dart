@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models.dart';
+import '../recent_courses.dart';
 import '../theme.dart';
 
 /// The phone header from the web's `MobileHeader`: the wordmark (or a page
@@ -36,7 +38,7 @@ class SyncourseHeader extends StatelessWidget {
             IconButton(
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-              icon: const Icon(Icons.arrow_back_ios_new,
+              icon: const Icon(LucideIcons.chevronLeft,
                   size: 17, color: AppColors.ink2),
               onPressed: () => Navigator.maybePop(context),
             ),
@@ -78,22 +80,22 @@ class SyncourseHeader extends StatelessWidget {
           ),
           if (showActions) ...[
             _HeaderIcon(
-              icon: Icons.auto_awesome_outlined,
+              icon: LucideIcons.sparkles,
               label: 'Ask the study assistant',
               onTap: () => Navigator.pushNamed(context, '/ask'),
             ),
             _HeaderIcon(
-              icon: Icons.search,
+              icon: LucideIcons.search,
               label: 'Search',
               onTap: () => Navigator.pushNamed(context, '/search'),
             ),
             _HeaderIcon(
-              icon: Icons.smartphone_outlined,
+              icon: LucideIcons.smartphone,
               label: 'Download the app',
               onTap: () => Navigator.pushNamed(context, '/download'),
             ),
             _HeaderIcon(
-              icon: Icons.account_circle_outlined,
+              icon: LucideIcons.circleUserRound,
               label: 'Your profile',
               onTap: () => Navigator.pushNamed(context, '/me'),
             ),
@@ -166,25 +168,27 @@ class SectionHead extends StatelessWidget {
                         child: Text(
                           title,
                           style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.4,
+                            fontFamily: 'Lufga',
+                            fontSize: 22,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.9,
                             color: AppColors.text,
                           ),
                         ),
                       ),
                       if (onSeeAll != null)
-                        const Icon(Icons.chevron_right,
-                            size: 20, color: AppColors.ink4),
+                        const Icon(LucideIcons.chevronRight,
+                            size: 21, color: AppColors.ink4),
                     ],
                   ),
                 ),
                 if (subtitle != null) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 5),
                   Text(
                     subtitle!,
                     style: const TextStyle(
-                        fontSize: 12.5, height: 1.45, color: AppColors.dim),
+                        fontSize: 12.5, height: 1.5, color: AppColors.ink5),
                   ),
                 ],
               ],
@@ -197,14 +201,19 @@ class SectionHead extends StatelessWidget {
             TextButton(
               onPressed: onSeeAll,
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.accent,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 32),
+                foregroundColor: AppColors.ink4,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                minimumSize: const Size(0, 30),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                overlayColor: AppColors.surfaceHover,
+                shape: const StadiumBorder(),
               ),
               child: const Text('See all',
-                  style:
-                      TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.ink4)),
             ),
         ],
       ),
@@ -276,106 +285,320 @@ class CoverPlate extends StatelessWidget {
   }
 }
 
-/// Poster card used by every horizontal rail. Width is fixed at the web's
-/// phone breakpoint (142px) so the row scrolls with a consistent rhythm.
-class CoursePoster extends StatelessWidget {
+/// Poster card used by every horizontal rail. This is the web's `.course-card`:
+/// a 0.73-ratio cover with a hairline edge and a light-to-dark wash, a 4px lift
+/// and a slow image scale on hover, then a 12px two-line title and 10px meta.
+class CoursePoster extends StatefulWidget {
   const CoursePoster({
     super.key,
     required this.course,
     this.width = 142,
     this.showRank = false,
+    this.rankOverride,
   });
 
   final CourseSummary course;
   final double width;
   final bool showRank;
+  final int? rankOverride;
+
+  @override
+  State<CoursePoster> createState() => _CoursePosterState();
+}
+
+class _CoursePosterState extends State<CoursePoster> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
+    final course = widget.course;
     final glyph = course.isMini ? '⚡' : '🎓';
-    return GestureDetector(
-      onTap: () => Navigator.pushNamed(context, '/courses/${course.slug}'),
-      child: SizedBox(
-        width: width,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Stack(
-              children: [
-                CoverPlate(
-                  seed: course.slug,
-                  imageUrl: course.thumbnailUrl,
-                  width: width,
-                  height: width * 1.32,
-                  radius: 10,
-                  glyph: glyph,
+    final facts = [
+      if (course.level.isNotEmpty && course.level != 'All Levels') course.level,
+      if (course.durationText.isNotEmpty) course.durationText,
+    ].join(' · ');
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: () {
+          RecentCourses.remember(course);
+          Navigator.pushNamed(context, '/courses/${course.slug}');
+        },
+        child: SizedBox(
+          width: widget.width,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOut,
+                height: widget.width / .73,
+                transform: Matrix4.translationValues(0, _hover ? -4 : 0, 0),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  border: Border.all(
+                    color:
+                        _hover ? const Color(0x26FFFFFF) : AppColors.hairline,
+                  ),
+                  boxShadow: _hover ? AppShadows.e3 : AppShadows.e1,
                 ),
-                if (course.isNew)
-                  const Positioned(
-                    left: 6,
-                    top: 6,
-                    child: _Badge(text: 'Added', tone: AppColors.premium),
-                  ),
-                if (course.isPremium)
-                  Positioned(
-                    right: 6,
-                    top: 6,
-                    child: _Badge(text: 'Premium', tone: AppColors.accent),
-                  ),
-                if (showRank && course.rank != null)
-                  Positioned(
-                    left: 7,
-                    bottom: 6,
-                    child: Text(
-                      '${course.rank}',
-                      style: const TextStyle(
-                        fontSize: 30,
-                        fontWeight: FontWeight.w900,
-                        color: Colors.white,
-                        shadows: [
-                          Shadow(blurRadius: 10, color: Colors.black54),
-                        ],
+                clipBehavior: Clip.antiAlias,
+                child: AspectRatio(
+                  aspectRatio: .73,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      AnimatedScale(
+                        scale: _hover ? 1.055 : 1,
+                        duration: const Duration(milliseconds: 340),
+                        curve: Curves.easeOutCubic,
+                        child: CoverPlate(
+                          seed: course.slug,
+                          imageUrl: course.thumbnailUrl,
+                          radius: 0,
+                          glyph: glyph,
+                        ),
                       ),
-                    ),
+                      // The web's `.cover:after`.
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x24FFFFFF),
+                              Color(0x00000000),
+                              Color(0x80000000),
+                            ],
+                            stops: [0, .25, 1],
+                          ),
+                        ),
+                      ),
+                      if (course.isPremium) const _PremiumRibbon(),
+                      if (course.isNew)
+                        const Positioned(
+                          left: 8,
+                          top: 8,
+                          child: _NewBadge(),
+                        ),
+                      if (widget.showRank &&
+                          (widget.rankOverride ?? course.rank) != null)
+                        Positioned(
+                          left: 2,
+                          bottom: 0,
+                          child: Text(
+                            '${widget.rankOverride ?? course.rank}',
+                            style: TextStyle(
+                              fontFamily: 'Lufga',
+                              fontSize: 84,
+                              height: 1,
+                              fontWeight: FontWeight.w700,
+                              foreground: Paint()
+                                ..style = PaintingStyle.stroke
+                                ..strokeWidth = 2
+                                ..color = const Color(0xB3E8A13A),
+                              shadows: const [
+                                Shadow(blurRadius: 14, color: Colors.black87),
+                              ],
+                            ),
+                          ),
+                        ),
+                      // The web's hover quick-actions: save, download, preview.
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: AnimatedOpacity(
+                          opacity: _hover ? 1 : 0,
+                          duration: const Duration(milliseconds: 150),
+                          child: Row(
+                            children: [
+                              _QuickAction(
+                                icon: LucideIcons.bookmark,
+                                label: 'Save',
+                                onTap: () => Navigator.pushNamed(
+                                    context, '/courses/${course.slug}'),
+                              ),
+                              const SizedBox(width: 5),
+                              _QuickAction(
+                                icon: LucideIcons.download,
+                                label: 'Download',
+                                onTap: () => Navigator.pushNamed(
+                                    context, '/courses/${course.slug}'),
+                              ),
+                              const SizedBox(width: 5),
+                              _QuickAction(
+                                icon: LucideIcons.eye,
+                                label: 'Preview',
+                                onTap: () => Navigator.pushNamed(
+                                    context, '/courses/${course.slug}'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              course.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12.5,
-                height: 1.25,
-                fontWeight: FontWeight.w700,
-                color: AppColors.ink1,
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              [course.level, course.durationText]
-                  .where((e) => e.isNotEmpty)
-                  .join(' · '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10.5, color: AppColors.dim),
-            ),
-            if (course.ratingCount > 0) ...[
-              const SizedBox(height: 3),
+              const SizedBox(height: 9),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 30),
+                child: Text(
+                  course.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    height: 1.25,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              // The web's one-line meta: star + score, then level and runtime.
+              // "All Levels" is the default and says nothing, so it is dropped.
               Row(
                 children: [
-                  const Icon(Icons.star, size: 11, color: AppColors.accent),
-                  const SizedBox(width: 3),
-                  Text(
-                    '${course.ratingAvg.toStringAsFixed(1)} (${course.ratingCount})',
-                    style:
-                        const TextStyle(fontSize: 10.5, color: AppColors.ink4),
-                  ),
+                  if (course.ratingCount > 0) ...[
+                    const Icon(LucideIcons.star,
+                        size: 11, color: AppColors.accent),
+                    const SizedBox(width: 3),
+                    Text(
+                      course.ratingAvg.toStringAsFixed(1),
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.accent,
+                      ),
+                    ),
+                    if (facts.isNotEmpty) const SizedBox(width: 7),
+                  ],
+                  if (facts.isNotEmpty)
+                    Flexible(
+                      child: Text(
+                        facts,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            const TextStyle(fontSize: 10, color: AppColors.ink5),
+                      ),
+                    ),
                 ],
               ),
             ],
-          ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// A 26px glass circle over a poster — the web's hover quick-actions.
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: const Color(0xB3000000),
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.hairline),
+          ),
+          child: Icon(icon, size: 13, color: Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's diagonal premium corner: an amber ribbon across the top-left of the
+/// poster, with a crown. It is the loudest thing on a card, which is the point.
+class _PremiumRibbon extends StatelessWidget {
+  const _PremiumRibbon();
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: -34,
+      top: 14,
+      child: Transform.rotate(
+        angle: -0.7853981634, // -45°
+        child: Container(
+          width: 120,
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFFB45309), Color(0xFFF59E0B), Color(0xFFEAB308)],
+            ),
+            border: Border.symmetric(
+              horizontal: BorderSide(color: Color(0x99FCD34D)),
+            ),
+          ),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.workspace_premium,
+                  size: 9, color: Color(0xFF451A03)),
+              SizedBox(width: 3),
+              Text(
+                'PREMIUM',
+                style: TextStyle(
+                  fontSize: 8,
+                  height: 1.1,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.1,
+                  color: Color(0xFF451A03),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's `.cover-badge.added`: a green chip with dark ink, not white.
+class _NewBadge extends StatelessWidget {
+  const _NewBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppColors.success,
+        borderRadius: BorderRadius.circular(AppRadius.full),
+        boxShadow: AppShadows.e1,
+      ),
+      child: const Text(
+        'NEW',
+        style: TextStyle(
+          fontFamily: 'GeistMono',
+          fontSize: 9,
+          height: 1.1,
+          fontWeight: FontWeight.w600,
+          letterSpacing: .5,
+          color: Color(0xFF10231A),
         ),
       ),
     );
@@ -385,15 +608,22 @@ class CoursePoster extends StatelessWidget {
 /// The compact landscape row from Browse and Search.
 class CourseRowTile extends StatelessWidget {
   const CourseRowTile(
-      {super.key, required this.course, this.showChevron = true});
+      {super.key,
+      required this.course,
+      this.showChevron = true,
+      this.onTap});
 
   final CourseSummary course;
   final bool showChevron;
 
+  /// Overrides the default "open the course" tap, so search can record the
+  /// click before navigating.
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      onTap: () => Navigator.pushNamed(context, '/courses/${course.slug}'),
+      onTap: onTap ?? () => Navigator.pushNamed(context, '/courses/${course.slug}'),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 11),
         child: Row(
@@ -450,7 +680,7 @@ class CourseRowTile extends StatelessWidget {
               ),
             ),
             if (showChevron)
-              const Icon(Icons.chevron_right, color: AppColors.dim, size: 20),
+              const Icon(LucideIcons.chevronRight, color: AppColors.dim, size: 20),
           ],
         ),
       ),

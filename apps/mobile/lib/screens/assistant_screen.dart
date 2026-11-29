@@ -48,6 +48,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (args is Map && args['course'] is String) {
       setState(() => _courseSlug = args['course'] as String);
     }
+    if (args is Map && args['question'] is String) {
+      _controller.text = args['question'] as String;
+    }
   }
 
   Future<void> _loadStatus() async {

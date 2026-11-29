@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models.dart';
 import '../theme.dart';
@@ -8,6 +9,10 @@ import '../theme.dart';
 /// right-hand pills (Ask, Browse, Circles, Collections, Premium, Me) the web
 /// shows above its 1240px page. The phone header and floating tab bar are for
 /// widths below [kDesktopBreakpoint], so the two never appear together.
+///
+/// The values here are copied from `apps/web/src/app/globals.css` (`.topbar`,
+/// `.nav-pill`, `.top-search`) rather than eyeballed, so the desktop app and the
+/// site stay one design.
 class DesktopTopBar extends StatelessWidget {
   const DesktopTopBar({
     super.key,
@@ -21,138 +26,159 @@ class DesktopTopBar extends StatelessWidget {
     required this.onSearch,
     required this.onBrowseType,
     required this.onResources,
+    required this.onEthiopian,
+    required this.onBooks,
+    required this.onNotifications,
+    required this.onAdmin,
   });
 
   final int tab;
   final UserProfile? user;
   final ValueChanged<int> onTab;
   final VoidCallback onCircles, onPremium, onSignIn, onDownload, onResources;
+  final VoidCallback onEthiopian, onBooks, onNotifications, onAdmin;
   final ValueChanged<String> onSearch;
   final ValueChanged<String> onBrowseType;
 
   @override
   Widget build(BuildContext context) {
-    final premium = user?.isPremium == true;
     // Narrow desktop windows trade the pill labels for icons before the row
     // starts squeezing the search box.
-    final compact = MediaQuery.sizeOf(context).width < 1150;
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 1180;
     return Container(
       decoration: const BoxDecoration(
-        color: Color(0xF512110F),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF14120F), Color(0xFF0E0D0B)],
+        ),
         border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
-      padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
               _Brand(onTap: () => onTab(0)),
-              const SizedBox(width: 26),
+              const SizedBox(width: 28),
               Expanded(
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 430),
+                    constraints: const BoxConstraints(maxWidth: 380),
                     child: _DesktopSearch(onSubmitted: onSearch),
                   ),
                 ),
               ),
-              const SizedBox(width: 16),
-              _NavPill(
-                icon: Icons.auto_awesome_outlined,
+              const SizedBox(width: 10),
+              _AlertsPill(onTap: onNotifications),
+              const SizedBox(width: 8),
+              _IconCircle(
+                icon: LucideIcons.sparkles,
                 label: 'Ask',
                 active: tab == 2,
-                compact: compact,
+                accent: true,
                 onTap: () => onTab(2),
               ),
-              _NavPill(
-                icon: Icons.grid_view_outlined,
+              _IconCircle(
+                icon: LucideIcons.layoutGrid,
                 label: 'Browse',
                 active: tab == 1,
-                compact: compact,
                 onTap: () => onTab(1),
               ),
-              _NavPill(
-                icon: Icons.groups_outlined,
+              _IconCircle(
+                icon: LucideIcons.messageCircle,
                 label: 'Circles',
-                compact: compact,
                 onTap: onCircles,
               ),
-              _NavPill(
-                icon: Icons.bookmark_border,
+              _IconCircle(
+                icon: LucideIcons.bookmark,
                 label: 'Collections',
                 active: tab == 4,
-                compact: compact,
                 onTap: () => onTab(4),
               ),
-              if (premium)
-                _PremiumBadge(compact: compact)
-              else
+              const SizedBox(width: 10),
+              _NavPill(
+                icon: LucideIcons.crown,
+                label: 'Premium',
+                premium: true,
+                compact: compact,
+                onTap: onPremium,
+              ),
+              if (user?.isStaff == true)
                 _NavPill(
-                  icon: Icons.workspace_premium_outlined,
-                  label: 'Go Premium',
-                  cta: true,
+                  icon: LucideIcons.shield,
+                  label: 'Admin',
                   compact: compact,
-                  onTap: onPremium,
+                  onTap: onAdmin,
                 ),
               if (user != null)
-                _NavPill(
-                  icon: Icons.account_circle_outlined,
-                  label: 'Me',
-                  active: tab == 5,
-                  compact: compact,
-                  onTap: () => onTab(5),
-                )
+                _MePill(user: user!, onTap: () => onTab(5))
               else
                 _NavPill(
-                  icon: Icons.login,
+                  icon: LucideIcons.logIn,
                   label: 'Sign in',
+                  me: true,
                   compact: compact,
                   onTap: onSignIn,
                 ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Row(
             children: [
               _CategoryLink(
                 label: 'All Courses',
-                icon: Icons.grid_view_rounded,
+                icon: LucideIcons.layoutGrid,
                 active: tab == 1,
                 onTap: () => onTab(1),
               ),
               _CategoryLink(
                 label: 'Mini-courses',
-                icon: Icons.bolt,
+                icon: LucideIcons.zap,
                 onTap: () => onBrowseType('mini-course'),
               ),
               _CategoryLink(
                 label: 'Resources',
-                icon: Icons.description_outlined,
+                icon: LucideIcons.fileText,
                 onTap: onResources,
+              ),
+              _CategoryLink(
+                label: 'Ethiopian',
+                icon: LucideIcons.graduationCap,
+                onTap: onEthiopian,
+              ),
+              _CategoryLink(
+                label: 'Books',
+                icon: LucideIcons.bookOpen,
+                onTap: onBooks,
               ),
               const Spacer(),
               TextButton.icon(
                 onPressed: onDownload,
-                icon: const Icon(Icons.download, size: 15),
+                icon: const Icon(LucideIcons.download, size: 15),
                 label: const Text('Download app'),
                 style: TextButton.styleFrom(
-                  foregroundColor: AppColors.ink3,
+                  foregroundColor: AppColors.ink4,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  textStyle: const TextStyle(fontSize: 11.5),
+                  textStyle: const TextStyle(
+                      fontSize: 11.5, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
         ],
       ),
     );
   }
 }
 
+/// The web's `Wordmark`: Fraunces, "Sync" in cream and "ourse" in amber italic.
+/// One component so the mark cannot drift between the top bar and the footer.
 class _Brand extends StatelessWidget {
   const _Brand({required this.onTap});
   final VoidCallback onTap;
@@ -161,22 +187,27 @@ class _Brand extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-        child: RichText(
-          text: const TextSpan(
+      borderRadius: BorderRadius.circular(AppRadius.xs),
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+        child: Text.rich(
+          TextSpan(
             style: TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.7,
+              fontFamily: 'Fraunces',
+              fontSize: 24,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -1.4,
+              height: 1,
               color: AppColors.text,
             ),
             children: [
-              TextSpan(text: 'Syncourse'),
+              TextSpan(text: 'Sync'),
               TextSpan(
-                text: '.',
-                style: TextStyle(color: AppColors.accent),
+                text: 'ourse',
+                style: TextStyle(
+                  color: AppColors.accent,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ],
           ),
@@ -196,9 +227,18 @@ class _DesktopSearch extends StatefulWidget {
 
 class _DesktopSearchState extends State<_DesktopSearch> {
   final _controller = TextEditingController();
+  final _focus = FocusNode();
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() => setState(() => _focused = _focus.hasFocus));
+  }
 
   @override
   void dispose() {
+    _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -210,104 +250,125 @@ class _DesktopSearchState extends State<_DesktopSearch> {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 38,
+    // Web: 40px tall, 1px hairline, rgba(255,255,255,.05) fill, full radius.
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      height: 40,
+      decoration: BoxDecoration(
+        color: const Color(0x0DFFFFFF),
+        borderRadius: BorderRadius.circular(AppRadius.full),
+        border: Border.all(
+          color: _focused ? AppColors.accentLine : AppColors.hairline,
+        ),
+        boxShadow: _focused ? AppShadows.glow : null,
+      ),
       child: TextField(
         controller: _controller,
+        focusNode: _focus,
         textInputAction: TextInputAction.search,
         onSubmitted: _submit,
         style: const TextStyle(fontSize: 13, color: AppColors.text),
+        cursorColor: AppColors.accent,
         decoration: InputDecoration(
           hintText: 'Search everything',
-          prefixIcon: const Icon(Icons.search, size: 18, color: AppColors.dim),
+          hintStyle: const TextStyle(fontSize: 13, color: AppColors.ink5),
+          prefixIcon:
+              const Icon(LucideIcons.search, size: 18, color: AppColors.ink5),
+          prefixIconConstraints:
+              const BoxConstraints(minWidth: 38, minHeight: 38),
           suffixIcon: _controller.text.isEmpty
               ? null
               : IconButton(
-                  icon: const Icon(Icons.close, size: 15),
+                  icon: const Icon(LucideIcons.x, size: 15),
+                  color: AppColors.ink5,
                   onPressed: () => setState(_controller.clear),
                 ),
-          filled: true,
-          fillColor: AppColors.surfaceSunk,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(999),
-            borderSide: const BorderSide(color: AppColors.hairline),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(999),
-            borderSide: const BorderSide(color: AppColors.hairline),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(999),
-            borderSide: const BorderSide(color: AppColors.accent),
-          ),
+          filled: false,
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
         ),
       ),
     );
   }
 }
 
+/// The web's `.nav-pill`: 36px tall, 13px, weight 500, a 5% white fill and a
+/// 10% white border. The active page is white text on a slightly stronger fill —
+/// not an amber tint, which the web reserves for Premium, Admin and the CTA.
 class _NavPill extends StatelessWidget {
   const _NavPill({
     required this.icon,
     required this.label,
     required this.onTap,
-    this.active = false,
-    this.cta = false,
+    this.me = false,
+    this.premium = false,
     this.compact = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final bool active;
-  final bool cta;
+  final bool me;
+  final bool premium;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final color = active
-        ? AppColors.accent
-        : cta
-            ? AppColors.accent
-            : AppColors.ink4;
+    final warm = me || premium;
+    final foreground =
+        warm ? AppColors.accent : const Color(0xB3FFFFFF);
+    final background = premium
+        ? const Color(0x1FE8A13A)
+        : me
+            ? Colors.transparent
+            : const Color(0x0DFFFFFF);
+    final border = premium
+        ? const Color(0x59E8A13A)
+        : me
+            ? Colors.transparent
+            : AppColors.hairline;
+
     return Tooltip(
       message: label,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Container(
-          margin: const EdgeInsets.only(left: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-          decoration: BoxDecoration(
-            color: active ? AppColors.accentSoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: cta
-                  ? AppColors.accent.withValues(alpha: .5)
-                  : active
-                      ? AppColors.accent.withValues(alpha: .35)
-                      : Colors.transparent,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppRadius.full),
+            hoverColor: const Color(0x14FFFFFF),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              height: 36,
+              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14),
+              decoration: BoxDecoration(
+                color: background,
+                borderRadius: BorderRadius.circular(AppRadius.full),
+                border: Border.all(color: border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 16, color: foreground),
+                  if (!compact) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: -.1,
+                        color: foreground,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 16, color: color),
-              if (!compact) ...[
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight:
-                        active || cta ? FontWeight.w800 : FontWeight.w500,
-                    color: color,
-                  ),
-                ),
-              ],
-            ],
           ),
         ),
       ),
@@ -315,38 +376,197 @@ class _NavPill extends StatelessWidget {
   }
 }
 
-class _PremiumBadge extends StatelessWidget {
-  const _PremiumBadge({this.compact = false});
-
-  final bool compact;
+/// The web's bell pill: a quiet outline until there is something to read.
+class _AlertsPill extends StatelessWidget {
+  const _AlertsPill({required this.onTap});
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(left: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-      decoration: BoxDecoration(
-        color: AppColors.accentSoft,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: AppColors.accent.withValues(alpha: .4)),
+    return Tooltip(
+      message: 'Alerts',
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppRadius.full),
+          hoverColor: const Color(0x14FFFFFF),
+          child: Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: const Color(0x0DFFFFFF),
+              borderRadius: BorderRadius.circular(AppRadius.full),
+              border: Border.all(color: AppColors.hairline),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(LucideIcons.bell,
+                    size: 16, color: Color(0xB3FFFFFF)),
+                SizedBox(width: 6),
+                Text(
+                  'Alerts',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: -.1,
+                    color: Color(0xB3FFFFFF),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.workspace_premium,
-              size: 15, color: AppColors.accent),
-          if (!compact) ...[
-            const SizedBox(width: 6),
-            const Text(
-              'Premium',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: AppColors.accent,
+    );
+  }
+}
+
+/// The four round icon buttons in the web's top bar (Ask, Browse, Circles,
+/// Collections). Ask keeps the amber ring that makes it the entry point.
+class _IconCircle extends StatelessWidget {
+  const _IconCircle({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+    this.accent = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final warm = accent || active;
+    return Tooltip(
+      message: label,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            customBorder: const CircleBorder(),
+            hoverColor: const Color(0x14FFFFFF),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: active
+                    ? const Color(0x17FFFFFF)
+                    : const Color(0x0DFFFFFF),
+                border: Border.all(
+                  color: accent
+                      ? AppColors.accentLine
+                      : active
+                          ? const Color(0x24FFFFFF)
+                          : AppColors.hairline,
+                ),
+              ),
+              child: Icon(
+                icon,
+                size: 17,
+                color: warm ? AppColors.accent : const Color(0xB3FFFFFF),
               ),
             ),
-          ],
-        ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The signed-in `Me` pill: a 24px avatar ringed in amber, the name and a
+/// chevron, exactly as the web renders it.
+class _MePill extends StatelessWidget {
+  const _MePill({required this.user, required this.onTap});
+  final UserProfile user;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final initial = user.name.trim().isEmpty
+        ? '?'
+        : user.name.trim().substring(0, 1).toUpperCase();
+    return Tooltip(
+      message: 'Your profile',
+      child: Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppRadius.full),
+            hoverColor: const Color(0x14FFFFFF),
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.fromLTRB(4, 4, 10, 4),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppRadius.full),
+                border: Border.all(color: Colors.transparent),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0x14FFFFFF),
+                      border: Border.all(color: AppColors.accentLine, width: 1.5),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: (user.avatarUrl ?? '').isEmpty
+                        ? Center(
+                            child: Text(
+                              initial,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.accent,
+                              ),
+                            ),
+                          )
+                        : Image.network(
+                            user.avatarUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Center(
+                              child: Text(
+                                initial,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.accent,
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 7),
+                  const Text(
+                    'Me',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  const Icon(LucideIcons.chevronDown,
+                      size: 15, color: AppColors.accent),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -367,22 +587,24 @@ class _CategoryLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? AppColors.accent : AppColors.dim;
+    final color = active ? AppColors.text : AppColors.ink4;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
+      borderRadius: BorderRadius.circular(AppRadius.full),
+      hoverColor: const Color(0x0FFFFFFF),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 15, color: color),
+            Icon(icon, size: 15, color: active ? AppColors.accent : color),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                letterSpacing: .1,
                 color: color,
               ),
             ),
@@ -416,20 +638,22 @@ class DesktopFooter extends StatelessWidget {
     final showTagline = width >= 1100;
     final narrow = width < 1000;
     return Container(
-      height: 42,
+      height: 46,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       decoration: const BoxDecoration(
-        color: AppColors.bg,
+        color: Color(0xFF0C0B0A),
         border: Border(top: BorderSide(color: AppColors.border)),
       ),
       child: Row(
         children: [
-          if (showTagline)
+          if (showTagline) ...[
             const Text(
               'Practical skills for people who build.',
-              style: TextStyle(fontSize: 10.5, color: AppColors.dim),
+              style: TextStyle(fontSize: 11, color: AppColors.ink5),
             ),
-          const Spacer(),
+            const Spacer(),
+          ] else
+            const Spacer(),
           _FooterLink(label: 'Download', onTap: onDownload, compact: narrow),
           _FooterLink(label: 'Web app', onTap: onOpenWeb, compact: narrow),
           _FooterLink(
@@ -443,10 +667,25 @@ class DesktopFooter extends StatelessWidget {
               onTap: () => onLegal('refund'),
               compact: narrow),
           if (!narrow) ...[
-            const SizedBox(width: 4),
+            const SizedBox(width: 10),
+            Container(
+              width: 3,
+              height: 3,
+              decoration: const BoxDecoration(
+                color: AppColors.ink5,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 10),
             const Text(
-              '· Syncourse.',
-              style: TextStyle(fontSize: 10.5, color: AppColors.ink5),
+              'Syncourse',
+              style: TextStyle(
+                fontFamily: 'Fraunces',
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -.4,
+                color: AppColors.ink4,
+              ),
             ),
           ],
         ],
@@ -469,12 +708,14 @@ class _FooterLink extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(AppRadius.full),
+      hoverColor: const Color(0x0FFFFFFF),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8, vertical: 4),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 9, vertical: 6),
         child: Text(
           label,
-          style: const TextStyle(fontSize: 10.5, color: AppColors.ink4),
+          style: const TextStyle(
+              fontSize: 11, fontWeight: FontWeight.w500, color: AppColors.ink4),
         ),
       ),
     );

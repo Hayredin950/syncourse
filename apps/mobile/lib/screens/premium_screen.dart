@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -40,6 +42,10 @@ class _PremiumScreenState extends State<PremiumScreen> {
 
   /// What each plan costs *this* reader. Null while signed out or unreachable.
   PlanStatus? _status;
+
+  /// Receiving accounts and the business name, used when a checkout session
+  /// does not carry its own copy of the rails.
+  Map<String, dynamic>? _tikur;
   bool _failed = false;
   final _giftController = TextEditingController();
   bool _redeeming = false;
@@ -90,10 +96,18 @@ class _PremiumScreenState extends State<PremiumScreen> {
       // The status is a convenience, never a blocker: if it fails the reader
       // still sees the list price and the server still refuses a bad purchase.
       final status = await Api.planStatus();
+      Map<String, dynamic>? tikur;
+      try {
+        tikur = Map<String, dynamic>.from(
+            await Api.get('/payments/tikur/config') as Map);
+      } catch (_) {
+        /* The session usually carries its own rails. */
+      }
       if (mounted) {
         setState(() {
           _plans = plans;
           _status = status;
+          _tikur = tikur;
         });
       }
     } catch (_) {
@@ -122,7 +136,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
         ),
         builder: (_) =>
-            _PaySheet(session: Map<String, dynamic>.from(data as Map)),
+            _PaySheet(session: Map<String, dynamic>.from(data as Map), config: _tikur),
       );
       // A verified payment changes what is for sale, so re-ask rather than
       // leaving the old price list on screen.
@@ -290,8 +304,9 @@ class _PremiumScreenState extends State<PremiumScreen> {
 }
 
 class _PaySheet extends StatefulWidget {
-  const _PaySheet({required this.session});
+  const _PaySheet({required this.session, this.config});
   final Map<String, dynamic> session;
+  final Map<String, dynamic>? config;
 
   @override
   State<_PaySheet> createState() => _PaySheetState();
@@ -301,10 +316,40 @@ class _PaySheetState extends State<_PaySheet> {
   bool _verifying = false;
   bool _done = false;
   String? _error;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    // The webhook usually lands first, but a late or blocked callback must not
+    // leave the reader staring at "pending" forever. Poll the authoritative
+    // state while the sheet is open; a network blip is not a failed payment.
+    _poll = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!_done && !_verifying) _checkStatus(silent: true);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkStatus(silent: true));
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
 
   Map<String, dynamic> get _rails {
     final methods = widget.session['methods'];
-    return methods is Map ? Map<String, dynamic>.from(methods) : const {};
+    if (methods is Map && methods.isNotEmpty) {
+      return Map<String, dynamic>.from(methods);
+    }
+    final fallback = widget.config?['rails'];
+    return fallback is Map ? Map<String, dynamic>.from(fallback) : const {};
+  }
+
+  String? get _businessName {
+    final fromSession = widget.session['businessName'];
+    if (fromSession is String && fromSession.isNotEmpty) return fromSession;
+    final fromConfig = widget.config?['businessName'];
+    return fromConfig is String && fromConfig.isNotEmpty ? fromConfig : null;
   }
 
   Future<void> _openHosted() async {
@@ -313,46 +358,57 @@ class _PaySheetState extends State<_PaySheet> {
     final uri = Uri.tryParse(url);
     if (uri == null) return;
     if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error =
             'Could not open the checkout page. Copy the link instead.');
+      }
     }
   }
 
   /// The receipt is pasted on Tikur's hosted page, where the session lives.
   /// This screen only asks the gateway for the authoritative state, so there is
-  /// no second place to submit the same receipt.
-  Future<void> _checkStatus() async {
+  /// no second place to submit the same receipt. Silent polls stay quiet: a
+  /// pending or unreachable gateway is not something to shout about.
+  Future<void> _checkStatus({bool silent = false}) async {
     final paymentNumber = widget.session['paymentNumber'];
     if (paymentNumber is! String || paymentNumber.isEmpty) {
-      setState(() => _error = 'Start a checkout first.');
+      if (!silent) setState(() => _error = 'Start a checkout first.');
       return;
     }
-    setState(() {
-      _verifying = true;
-      _error = null;
-    });
+    if (!silent) {
+      setState(() {
+        _verifying = true;
+        _error = null;
+      });
+    }
     try {
       final res = await Api.get('/payments/tikur/status/$paymentNumber');
       final map = Map<String, dynamic>.from(res as Map);
       if (!mounted) return;
       if (map['status'] == 'completed') {
-        setState(() => _done = true);
+        _poll?.cancel();
+        setState(() {
+          _done = true;
+          _verifying = false;
+        });
       } else if (map['status'] == 'review') {
-        setState(() => _error =
-            'The amount needs a person to check it. Nothing is charged twice.');
-      } else {
+        if (!silent) {
+          setState(() => _error =
+              'The amount needs a person to check it. Nothing is charged twice.');
+        }
+      } else if (!silent) {
         setState(() => _error =
             'Not confirmed yet. Finish the transfer on the secure page, then check again.');
       }
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!silent && mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted)
+      if (!silent && mounted) {
         setState(
             () => _error = 'Could not reach the payment service. Try again.');
+      }
     } finally {
-      if (mounted) setState(() => _verifying = false);
+      if (!silent && mounted) setState(() => _verifying = false);
     }
   }
 
@@ -406,6 +462,14 @@ class _PaySheetState extends State<_PaySheet> {
                   ),
                   if (_rails.isNotEmpty) ...[
                     const SizedBox(height: 14),
+                    if (_businessName != null) ...[
+                      Text('Pay to $_businessName',
+                          style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.ink2)),
+                      const SizedBox(height: 6),
+                    ],
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(

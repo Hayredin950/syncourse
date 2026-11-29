@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -328,11 +330,11 @@ class _CirclesScreenState extends State<CirclesScreen> {
     }
   }
 
-  Future<void> _post(String body) async {
+  Future<void> _post(String body, {String? courseId}) async {
     final c = _selected;
     if (c == null) return;
     try {
-      final next = await Api.createCirclePost(c.id, body);
+      final next = await Api.createCirclePost(c.id, body, courseId: courseId);
       if (!mounted) return;
       setState(() => _selected = CircleDetail.fromJson(next));
       _loadCircles();
@@ -644,7 +646,7 @@ class _CirclePane extends StatefulWidget {
 
   final CircleDetail circle;
   final VoidCallback onToggleJoin, onEdit, onDelete;
-  final Future<void> Function(String body) onPost;
+  final Future<void> Function(String body, {String? courseId}) onPost;
   final Future<void> Function(String postId) onDeletePost;
   final Future<void> Function(String memberId, String name) onRemoveMember;
   final ValueChanged<String> onOpenCourse;
@@ -656,6 +658,7 @@ class _CirclePane extends StatefulWidget {
 class _CirclePaneState extends State<_CirclePane> {
   final _composer = TextEditingController();
   bool _posting = false;
+  CourseSummary? _attached;
 
   @override
   void dispose() {
@@ -663,15 +666,29 @@ class _CirclePaneState extends State<_CirclePane> {
     super.dispose();
   }
 
+  Future<void> _pickCourse() async {
+    final picked = await showModalBottomSheet<CourseSummary>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => const _CoursePickerSheet(),
+    );
+    if (picked != null && mounted) setState(() => _attached = picked);
+  }
+
   Future<void> _submit() async {
     final text = _composer.text.trim();
     if (text.isEmpty || _posting) return;
     setState(() => _posting = true);
-    await widget.onPost(text);
+    await widget.onPost(text, courseId: _attached?.id);
     if (!mounted) return;
     setState(() {
       _posting = false;
       _composer.clear();
+      _attached = null;
     });
   }
 
@@ -806,8 +823,55 @@ class _CirclePaneState extends State<_CirclePane> {
                   ),
                   const SizedBox(height: 6),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
+                      if (_attached == null)
+                        TextButton.icon(
+                          onPressed: _posting ? null : _pickCourse,
+                          icon: const Icon(Icons.link, size: 15),
+                          label: const Text('Recommend a course',
+                              style: TextStyle(fontSize: 11.5)),
+                        )
+                      else
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceRaised,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Row(
+                              children: [
+                                CoverPlate(
+                                  seed: _attached!.slug,
+                                  imageUrl: _attached!.thumbnailUrl,
+                                  width: 34,
+                                  height: 24,
+                                  radius: 5,
+                                  glyph: '🎓',
+                                ),
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    _attached!.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Remove course',
+                                  onPressed: () =>
+                                      setState(() => _attached = null),
+                                  icon: const Icon(Icons.close, size: 14),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (_attached == null) const Spacer() else const SizedBox(width: 8),
                       FilledButton.icon(
                         onPressed: _posting ? null : _submit,
                         icon: const Icon(Icons.send, size: 14),
@@ -1064,10 +1128,29 @@ class _FeedRow extends StatelessWidget {
                 Text.rich(
                   TextSpan(
                     children: [
-                      TextSpan(
-                        text: item.userName,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
+                      if ((item.username ?? '').isNotEmpty)
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.baseline,
+                          baseline: TextBaseline.alphabetic,
+                          child: GestureDetector(
+                            onTap: () => Navigator.pushNamed(
+                                context, '/u/${item.username}'),
+                            child: Text(
+                              item.userName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.text,
+                                decoration: TextDecoration.underline,
+                                decorationColor: AppColors.ink5,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        TextSpan(
+                          text: item.userName,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       TextSpan(
                         text: isReview ? ' reviewed ' : ' downloaded ',
                         style: const TextStyle(color: AppColors.dim),
@@ -1321,6 +1404,172 @@ const _months = [
   'Nov',
   'Dec',
 ];
+
+/// Single-pick course picker for a circle post. The catalogue's most-downloaded
+/// courses are a better starting shelf than an empty box; typing searches.
+class _CoursePickerSheet extends StatefulWidget {
+  const _CoursePickerSheet();
+
+  @override
+  State<_CoursePickerSheet> createState() => _CoursePickerSheetState();
+}
+
+class _CoursePickerSheetState extends State<_CoursePickerSheet> {
+  final _search = TextEditingController();
+  List<CourseSummary> _courses = const [];
+  bool _loading = true;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _load('');
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load(String query) async {
+    setState(() => _loading = true);
+    try {
+      final rows = query.isEmpty
+          ? await Api.browse(limit: 30, sort: 'most-downloaded')
+          : (await Api.search(query, type: 'courses', limit: 30)).courses;
+      if (mounted) {
+        setState(() {
+          _courses = rows;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _courses = const [];
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  void _onChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      _load(value.trim());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * .8,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Recommend a course',
+                        style: TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.w800)),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _search,
+                autofocus: true,
+                onChanged: _onChanged,
+                decoration: const InputDecoration(
+                  hintText: 'Search the catalogue…',
+                  prefixIcon:
+                      Icon(Icons.search, size: 18, color: AppColors.dim),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _courses.isEmpty
+                        ? Center(
+                            child: Text(
+                              _search.text.trim().isEmpty
+                                  ? 'The catalogue is empty.'
+                                  : 'Nothing matches “${_search.text.trim()}”.',
+                              style: const TextStyle(
+                                  fontSize: 12, color: AppColors.dim),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: _courses.length,
+                            itemBuilder: (context, i) {
+                              final c = _courses[i];
+                              return InkWell(
+                                onTap: () => Navigator.pop(context, c),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 8),
+                                  child: Row(
+                                    children: [
+                                      CoverPlate(
+                                        seed: c.slug,
+                                        imageUrl: c.thumbnailUrl,
+                                        width: 52,
+                                        height: 36,
+                                        radius: 7,
+                                        glyph: '🎓',
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(c.title,
+                                                maxLines: 2,
+                                                overflow:
+                                                    TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                    fontSize: 13,
+                                                    height: 1.3,
+                                                    fontWeight:
+                                                        FontWeight.w600)),
+                                            Text(
+                                              [c.level, c.durationText]
+                                                  .where((e) => e.isNotEmpty)
+                                                  .join(' · '),
+                                              style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: AppColors.dim),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 String _date(String? iso) {
   if (iso == null || iso.isEmpty) return '';

@@ -9,11 +9,19 @@ import '../theme.dart';
 /// scrub, and a clear label that this file is offline.
 class OfflinePlayerScreen extends StatefulWidget {
   const OfflinePlayerScreen(
-      {super.key, required this.title, required this.path, this.remoteUrl});
+      {super.key,
+      required this.title,
+      required this.path,
+      this.remoteUrl,
+      this.onEnded});
 
   final String title;
   final String? path;
   final String? remoteUrl;
+
+  /// Fired once when playback reaches the end, so the caller can mark the
+  /// lesson complete or autoplay the next one.
+  final VoidCallback? onEnded;
 
   @override
   State<OfflinePlayerScreen> createState() => _OfflinePlayerScreenState();
@@ -22,6 +30,7 @@ class OfflinePlayerScreen extends StatefulWidget {
 class _OfflinePlayerScreenState extends State<OfflinePlayerScreen> {
   VideoPlayerController? _controller;
   String? _error;
+  bool _ended = false;
 
   @override
   void initState() {
@@ -35,16 +44,30 @@ class _OfflinePlayerScreenState extends State<OfflinePlayerScreen> {
           ? VideoPlayerController.file(File(widget.path!))
           : VideoPlayerController.networkUrl(Uri.parse(widget.remoteUrl!));
       await controller.initialize();
-      if (!mounted) return;
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
       setState(() => _controller = controller);
+      controller.addListener(_maybeEnded);
       await controller.play();
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
   }
 
+  void _maybeEnded() {
+    final c = _controller;
+    if (c == null || _ended) return;
+    if (c.value.isInitialized && c.value.isCompleted) {
+      _ended = true;
+      widget.onEnded?.call();
+    }
+  }
+
   @override
   void dispose() {
+    _controller?.removeListener(_maybeEnded);
     _controller?.dispose();
     super.dispose();
   }

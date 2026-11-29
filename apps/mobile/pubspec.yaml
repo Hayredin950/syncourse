@@ -1,7 +1,7 @@
 name: syncourse
 description: Syncourse — course delivery & learning app (Flutter client)
 publish_to: "none"
-version: 0.2.9+11
+version: 0.4.0+13
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -15,6 +15,12 @@ dependencies:
   path_provider: ^2.1.4
   video_player: ^2.9.2
   app_links: ^7.2.2
+  lucide_icons_flutter: ^4.0.5
+  image_picker: ^1.2.4
+  speech_to_text: ^7.5.0
+  package_info_plus: ^10.2.2
+  open_filex: ^5.0.0
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
@@ -24,6 +30,43 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # The same four families the web app self-hosts (`apps/web/public/fonts`).
+  # Shipping them in the bundle is what makes the desktop app read as the same
+  # product: Urbanist for UI, Lufga for headings, Fraunces for editorial accents
+  # and Geist Mono for counts, keys and small caps metadata.
+  fonts:
+    - family: Urbanist
+      fonts:
+        - asset: assets/fonts/Urbanist-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Urbanist-SemiBold.ttf
+          weight: 600
+    - family: Lufga
+      fonts:
+        - asset: assets/fonts/Lufga-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Lufga-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Lufga-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Lufga-Bold.ttf
+          weight: 700
+    - family: Fraunces
+      fonts:
+        - asset: assets/fonts/Fraunces-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Fraunces-SemiBoldItalic.ttf
+          weight: 600
+          style: italic
+    - family: GeistMono
+      fonts:
+        - asset: assets/fonts/GeistMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/GeistMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/GeistMono-SemiBold.ttf
+          weight: 600
 
 # Launcher icons are generated on CI after `flutter create`; the source art is
 # the same mark the web app uses, so the installed app is recognisable instead

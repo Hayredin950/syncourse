@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../updater.dart';
 import '../widgets/ui.dart';
+import '../widgets/update_notice.dart';
 
 const _webApp = 'https://syncourse.pages.dev';
 
@@ -193,7 +197,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _share() async {
     final p = _profile;
     if (p == null) return;
-    final url = 'https://syncourse.pages.dev/@${p.username}';
+    final url = '$_webApp/u/${p.username}';
     await Clipboard.setData(ClipboardData(text: url));
     _toast('Profile link copied');
   }
@@ -216,6 +220,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       /* Offline: the rest of the sheet still saves. */
     }
     var saving = false;
+    var uploadingAvatar = false;
+    if (!mounted) return;
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -255,6 +261,53 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 keyboardType: TextInputType.url,
                 decoration:
                     const InputDecoration(hintText: 'https://… (optional)'),
+              ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: uploadingAvatar
+                      ? null
+                      : () async {
+                          final picker = ImagePicker();
+                          final file = await picker.pickImage(
+                            source: ImageSource.gallery,
+                            maxWidth: 512,
+                            maxHeight: 512,
+                            imageQuality: 85,
+                          );
+                          if (file == null) return;
+                          setSheet(() => uploadingAvatar = true);
+                          try {
+                            final bytes = await file.readAsBytes();
+                            final ext = file.name.split('.').last.toLowerCase();
+                            final mime = ext == 'png'
+                                ? 'image/png'
+                                : ext == 'webp'
+                                    ? 'image/webp'
+                                    : 'image/jpeg';
+                            final dataUrl =
+                                'data:$mime;base64,${base64Encode(bytes)}';
+                            final url = await Api.uploadImage(dataUrl);
+                            if (context.mounted) {
+                              avatar.text = url;
+                              setSheet(() {});
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('$e')),
+                              );
+                            }
+                          } finally {
+                            if (context.mounted) {
+                              setSheet(() => uploadingAvatar = false);
+                            }
+                          }
+                        },
+                  icon: const Icon(Icons.upload_file, size: 16),
+                  label: Text(uploadingAvatar ? 'Uploading…' : 'Upload photo'),
+                ),
               ),
               const SizedBox(height: 14),
               const _FieldLabel('Gender'),
@@ -298,8 +351,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const _FieldLabel('University or college'),
               TextField(
                 controller: university,
-                decoration:
-                    const InputDecoration(hintText: 'e.g. Addis Ababa University'),
+                decoration: const InputDecoration(
+                    hintText: 'e.g. Addis Ababa University'),
               ),
               if (cats.isNotEmpty) ...[
                 const SizedBox(height: 18),
@@ -518,7 +571,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _toast('Could not create a connect link — try again');
         return;
       }
-      final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      final ok =
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
       if (!ok) {
         _toast('Could not open Telegram');
         return;
@@ -647,6 +701,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 profile: p,
                 onEdit: _editProfile,
                 onShare: _share,
+                onPublic: p.username.isEmpty
+                    ? null
+                    : () => Navigator.pushNamed(context, '/u/${p.username}'),
                 onSignOut: _signOut,
                 onAdmin: p.isStaff ? () => _open('$_webApp/admin') : null,
               ),
@@ -1596,6 +1653,46 @@ class _ProfileScreenState extends State<ProfileScreen> {
               }),
             ),
         ]),
+        const SectionHead(title: 'App'),
+        _PanelRows(children: [
+          AnimatedBuilder(
+            animation: AppUpdater.instance,
+            builder: (context, _) {
+              final updater = AppUpdater.instance;
+              final release = updater.release;
+              final subtitle = release != null
+                  ? '${release.label} is ready — installs over this build, nothing is deleted.'
+                  : updater.checking
+                      ? 'Checking for a newer build…'
+                      : 'You are on ${updater.currentLabel}. Tap to check for a newer build.';
+              return _Row(
+                icon: Icons.system_update_alt,
+                title: 'App update',
+                subtitle: subtitle,
+                trailingLabel: release != null ? 'Update' : null,
+                onTap: () async {
+                  if (release != null) {
+                    await showUpdateSheet(context);
+                    return;
+                  }
+                  await updater.check(force: true);
+                  if (!context.mounted) return;
+                  if (updater.hasUpdate) {
+                    await showUpdateSheet(context);
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(updater.error != null
+                            ? 'Could not reach the release server. Try again.'
+                            : 'You are on the newest build.'),
+                      ),
+                    );
+                  }
+                },
+              );
+            },
+          ),
+        ]),
         const SizedBox(height: 8),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1694,11 +1791,13 @@ class _ProfileCard extends StatelessWidget {
     required this.onEdit,
     required this.onShare,
     required this.onSignOut,
+    this.onPublic,
     this.onAdmin,
   });
 
   final UserProfile profile;
   final VoidCallback onEdit, onShare, onSignOut;
+  final VoidCallback? onPublic;
   final VoidCallback? onAdmin;
 
   @override
@@ -1743,6 +1842,13 @@ class _ProfileCard extends StatelessWidget {
                       icon: const Icon(Icons.share,
                           size: 16, color: AppColors.ink3),
                     ),
+                    if (onPublic != null)
+                      IconButton(
+                        tooltip: 'See your public page',
+                        onPressed: onPublic,
+                        icon: const Icon(Icons.person_outline,
+                            size: 16, color: AppColors.ink3),
+                      ),
                     if (onAdmin != null)
                       IconButton(
                         tooltip: 'Admin console',

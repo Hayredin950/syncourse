@@ -20,10 +20,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
   static const _pageSize = 24;
 
   final _searchController = TextEditingController();
+  final _scroll = ScrollController();
   Timer? _debounce;
 
   List<CourseSummary> _results = [];
   List<CategoryRow> _categories = [];
+  List<LecturerRow> _lecturers = [];
   int _total = 0;
   bool _loading = true;
   bool _moreBusy = false;
@@ -32,17 +34,47 @@ class _BrowseScreenState extends State<BrowseScreen> {
   String _type = '';
   String _category = '';
   String _sort = 'newest';
+  String _level = '';
+  String _lecturer = '';
+  String _minRating = '';
+  String _premium = '';
   String _query = '';
   bool _grid = true;
   bool _initialised = false;
 
+  int get _activeFilters => [
+        _category,
+        _level,
+        _lecturer,
+        _minRating,
+        _type,
+        _premium,
+      ].where((v) => v.isNotEmpty).length;
+
+  bool get _hasMore => _results.length < _total;
+
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(() {
+      if (!_scroll.hasClients) return;
+      if (_scroll.position.pixels >=
+          _scroll.position.maxScrollExtent - 420) {
+        _loadMore();
+      }
+    });
     Api.categories().then((rows) {
       if (mounted) setState(() => _categories = rows);
     }).catchError((_) {
       // The topic strip is optional; hide it rather than break the page.
+    });
+    Api.lecturers().then((rows) {
+      if (mounted) {
+        setState(
+            () => _lecturers = rows.where((l) => l.courseCount > 0).toList());
+      }
+    }).catchError((_) {
+      // Instructor filter simply stays empty if the request fails.
     });
   }
 
@@ -70,44 +102,63 @@ class _BrowseScreenState extends State<BrowseScreen> {
       _moreBusy = false;
     });
     try {
-      final rows = await Api.browse(
+      final page = await Api.browsePage(
         sort: _sort,
         category: _category.isEmpty ? null : _category,
         contentType: _type.isEmpty ? null : _type,
+        level: _level.isEmpty ? null : _level,
+        lecturer: _lecturer.isEmpty ? null : _lecturer,
+        minRating: _minRating.isEmpty ? null : num.tryParse(_minRating),
+        premium: _premium.isEmpty ? null : _premium,
         query: _query.isEmpty ? null : _query,
         limit: _pageSize,
       );
       if (!mounted) return;
       setState(() {
-        _results = rows;
-        _total = rows.length;
+        _results = page.results;
+        _total = page.total;
         _loading = false;
       });
-      // The endpoint reports a total; the list wrapper cannot see it, so a
-      // second request is unnecessary when fewer than a page came back.
-      if (rows.length == _pageSize) {
-        setState(() => _moreBusy = true);
-        final more = await Api.browse(
-          sort: _sort,
-          category: _category.isEmpty ? null : _category,
-          contentType: _type.isEmpty ? null : _type,
-          query: _query.isEmpty ? null : _query,
-          limit: _pageSize,
-          offset: rows.length,
-        );
-        if (!mounted) return;
-        setState(() {
-          _results = [...rows, ...more];
-          _total = _results.length + (more.length < _pageSize ? 0 : 1);
-          _moreBusy = false;
-        });
-      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = '$e';
         _loading = false;
+        _moreBusy = false;
       });
+    }
+  }
+
+  /// Fetch the next page when the reader nears the end. The catalogue can
+  /// change between pages, so ids already on screen are dropped.
+  Future<void> _loadMore() async {
+    if (_loading || _moreBusy || !_hasMore) return;
+    setState(() => _moreBusy = true);
+    try {
+      final more = await Api.browsePage(
+        sort: _sort,
+        category: _category.isEmpty ? null : _category,
+        contentType: _type.isEmpty ? null : _type,
+        level: _level.isEmpty ? null : _level,
+        lecturer: _lecturer.isEmpty ? null : _lecturer,
+        minRating: _minRating.isEmpty ? null : num.tryParse(_minRating),
+        premium: _premium.isEmpty ? null : _premium,
+        query: _query.isEmpty ? null : _query,
+        limit: _pageSize,
+        offset: _results.length,
+      );
+      if (!mounted) return;
+      setState(() {
+        final seen = _results.map((c) => c.id).toSet();
+        _results = [
+          ..._results,
+          ...more.results.where((c) => seen.add(c.id)),
+        ];
+        _total = more.total;
+        _moreBusy = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _moreBusy = false);
     }
   }
 
@@ -122,6 +173,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _scroll.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -130,6 +182,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
     var type = _type;
     var category = _category;
     var sort = _sort;
+    var level = _level;
+    var lecturer = _lecturer;
+    var minRating = _minRating;
+    var premium = _premium;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
@@ -140,106 +196,234 @@ class _BrowseScreenState extends State<BrowseScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setSheet) {
+            final active = [category, level, lecturer, minRating, type, premium]
+                .where((v) => v.isNotEmpty)
+                .length;
             return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Text('Filters',
-                            style: TextStyle(
-                                fontSize: 19, fontWeight: FontWeight.w800)),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () {
-                            setSheet(() {
-                              type = '';
-                              category = '';
-                              sort = 'newest';
-                            });
-                          },
-                          child: const Text('Clear all'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    const _SheetLabel('SORT'),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final s in const [
-                          (value: 'newest', label: 'Newest'),
-                          (value: 'top-rated', label: 'Top rated'),
-                          (value: 'most-downloaded', label: 'Most downloaded'),
-                          (value: 'a-z', label: 'A–Z'),
-                        ])
-                          _SheetChip(
-                            label: s.label,
-                            active: sort == s.value,
-                            onTap: () => setSheet(() => sort = s.value),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * .86),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Filters',
+                                  style: TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w800)),
+                              Text(
+                                  active == 0
+                                      ? 'Nothing narrowed yet.'
+                                      : '$active filter${active == 1 ? '' : 's'} on',
+                                  style: const TextStyle(
+                                      fontSize: 11, color: AppColors.dim)),
+                            ],
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    const _SheetLabel('TYPE'),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _SheetChip(
-                          label: 'All',
-                          active: type.isEmpty,
-                          onTap: () => setSheet(() => type = ''),
-                        ),
-                        _SheetChip(
-                          label: 'Courses',
-                          active: type == 'course',
-                          onTap: () => setSheet(() => type = 'course'),
-                        ),
-                        _SheetChip(
-                          label: 'Mini-courses',
-                          active: type == 'mini-course',
-                          onTap: () => setSheet(() => type = 'mini-course'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    const _SheetLabel('CATEGORY'),
-                    SizedBox(
-                      height: 120,
-                      child: SingleChildScrollView(
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            _SheetChip(
-                              label: 'All topics',
-                              active: category.isEmpty,
-                              onTap: () => setSheet(() => category = ''),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: active == 0
+                                ? null
+                                : () {
+                                    setSheet(() {
+                                      type = '';
+                                      category = '';
+                                      sort = 'newest';
+                                      level = '';
+                                      lecturer = '';
+                                      minRating = '';
+                                      premium = '';
+                                    });
+                                  },
+                            child: Text(active > 0
+                                ? 'Clear all ($active)'
+                                : 'Clear all'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      const _SheetLabel('ACCESS'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _SheetChip(
+                            label: 'All',
+                            active: premium.isEmpty,
+                            onTap: () => setSheet(() => premium = ''),
+                          ),
+                          _SheetChip(
+                            label: 'Premium',
+                            active: premium == 'premium',
+                            onTap: () => setSheet(() => premium =
+                                premium == 'premium' ? '' : 'premium'),
+                          ),
+                          _SheetChip(
+                            label: 'Free',
+                            active: premium == 'free',
+                            onTap: () => setSheet(() =>
+                                premium = premium == 'free' ? '' : 'free'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      const _SheetLabel('SORT'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final s in const [
+                            (value: 'newest', label: 'Newest'),
+                            (value: 'top-rated', label: 'Top rated'),
+                            (
+                              value: 'most-downloaded',
+                              label: 'Most downloaded'
                             ),
-                            for (final c in _categories)
+                            (value: 'a-z', label: 'A–Z'),
+                          ])
+                            _SheetChip(
+                              label: s.label,
+                              active: sort == s.value,
+                              onTap: () => setSheet(() => sort = s.value),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      const _SheetLabel('TYPE'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _SheetChip(
+                            label: 'All',
+                            active: type.isEmpty,
+                            onTap: () => setSheet(() => type = ''),
+                          ),
+                          _SheetChip(
+                            label: 'Courses',
+                            active: type == 'course',
+                            onTap: () => setSheet(() => type = 'course'),
+                          ),
+                          _SheetChip(
+                            label: 'Mini-courses',
+                            active: type == 'mini-course',
+                            onTap: () => setSheet(() => type = 'mini-course'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      const _SheetLabel('LEVEL'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _SheetChip(
+                            label: 'All levels',
+                            active: level.isEmpty,
+                            onTap: () => setSheet(() => level = ''),
+                          ),
+                          for (final l in const [
+                            'Beginner',
+                            'Intermediate',
+                            'Advanced',
+                          ])
+                            _SheetChip(
+                              label: l,
+                              active: level == l,
+                              onTap: () => setSheet(() => level = l),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      const _SheetLabel('CATEGORY'),
+                      SizedBox(
+                        height: 120,
+                        child: SingleChildScrollView(
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
                               _SheetChip(
-                                label: c.name,
-                                active: category == c.slug,
-                                onTap: () => setSheet(() => category = c.slug),
+                                label: 'All topics',
+                                active: category.isEmpty,
+                                onTap: () => setSheet(() => category = ''),
                               ),
-                          ],
+                              for (final c in _categories)
+                                _SheetChip(
+                                  label: c.name,
+                                  active: category == c.slug,
+                                  onTap: () =>
+                                      setSheet(() => category = c.slug),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 22),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('Show results'),
+                      if (_lecturers.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        const _SheetLabel('INSTRUCTOR'),
+                        SizedBox(
+                          height: 120,
+                          child: SingleChildScrollView(
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                _SheetChip(
+                                  label: 'All instructors',
+                                  active: lecturer.isEmpty,
+                                  onTap: () => setSheet(() => lecturer = ''),
+                                ),
+                                for (final l in _lecturers)
+                                  _SheetChip(
+                                    label: l.name,
+                                    active: lecturer == l.slug,
+                                    onTap: () =>
+                                        setSheet(() => lecturer = l.slug),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      const _SheetLabel('MIN RATING'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _SheetChip(
+                            label: 'Any',
+                            active: minRating.isEmpty,
+                            onTap: () => setSheet(() => minRating = ''),
+                          ),
+                          for (final r in const ['4', '4.5', '4.8'])
+                            _SheetChip(
+                              label: '$r★+',
+                              active: minRating == r,
+                              onTap: () => setSheet(
+                                  () => minRating = minRating == r ? '' : r),
+                            ),
+                        ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 22),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: Text(_loading
+                              ? 'Showing…'
+                              : 'Show $_total result${_total == 1 ? '' : 's'}'),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -251,19 +435,36 @@ class _BrowseScreenState extends State<BrowseScreen> {
       _type = type;
       _category = category;
       _sort = sort;
+      _level = level;
+      _lecturer = lecturer;
+      _minRating = minRating;
+      _premium = premium;
     });
     _load();
   }
 
   @override
   Widget build(BuildContext context) {
+    String? lecturerName;
+    for (final l in _lecturers) {
+      if (l.slug == _lecturer) {
+        lecturerName = l.name;
+        break;
+      }
+    }
     final heading = _category.isNotEmpty
         ? _category.replaceAll('-', ' ')
-        : _type == 'mini-course'
-            ? 'Mini-courses'
-            : _sort == 'top-rated'
-                ? 'Top rated'
-                : 'Courses';
+        : lecturerName != null
+            ? lecturerName
+            : _premium == 'premium'
+                ? 'Premium courses'
+                : _premium == 'free'
+                    ? 'Free courses'
+                    : _type == 'mini-course'
+                        ? 'Mini-courses'
+                        : _sort == 'top-rated'
+                            ? 'Top rated'
+                            : 'Courses';
 
     return Scaffold(
       body: SafeArea(
@@ -315,7 +516,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     OutlinedButton.icon(
                       onPressed: _openFilters,
                       icon: const Icon(Icons.tune, size: 15),
-                      label: const Text('Filters'),
+                      label: Text(_activeFilters > 0
+                          ? 'Filters · $_activeFilters'
+                          : 'Filters'),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 13, vertical: 8),
@@ -424,6 +627,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
             _category = '';
             _type = '';
             _sort = 'newest';
+            _level = '';
+            _lecturer = '';
+            _minRating = '';
+            _premium = '';
           });
           _load();
         },
@@ -444,6 +651,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
           final cellWidth =
               (constraints.maxWidth - 32 - 12 * (columns - 1)) / columns;
           return GridView.builder(
+            controller: _scroll,
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 126),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
@@ -452,22 +660,40 @@ class _BrowseScreenState extends State<BrowseScreen> {
               // The web's desktop grid fits six ~196px cards across 1240px.
               childAspectRatio: columns >= 5 ? .62 : .54,
             ),
-            itemCount: _results.length,
-            itemBuilder: (_, i) => CoursePoster(
-              course: _results[i],
-              width: cellWidth,
-            ),
+            itemCount: _results.length + (_moreBusy ? 1 : 0),
+            itemBuilder: (_, i) {
+              if (i >= _results.length) return _moreFooter();
+              return CoursePoster(
+                course: _results[i],
+                width: cellWidth,
+              );
+            },
           );
         },
       );
     }
     return ListView.separated(
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 126),
-      itemCount: _results.length,
+      itemCount: _results.length + (_moreBusy ? 1 : 0),
       separatorBuilder: (_, __) => const DividerLine(indent: 0, endIndent: 0),
-      itemBuilder: (_, i) => CourseRowTile(course: _results[i]),
+      itemBuilder: (_, i) {
+        if (i >= _results.length) return _moreFooter();
+        return CourseRowTile(course: _results[i]);
+      },
     );
   }
+
+  Widget _moreFooter() => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 22),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
 }
 
 class _BrowseTabs extends StatelessWidget {

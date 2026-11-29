@@ -27,10 +27,15 @@ class _LessonScreenState extends State<LessonScreen> {
   bool _marking = false;
   bool _videoFailed = false;
   bool _videoReady = false;
+
+  /// Which variant is mid-flight, so the button can say "Sending…" the way the
+  /// web's does instead of leaving the reader tapping a dead row.
+  String? _sending;
   int _pct = 0;
   int _done = 0;
   int _total = 0;
   String _tab = 'watch';
+  bool _autoplayNext = false;
 
   @override
   void initState() {
@@ -67,6 +72,17 @@ class _LessonScreenState extends State<LessonScreen> {
               _completed = mine.first['completed'] == true;
             }
           });
+        } catch (_) {}
+      }
+      // The autoplay preference lives on the profile, so it is read once the
+      // lesson is on screen. Signed-out readers keep the safe default (off).
+      if (await Api.loadToken() != null) {
+        try {
+          final me = await Api.me();
+          final setting = me.settings?['autoplayNext'];
+          if (mounted && setting is bool) {
+            setState(() => _autoplayNext = setting);
+          }
         } catch (_) {}
       }
     } catch (_) {
@@ -119,18 +135,59 @@ class _LessonScreenState extends State<LessonScreen> {
     }
   }
 
+  Future<void> _markComplete() async {
+    try {
+      final p = await Api.setLessonProgress(widget.lessonId, true);
+      if (!mounted) return;
+      setState(() {
+        _completed = true;
+        _pct = (p['pct'] as num?)?.toInt() ?? _pct;
+        _done = (p['completed'] as num?)?.toInt() ?? _done;
+        _total = (p['total'] as num?)?.toInt() ?? _total;
+      });
+    } catch (_) {
+      // Watching to the end still happened; a failed write must stay quiet.
+    }
+  }
+
+  void _openLesson(String lessonId) {
+    final slug = _lesson?.courseSlug ?? '';
+    if (slug.isEmpty) return;
+    Navigator.pushReplacementNamed(
+      context,
+      '/courses/$slug/lessons/$lessonId',
+    );
+  }
+
   Future<void> _play(LessonDetail l) async {
+    if (!await _requireAuth()) return;
     try {
       final url = await Api.videoUrl(widget.lessonId);
       if (!mounted) return;
       setState(() => _videoReady = true);
+      var ended = false;
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) =>
-              OfflinePlayerScreen(title: l.title, path: null, remoteUrl: url),
+          builder: (routeContext) => OfflinePlayerScreen(
+            title: l.title,
+            path: null,
+            remoteUrl: url,
+            onEnded: () {
+              ended = true;
+              Navigator.of(routeContext).pop();
+            },
+          ),
         ),
       );
+      if (!mounted || !ended) return;
+      // Watching a lesson to the end is completion; don't make the reader press
+      // a second button for the thing they just did.
+      if (!_completed) await _markComplete();
+      final next = l.nextLesson;
+      if (mounted && _autoplayNext && next != null) {
+        _openLesson(next.id);
+      }
     } on ApiException catch (e) {
       if (mounted) {
         setState(() => _videoFailed = true);
@@ -159,8 +216,9 @@ class _LessonScreenState extends State<LessonScreen> {
     }
   }
 
-  Future<void> _sendToTelegram() async {
+  Future<void> _sendToTelegram([String? label]) async {
     if (!await _requireAuth()) return;
+    setState(() => _sending = label ?? '');
     try {
       final r = await Api.downloadToTelegram(widget.lessonId);
       final botUrl = r['botUrl'];
@@ -170,6 +228,8 @@ class _LessonScreenState extends State<LessonScreen> {
       _toast((r['message'] as String?) ?? 'Request sent');
     } catch (e) {
       _toast('$e');
+    } finally {
+      if (mounted) setState(() => _sending = null);
     }
   }
 
@@ -183,8 +243,8 @@ class _LessonScreenState extends State<LessonScreen> {
   void _explain(LessonDetail l) {
     Navigator.pushNamed(context, '/ask', arguments: {
       'course': l.courseSlug,
+      'question': 'Explain this lesson: ${l.title}',
     });
-    _toast('Ask the assistant about “${l.title}”');
   }
 
   @override
@@ -300,44 +360,101 @@ class _LessonScreenState extends State<LessonScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
       children: [
+        AspectRatio(
+          aspectRatio: 16 / 9,
+          child: Container(
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Center(
+              child: l.locked && !l.isPreview
+                  ? _lockedPanel()
+                  : _videoFailed
+                      ? _lockedVideoPanel(l)
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              iconSize: 58,
+                              color: AppColors.accent,
+                              icon: const Icon(Icons.play_circle_fill),
+                              onPressed: () => _play(l),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _videoReady
+                                  ? 'Streaming from secure storage'
+                                  : 'Tap play to stream this lesson',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  fontSize: 11.5, color: AppColors.dim),
+                            ),
+                            if (!_videoReady) ...[
+                              const SizedBox(height: 10),
+                              FilledButton(
+                                onPressed: () => _play(l),
+                                child: const Text('Play lesson'),
+                              ),
+                            ],
+                          ],
+                        ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        // Course-order navigation. It also makes the autoplay setting visible:
+        // when on, the next lesson says so before it starts.
         Container(
-          height: 210,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             color: AppColors.surface,
             border: Border.all(color: AppColors.border),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
           ),
-          child: Center(
-            child: l.locked && !l.isPreview
-                ? _lockedPanel()
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        iconSize: 58,
-                        color: AppColors.accent,
-                        icon: const Icon(Icons.play_circle_fill),
-                        onPressed: () => _play(l),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        _videoFailed
-                            ? 'This lesson is locked'
-                            : _videoReady
-                                ? 'Stream from storage via a signed URL'
-                                : 'Tap play to stream this lesson',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            fontSize: 11.5, color: AppColors.dim),
-                      ),
-                      if (_videoFailed)
-                        TextButton(
-                          onPressed: () => Navigator.pushNamed(
-                              context, '/courses/${l.courseSlug}'),
-                          child: const Text('Go to course'),
-                        ),
-                    ],
+          child: Row(
+            children: [
+              if (l.previousLesson != null)
+                TextButton(
+                  onPressed: () => _openLesson(l.previousLesson!.id),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
+                  child: const Text('← Previous',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                )
+              else
+                const Text('Start of course',
+                    style: TextStyle(fontSize: 11, color: AppColors.dim)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  l.nextLesson == null
+                      ? 'Last lesson in this course'
+                      : 'Up next ${l.nextLesson!.title}'
+                          '${_autoplayNext ? ' · autoplays' : ''}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: AppColors.dim),
+                ),
+              ),
+              if (l.nextLesson != null)
+                TextButton(
+                  onPressed: () => _openLesson(l.nextLesson!.id),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Next →',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+            ],
           ),
         ),
         const SizedBox(height: 14),
@@ -446,7 +563,7 @@ class _LessonScreenState extends State<LessonScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(a.fileName,
+                        Text(_attachmentTitle(a),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -504,6 +621,14 @@ class _LessonScreenState extends State<LessonScreen> {
                                   color: Colors.black)),
                         ),
                       ],
+                      if (f.hasSubtitles) ...[
+                        const SizedBox(width: 5),
+                        _MiniTag('SUB'),
+                      ],
+                      if (f.audio != null && f.audio!.isNotEmpty) ...[
+                        const SizedBox(width: 5),
+                        _MiniTag(f.audio!),
+                      ],
                       const Spacer(),
                       Text(
                         '${f.sizeMb.toStringAsFixed(1)} MB · ${f.codec ?? f.format}',
@@ -518,9 +643,14 @@ class _LessonScreenState extends State<LessonScreen> {
                     runSpacing: 6,
                     children: [
                       FilledButton.tonal(
-                        onPressed: _sendToTelegram,
-                        child: const Text('Send to Telegram',
-                            style: TextStyle(fontSize: 11)),
+                        onPressed: _sending == null
+                            ? () => _sendToTelegram(f.label)
+                            : null,
+                        child: Text(
+                            _sending == f.label
+                                ? 'Sending…'
+                                : '⚡ Send to Telegram',
+                            style: const TextStyle(fontSize: 11)),
                       ),
                       OutlinedButton(
                         onPressed: _copyLink,
@@ -569,6 +699,33 @@ class _LessonScreenState extends State<LessonScreen> {
           FilledButton(
             onPressed: () => Navigator.pushNamed(context, '/premium'),
             child: const Text('Go Premium'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _lockedVideoPanel(LessonDetail l) {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('🔒', style: TextStyle(fontSize: 26)),
+          const SizedBox(height: 6),
+          const Text('This lesson is locked',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text(
+            'Sign in, or upgrade to Premium, to watch this lesson.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11, color: AppColors.dim),
+          ),
+          const SizedBox(height: 10),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pushNamed(context, '/courses/${l.courseSlug}'),
+            child: const Text('Go to course'),
           ),
         ],
       ),
@@ -642,11 +799,7 @@ class _LessonScreenState extends State<LessonScreen> {
                     decoration: const BoxDecoration(
                       border: Border(top: BorderSide(color: AppColors.border)),
                     ),
-                    child: Text(
-                      _plain(n.richText),
-                      style: const TextStyle(
-                          fontSize: 12.5, height: 1.65, color: AppColors.ink3),
-                    ),
+                    child: _NoteMarkdown(text: n.richText),
                   ),
                 for (final url in n.imageUrls)
                   Padding(
@@ -677,19 +830,162 @@ class _LessonScreenState extends State<LessonScreen> {
     );
   }
 
-  /// The seeded notes carry light markdown. Strip the syntax rather than show
-  /// asterisks; the app has no markdown renderer and a wall of `**` is worse
-  /// than plain, readable prose.
-  String _plain(String md) {
-    var text = md;
-    text = text.replaceAllMapped(
-        RegExp(r'^#{1,6}\s*', multiLine: true), (_) => '');
-    text = text.replaceAllMapped(
-        RegExp(r'^\s*[-*]\s+', multiLine: true), (_) => '• ');
-    text = text.replaceAll('**', '');
-    text = text.replaceAll('__', '');
-    text = text.replaceAllMapped(RegExp(r'`([^`]*)`'), (m) => m[1] ?? '');
-    text = text.replaceAll(RegExp(r'\n{3,}'), '\n\n');
-    return text.trim();
+  /// The seeded notes carry light markdown. The web renders the same subset —
+  /// headings, bullet lists with a bold term, paragraphs — so the app mirrors
+  /// it instead of flattening the instructor's structure into one wall.
+}
+
+/// A tag the size of the web's `SUB` / audio chips on a download variant.
+class _MiniTag extends StatelessWidget {
+  const _MiniTag(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceRaised,
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(label,
+          style: const TextStyle(fontSize: 8, color: AppColors.ink4)),
+    );
+  }
+}
+
+/// The web's `mediaTitle` for attachments: a Cloudinary id says nothing to a
+/// reader, so fall back to the generic noun.
+String _attachmentTitle(LessonAttachment a) {
+  final name = a.fileName.trim();
+  if (name.isNotEmpty && !_isOpaqueFileName(name)) return name;
+  return 'Course file';
+}
+
+bool _isOpaqueFileName(String name) {
+  final parts = name.split('/');
+  var stem = parts.isEmpty ? name : parts.last;
+  stem =
+      stem.replaceFirst(RegExp(r'\.[a-z0-9]{1,5}$', caseSensitive: false), '');
+  if (stem.length < 12 || RegExp(r'[\s._-]').hasMatch(stem)) return false;
+  if (!RegExp(r'\d').hasMatch(stem)) return false;
+  final letters = stem.replaceAll(RegExp(r'[^a-z]', caseSensitive: false), '');
+  final vowels = stem.replaceAll(RegExp(r'[^aeiou]', caseSensitive: false), '');
+  return letters.isNotEmpty && vowels.length / letters.length < .25;
+}
+
+/// Mirrors the web's tiny `renderMarkdown` for the seeded notes.
+class _NoteMarkdown extends StatelessWidget {
+  const _NoteMarkdown({required this.text});
+  final String text;
+
+  static final _bold = RegExp(r'\*\*(.+?)\*\*');
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = <Widget>[];
+    final bullets = <String>[];
+
+    void flushBullets() {
+      if (bullets.isEmpty) return;
+      blocks.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final item in bullets)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('•  ',
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              height: 1.65,
+                              color: AppColors.ink3)),
+                      Expanded(child: _inline(item, boldTerm: true)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+      bullets.clear();
+    }
+
+    for (final raw in text.replaceAll('\r\n', '\n').split('\n')) {
+      final line = raw.trim();
+      if (line.startsWith('### ')) {
+        flushBullets();
+        blocks.add(_heading(line.substring(4)));
+      } else if (line.startsWith('## ')) {
+        flushBullets();
+        blocks.add(_heading(line.substring(3)));
+      } else if (line.startsWith('# ')) {
+        flushBullets();
+        blocks.add(_heading(line.substring(2)));
+      } else if (line.startsWith('- ') || line.startsWith('* ')) {
+        bullets.add(line.substring(2));
+      } else if (line.isEmpty) {
+        flushBullets();
+      } else {
+        flushBullets();
+        blocks.add(Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 2),
+          child: _inline(line),
+        ));
+      }
+    }
+    flushBullets();
+    if (blocks.isEmpty) return const SizedBox.shrink();
+    return Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: blocks);
+  }
+
+  Widget _heading(String value) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 4),
+      child: Text(value,
+          style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: AppColors.text)),
+    );
+  }
+
+  Widget _inline(String value, {bool boldTerm = false}) {
+    final spans = <InlineSpan>[];
+    var rest = value;
+    if (boldTerm) {
+      final colon = rest.indexOf(':');
+      if (colon > 0 && !rest.substring(0, colon).contains('**')) {
+        spans.add(TextSpan(
+            text: rest.substring(0, colon).trim(),
+            style: const TextStyle(
+                fontWeight: FontWeight.w700, color: AppColors.text)));
+        rest = rest.substring(colon);
+      }
+    }
+    while (true) {
+      final m = _bold.firstMatch(rest);
+      if (m == null) break;
+      if (m.start > 0) spans.add(TextSpan(text: rest.substring(0, m.start)));
+      spans.add(TextSpan(
+          text: m.group(1),
+          style: const TextStyle(
+              fontWeight: FontWeight.w700, color: AppColors.text)));
+      rest = rest.substring(m.end);
+    }
+    if (rest.isNotEmpty) spans.add(TextSpan(text: rest));
+    return RichText(
+      text: TextSpan(
+        style: const TextStyle(
+            fontSize: 12.5, height: 1.65, color: AppColors.ink3),
+        children: spans,
+      ),
+    );
   }
 }

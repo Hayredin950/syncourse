@@ -25,6 +25,40 @@ String _bytesLabel(double? mb) {
   return '${mb.toStringAsFixed(mb >= 10 ? 0 : 1)} MB';
 }
 
+/// Cloudinary ids (`hsjghfs0im0k6l1p2fzj`) say nothing to a reader. The web's
+/// `isOpaqueFileName` decides when a name is noise, and `mediaTitle` falls back
+/// to the caption or the generic noun. Keep the two clients' rules identical.
+bool _isOpaqueFileName(String name) {
+  final parts = name.split('/');
+  var stem = parts.isEmpty ? name : parts.last;
+  stem =
+      stem.replaceFirst(RegExp(r'\.[a-z0-9]{1,5}$', caseSensitive: false), '');
+  if (stem.length < 12 || RegExp(r'[\s._-]').hasMatch(stem)) return false;
+  if (!RegExp(r'\d').hasMatch(stem)) return false;
+  final letters = stem.replaceAll(RegExp(r'[^a-z]', caseSensitive: false), '');
+  final vowels = stem.replaceAll(RegExp(r'[^aeiou]', caseSensitive: false), '');
+  return letters.isNotEmpty && vowels.length / letters.length < .25;
+}
+
+String _mediaTitle(TelegramFile f, String fallback) {
+  final name = f.fileName?.trim();
+  if (name != null && name.isNotEmpty && !_isOpaqueFileName(name)) return name;
+  final cap = f.caption?.trim();
+  if (cap != null && cap.isNotEmpty) return cap;
+  return fallback;
+}
+
+String _fileBytes(int bytes) {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+  }
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  return '$bytes B';
+}
+
 class _Module {
   _Module(this.title);
   final String? title;
@@ -71,14 +105,32 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   bool _liked = false;
   int _likeCount = 0;
   int _myRating = 0;
+  List<Review> _reviews = const [];
+  int _reviewTotal = 0;
+  int _reviewPage = 1;
+  bool _reviewsExpanded = false;
+  bool _reviewsBusy = false;
   bool _markingUnit = false;
-  bool _offlineBusy = false;
   String? _openSection;
+  bool _argsRead = false;
+  bool _openDownloadsOnLoad = false;
+  bool _autoOpenedDownloads = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_argsRead) return;
+    _argsRead = true;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map && args['openDownloads'] == true) {
+      _openDownloadsOnLoad = true;
+    }
   }
 
   Future<void> _load() async {
@@ -95,12 +147,23 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
         _liked = d.liked;
         _likeCount = d.likeCount;
         _myRating = d.myRating;
+        _reviews = d.reviews;
+        _reviewTotal = d.reviewTotal > 0 ? d.reviewTotal : d.reviews.length;
+        _reviewPage = 1;
+        _reviewsExpanded = false;
         _openSection = d.sections.where((s) => s.lessons.isNotEmpty).isNotEmpty
             ? d.sections.firstWhere((s) => s.lessons.isNotEmpty).id
             : null;
         _loading = false;
       });
-      _loadSidePanels();
+      await _loadSidePanels();
+      if (mounted && _openDownloadsOnLoad && !_autoOpenedDownloads) {
+        _autoOpenedDownloads = true;
+        final hasLessons = d.sections.any((s) => s.lessons.isNotEmpty);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openDownloads(d, hasLessons);
+        });
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -275,7 +338,6 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
     var progress = 0.0;
     var label = 'Preparing…';
     if (!mounted) return;
-    setState(() => _offlineBusy = true);
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -326,17 +388,63 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
       _toast('$e');
     } finally {
       _offlineProgress = null;
-      if (mounted) setState(() => _offlineBusy = false);
     }
   }
 
   void Function(double, String)? _offlineProgress;
 
-  Future<void> _writeReview() async {
+  /// The web's "Available downloads" modal: the whole course through the bot,
+  /// every linked Telegram part, and the curriculum, all before a reader taps
+  /// a several-hundred-megabyte file. Offline saving is the app's extra row.
+  Future<void> _openDownloads(CourseDetail c, bool hasLessons) async {
+    final premiumActive = _progress?['premiumActive'] == true;
+    final locked = c.isPremium && !premiumActive;
+    final modules = _groupFiles(c.telegramFiles);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => _DownloadSheet(
+        course: c,
+        modules: modules,
+        curriculum: c.sections.where((s) => s.lessons.isNotEmpty).toList(),
+        locked: locked,
+        hasLessons: hasLessons,
+        onOpenBot: (payload, message) {
+          Navigator.pop(ctx);
+          _toast(message);
+          _openUrl(_botLink(payload));
+        },
+        onOffline: () {
+          Navigator.pop(ctx);
+          _downloadOffline(c, hasLessons);
+        },
+        onPremium: () {
+          Navigator.pop(ctx);
+          Navigator.pushNamed(context, '/premium');
+        },
+        onOpenLesson: (lessonId) {
+          Navigator.pop(ctx);
+          Navigator.pushNamed(context, '/courses/${c.slug}/lessons/$lessonId');
+        },
+      ),
+    );
+  }
+
+  Future<void> _writeReview({Review? replyTo, Review? editing}) async {
     final c = _course;
     if (c == null) return;
     if (!await _requireAuth()) return;
-    final controller = TextEditingController();
+    final controller = TextEditingController(text: editing?.body ?? '');
+    var spoilers = editing?.containsSpoilers ?? false;
+    final title = editing != null
+        ? 'Edit review'
+        : replyTo != null
+            ? 'Reply to ${replyTo.userName}'
+            : 'Write a review';
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -344,44 +452,101 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (context) => Padding(
-        padding: EdgeInsets.fromLTRB(
-            20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Write a review',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            const Text(
-                'One review per course — you can edit it later on the web.',
-                style: TextStyle(fontSize: 11.5, color: AppColors.dim)),
-            const SizedBox(height: 14),
-            TextField(
-              controller: controller,
-              maxLines: 5,
-              autofocus: true,
-              decoration: const InputDecoration(
-                  hintText: 'What did this course help you do?'),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Post review'),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title,
+                  style: const TextStyle(
+                      fontSize: 20, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(
+                  replyTo == null
+                      ? 'One review per course. You can edit or delete it later.'
+                      : 'Keep it useful for the next learner.',
+                  style: const TextStyle(fontSize: 11.5, color: AppColors.dim)),
+              const SizedBox(height: 14),
+              TextField(
+                controller: controller,
+                maxLines: 5,
+                autofocus: true,
+                decoration: const InputDecoration(
+                    hintText: 'What did this course help you do?'),
               ),
-            ),
-          ],
+              const SizedBox(height: 6),
+              CheckboxListTile(
+                value: spoilers,
+                onChanged: (v) => setSheet(() => spoilers = v ?? false),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Contains spoilers',
+                    style: TextStyle(fontSize: 12.5)),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(editing != null
+                      ? 'Save changes'
+                      : replyTo != null
+                          ? 'Post reply'
+                          : 'Post review'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
     if (ok == true && controller.text.trim().isNotEmpty) {
+      final text = controller.text.trim();
       try {
-        await Api.postReview(c.id, controller.text.trim());
-        _toast('Review posted');
-        await _load();
+        if (editing != null) {
+          final updated = await Api.editReview(editing.id, text,
+              containsSpoilers: spoilers);
+          if (!mounted) return;
+          setState(() {
+            Review merge(Review row) => row.copyWith(
+                  body: updated.body,
+                  editedAt: updated.editedAt,
+                  containsSpoilers: updated.containsSpoilers,
+                );
+            _reviews = _reviews.map((top) {
+              if (top.id == editing.id) return merge(top);
+              return top.copyWith(
+                replies: top.replies
+                    .map((r) => r.id == editing.id ? merge(r) : r)
+                    .toList(),
+              );
+            }).toList();
+          });
+          _toast('Review updated');
+        } else {
+          final posted = await Api.postReview(c.id, text,
+              parentId: replyTo?.id, containsSpoilers: spoilers);
+          if (!mounted) return;
+          setState(() {
+            if (replyTo == null) {
+              _reviews = [posted, ..._reviews];
+              _reviewTotal += 1;
+            } else {
+              _reviews = _reviews.map((top) {
+                if (top.id != replyTo.id) return top;
+                return top.copyWith(
+                  replies: [...top.replies, posted],
+                  replyCount: top.replyCount + 1,
+                );
+              }).toList();
+            }
+          });
+          _toast(replyTo == null ? 'Review posted' : 'Reply posted');
+        }
       } catch (e) {
         _toast('$e');
       }
@@ -389,11 +554,102 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
     controller.dispose();
   }
 
+  Future<void> _deleteReview(Review r, {String? parentId}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(
+            parentId == null ? 'Delete this review?' : 'Delete this reply?'),
+        content: Text(
+          parentId == null && r.replyCount > 0
+              ? 'Its ${r.replyCount} ${r.replyCount == 1 ? 'reply' : 'replies'} go with it.'
+              : 'This cannot be undone.',
+          style: const TextStyle(fontSize: 12.5, color: AppColors.ink4),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await Api.deleteReview(r.id);
+      if (!mounted) return;
+      setState(() {
+        if (parentId == null) {
+          _reviews = _reviews.where((x) => x.id != r.id).toList();
+          _reviewTotal = _reviewTotal > 0 ? _reviewTotal - 1 : 0;
+        } else {
+          _reviews = _reviews.map((top) {
+            if (top.id != parentId) return top;
+            return top.copyWith(
+              replies: top.replies.where((x) => x.id != r.id).toList(),
+              replyCount: top.replyCount > 0 ? top.replyCount - 1 : 0,
+            );
+          }).toList();
+        }
+      });
+      _toast(parentId == null ? 'Review deleted' : 'Reply deleted');
+    } catch (e) {
+      _toast('$e');
+    }
+  }
+
+  Future<void> _loadMoreReviews() async {
+    final c = _course;
+    if (c == null || _reviewsBusy) return;
+    setState(() => _reviewsBusy = true);
+    try {
+      final page = await Api.listReviews(c.id,
+          page: _reviewsExpanded ? _reviewPage + 1 : 1);
+      if (!mounted) return;
+      setState(() {
+        final seen = _reviews.map((r) => r.id).toSet();
+        _reviews = _reviewsExpanded
+            ? [
+                ..._reviews,
+                ...page.reviews.where((r) => !seen.contains(r.id)),
+              ]
+            : page.reviews;
+        _reviewTotal = page.total;
+        _reviewPage = page.page;
+        _reviewsExpanded = true;
+        _reviewsBusy = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _reviewsBusy = false);
+        _toast('$e');
+      }
+    }
+  }
+
   Future<void> _upvote(Review r) async {
     if (!await _requireAuth()) return;
     try {
-      await Api.upvoteReview(r.id);
-      await _load();
+      final res = await Api.upvoteReview(r.id);
+      if (!mounted) return;
+      setState(() {
+        Review patch(Review row) => row.id == r.id
+            ? row.copyWith(
+                upvoted: res['upvoted'] == true,
+                upvotes: (res['upvotes'] as num?)?.toInt() ?? row.upvotes,
+              )
+            : row;
+        _reviews = _reviews
+            .map((top) => patch(top).copyWith(
+                  replies: top.replies.map(patch).toList(),
+                ))
+            .toList();
+      });
     } catch (e) {
       _toast('$e');
     }
@@ -446,6 +702,8 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
         : const <String, dynamic>{};
     final downloads = c.downloads;
     final totalDownloads = (downloads?['total'] as num?)?.toInt() ?? 0;
+    final premiumActive = _progress?['premiumActive'] == true;
+    final downloadLocked = c.isPremium && !premiumActive;
 
     return Scaffold(
       body: SafeArea(
@@ -465,12 +723,11 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                 saved: _saved,
                 liked: _liked,
                 likeCount: _likeCount,
-                offlineBusy: _offlineBusy,
                 onStart: first == null
                     ? null
                     : () => Navigator.pushNamed(
                         context, '/courses/${c.slug}/lessons/${first.id}'),
-                onDownload: () => _downloadOffline(c, hasLessons),
+                onDownload: () => _openDownloads(c, hasLessons),
                 onAsk: () => Navigator.pushNamed(context, '/ask',
                     arguments: {'course': c.slug}),
                 onSave: _toggleSave,
@@ -492,9 +749,12 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                     progress: _progress!,
                     marking: _markingUnit,
                     slug: c.slug,
+                    courseIsPremium: c.isPremium,
                     onToggle: _toggleUnit,
                     onIssue: _issueCertificate,
                     onToast: _toast,
+                    onDownload: () => _openDownloads(c, hasLessons),
+                    onPremium: () => Navigator.pushNamed(context, '/premium'),
                   ),
                 ),
               if (curriculum.isNotEmpty) ...[
@@ -525,22 +785,38 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                 SectionHead(
                   title: 'Course files',
                   subtitle: 'Delivered by @syncourse_bot straight to Telegram',
-                  trailing: TextButton.icon(
-                    onPressed: () => _openUrl(_botLink('dl_${c.slug}')),
-                    icon: const Icon(Icons.download, size: 14),
-                    label: const Text('All'),
-                  ),
+                  trailing: downloadLocked
+                      ? const _PremiumBadge()
+                      : TextButton.icon(
+                          onPressed: () {
+                            _toast(
+                                'Opening Telegram — the bot will send everything');
+                            _openUrl(_botLink('dl_${c.slug}'));
+                          },
+                          icon: const Icon(Icons.download, size: 14),
+                          label: const Text('Download all'),
+                        ),
                 ),
-                for (var i = 0; i < modules.length; i++)
+                if (downloadLocked)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                    child: _FileModuleCard(
-                      module: modules[i],
-                      index: i + 1,
-                      onOpen: _openUrl,
-                      onToast: _toast,
+                    child: _PremiumFilesPanel(
+                      fileCount: c.telegramFiles.length,
+                      moduleCount: modules.length,
+                      onUnlock: () => Navigator.pushNamed(context, '/premium'),
                     ),
-                  ),
+                  )
+                else
+                  for (var i = 0; i < modules.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: _FileModuleCard(
+                        module: modules[i],
+                        index: i + 1,
+                        onOpen: _openUrl,
+                        onToast: _toast,
+                      ),
+                    ),
               ],
               if (c.lecturers.isNotEmpty) ...[
                 const SectionHead(title: 'Instructor'),
@@ -587,15 +863,14 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                 ),
               ),
               SectionHead(
-                title:
-                    'Reviews · ${c.reviewTotal > 0 ? c.reviewTotal : c.reviews.length}',
+                title: 'Reviews · $_reviewTotal',
                 trailing: TextButton.icon(
                   onPressed: _writeReview,
                   icon: const Icon(Icons.rate_review_outlined, size: 14),
                   label: const Text('Write'),
                 ),
               ),
-              if (c.reviews.isEmpty)
+              if (_reviews.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),
                   child: Text(
@@ -603,12 +878,35 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                     style: TextStyle(fontSize: 12, color: AppColors.dim),
                   ),
                 )
-              else
-                for (final r in c.reviews)
+              else ...[
+                for (final r in _reviews)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                    child: _ReviewCard(review: r, onUpvote: () => _upvote(r)),
+                    child: _ReviewCard(
+                      review: r,
+                      onUpvote: () => _upvote(r),
+                      onReply: () => _writeReview(replyTo: r),
+                      onEdit: () => _writeReview(editing: r),
+                      onDelete: () => _deleteReview(r),
+                      onReplyUpvote: _upvote,
+                      onReplyEdit: (reply) => _writeReview(editing: reply),
+                      onReplyDelete: (reply) =>
+                          _deleteReview(reply, parentId: r.id),
+                    ),
                   ),
+                if (_reviewTotal > _reviews.length || _reviewsExpanded)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: OutlinedButton(
+                      onPressed: _reviewsBusy ? null : _loadMoreReviews,
+                      child: Text(_reviewsBusy
+                          ? 'Loading reviews…'
+                          : _reviewsExpanded
+                              ? 'Load more reviews (${_reviews.length} of $_reviewTotal)'
+                              : 'Show all $_reviewTotal reviews'),
+                    ),
+                  ),
+              ],
               if (_similar.isNotEmpty) ...[
                 const SectionHead(title: 'More like this'),
                 SizedBox(
@@ -725,6 +1023,519 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   }
 }
 
+class _DownloadLabel extends StatelessWidget {
+  const _DownloadLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Text(text,
+          style: const TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1,
+              color: AppColors.dim)),
+    );
+  }
+}
+
+class _DownloadSheet extends StatelessWidget {
+  const _DownloadSheet({
+    required this.course,
+    required this.modules,
+    required this.curriculum,
+    required this.locked,
+    required this.hasLessons,
+    required this.onOpenBot,
+    required this.onOffline,
+    required this.onPremium,
+    required this.onOpenLesson,
+  });
+
+  final CourseDetail course;
+  final List<_Module> modules;
+  final List<Section> curriculum;
+  final bool locked, hasLessons;
+  final void Function(String payload, String message) onOpenBot;
+  final VoidCallback onOffline, onPremium;
+  final ValueChanged<String> onOpenLesson;
+
+  @override
+  Widget build(BuildContext context) {
+    final files = course.telegramFiles;
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .88),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.border,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Available downloads',
+                            style: TextStyle(
+                                fontSize: 19, fontWeight: FontWeight.w800)),
+                        SizedBox(height: 3),
+                        Text(
+                          'Delivered by @syncourse_bot to your Telegram chat. '
+                          'Pick a part or take the whole course.',
+                          style: TextStyle(fontSize: 11, color: AppColors.dim),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                child: locked
+                    ? _lockedPanel(context)
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _telegramRow(context),
+                          if (hasLessons) ...[
+                            const SizedBox(height: 8),
+                            _offlineRow(),
+                          ],
+                          if (files.isNotEmpty) ...[
+                            const SizedBox(height: 18),
+                            const _DownloadLabel('LINKED FILES FROM TELEGRAM'),
+                            for (final f in files) _fileRow(f),
+                          ],
+                          if (curriculum.isNotEmpty) ...[
+                            const SizedBox(height: 18),
+                            const _DownloadLabel('CURRICULUM'),
+                            for (var i = 0; i < curriculum.length; i++)
+                              _moduleBlock(i),
+                          ],
+                          if (files.isEmpty && curriculum.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 18),
+                              child: Text(
+                                'No files are attached yet. Check back once the course is published.',
+                                style: TextStyle(
+                                    fontSize: 12.5, color: AppColors.dim),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _lockedPanel(BuildContext context) {
+    final fileCount = course.telegramFiles.length;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSunk,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.lock_outline, size: 26, color: AppColors.accent),
+          const SizedBox(height: 10),
+          const Text('These files are part of Premium',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          Text(
+            '$fileCount file${fileCount == 1 ? '' : 's'} in '
+            '${modules.length} module${modules.length == 1 ? '' : 's'} unlock '
+            'with an active Syncourse Premium plan. Your saved courses and '
+            'progress stay free.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 12.5, height: 1.5, color: AppColors.dim),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: onPremium,
+            icon: const Icon(Icons.workspace_premium_outlined, size: 16),
+            label: const Text('Unlock with Premium'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _telegramRow(BuildContext context) {
+    return InkWell(
+      onTap: () => onOpenBot('dl_${course.slug}',
+          'Opening Telegram — the bot will send everything'),
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: AppColors.accentSoft,
+          border: Border.all(color: AppColors.accent.withValues(alpha: .35)),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.send_outlined, size: 16, color: AppColors.accent),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Get this course via Telegram',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  Text(
+                    '${course.telegramFiles.length} files · ${modules.length} modules · sent straight to your chat',
+                    style:
+                        const TextStyle(fontSize: 10.5, color: AppColors.dim),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 18, color: AppColors.dim),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _offlineRow() {
+    return InkWell(
+      onTap: onOffline,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceSunk,
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.download_for_offline_outlined,
+                size: 18, color: AppColors.ink3),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Save for offline',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  Text('Keep this course on the device for the commute.',
+                      style: TextStyle(fontSize: 10.5, color: AppColors.dim)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 18, color: AppColors.dim),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fileRow(TelegramFile f) {
+    final title = _mediaTitle(
+      f,
+      f.moduleTitle == null
+          ? 'Part ${f.partIndex}'
+          : '${f.moduleTitle} · Part ${f.partIndex}',
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => onOpenBot(
+                'dlf_${f.id}', 'Opening Telegram — part ${f.partIndex}'),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceSunk,
+                border: Border.all(color: AppColors.border),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.download_outlined,
+                      size: 15, color: AppColors.accent),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 12.5, fontWeight: FontWeight.w600)),
+                        Text(
+                          '${f.moduleTitle == null ? '' : '${f.moduleTitle} · '}'
+                          '${_bytesLabel(f.fileSizeMb)}',
+                          style: const TextStyle(
+                              fontSize: 10, color: AppColors.dim),
+                        ),
+                        if (f.fileName != null &&
+                            f.fileName!.isNotEmpty &&
+                            !_isOpaqueFileName(f.fileName!) &&
+                            f.fileName != title)
+                          Text(f.fileName!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 9,
+                                  color: AppColors.dim,
+                                  fontFamily: 'GeistMono')),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right,
+                      size: 16, color: AppColors.dim),
+                ],
+              ),
+            ),
+          ),
+          if (f.manifest != null) _ArchivePreview(manifest: f.manifest!),
+        ],
+      ),
+    );
+  }
+
+  Widget _moduleBlock(int index) {
+    final module = curriculum[index];
+    final firstLesson = module.lessons.isEmpty ? null : module.lessons.first;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: AppColors.accentSoft,
+              border: Border.all(color: AppColors.accent.withValues(alpha: .3)),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.download_outlined,
+                    size: 15, color: AppColors.accent),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Module ${index + 1} — ${module.title}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      Text(
+                          '${module.lessons.length} lesson${module.lessons.length == 1 ? '' : 's'}',
+                          style: const TextStyle(
+                              fontSize: 10, color: AppColors.dim)),
+                    ],
+                  ),
+                ),
+                if (firstLesson != null)
+                  TextButton(
+                    onPressed: () => onOpenLesson(firstLesson.id),
+                    child: const Text('Open module'),
+                  ),
+              ],
+            ),
+          ),
+          for (final l in module.lessons)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: InkWell(
+                onTap: () => onOpenLesson(l.id),
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceSunk,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.download_outlined,
+                          size: 14, color: AppColors.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(l.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12)),
+                      ),
+                      Text(_durationLabel(l.durationSec),
+                          style: const TextStyle(
+                              fontSize: 9.5, color: AppColors.dim)),
+                      if (course.isPremium) ...[
+                        const SizedBox(width: 6),
+                        const Text('PREMIUM',
+                            style: TextStyle(
+                                fontSize: 7.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: .5,
+                                color: AppColors.accent)),
+                      ],
+                      const Icon(Icons.chevron_right,
+                          size: 15, color: AppColors.dim),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+String _durationLabel(int sec) {
+  if (sec <= 0) return '';
+  final m = sec ~/ 60;
+  final s = sec % 60;
+  return '$m:${s.toString().padLeft(2, '0')}';
+}
+
+/// The web's `ArchivePreview`: a table of contents the guard produced without
+/// extracting anything, so "what am I downloading?" is answerable before the tap.
+class _ArchivePreview extends StatefulWidget {
+  const _ArchivePreview({required this.manifest});
+  final ArchiveManifest manifest;
+
+  @override
+  State<_ArchivePreview> createState() => _ArchivePreviewState();
+}
+
+class _ArchivePreviewState extends State<_ArchivePreview> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.manifest;
+    final kinds =
+        m.kinds.take(4).map((k) => '${k.count} ${k.label}').join(' · ');
+    return Container(
+      margin: const EdgeInsets.only(top: 6, left: 8),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSunk,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            onTap: () => setState(() => _open = !_open),
+            borderRadius: BorderRadius.circular(10),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              child: Row(
+                children: [
+                  const Icon(Icons.folder_zip_outlined,
+                      size: 13, color: AppColors.dim),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(children: [
+                        const TextSpan(
+                            text: "What's inside — ",
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                        TextSpan(
+                            text:
+                                '${m.entryCount} files · ${_fileBytes(m.totalBytes)}'
+                                '${kinds.isEmpty ? '' : ' · $kinds'}'),
+                      ]),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 10.5, color: AppColors.ink4),
+                    ),
+                  ),
+                  Icon(_open ? Icons.expand_less : Icons.chevron_right,
+                      size: 15, color: AppColors.dim),
+                ],
+              ),
+            ),
+          ),
+          if (_open) ...[
+            const Divider(height: 1, color: AppColors.border),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 7, 10, 9),
+              child: Column(
+                children: [
+                  for (final e in m.entries)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(e.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 10, color: AppColors.ink3)),
+                          ),
+                          const SizedBox(width: 8),
+                          Text('${e.kind} · ${_fileBytes(e.size)}',
+                              style: const TextStyle(
+                                  fontSize: 9, color: AppColors.dim)),
+                        ],
+                      ),
+                    ),
+                  if (m.truncated)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                          'Showing the first ${m.entries.length} of ${m.entryCount} entries.',
+                          style: const TextStyle(
+                              fontSize: 9.5, color: AppColors.dim)),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _Hero extends StatelessWidget {
   const _Hero({
     required this.course,
@@ -733,7 +1544,6 @@ class _Hero extends StatelessWidget {
     required this.saved,
     required this.liked,
     required this.likeCount,
-    required this.offlineBusy,
     required this.onStart,
     required this.onDownload,
     required this.onAsk,
@@ -747,7 +1557,7 @@ class _Hero extends StatelessWidget {
 
   final CourseDetail course;
   final LessonLite? firstLesson;
-  final bool hasLessons, saved, liked, offlineBusy;
+  final bool hasLessons, saved, liked;
   final int likeCount;
   final VoidCallback? onStart, onPreview;
   final VoidCallback onDownload, onAsk, onSave, onLike, onList, onShare;
@@ -863,29 +1673,29 @@ class _Hero extends StatelessWidget {
                 const SizedBox(height: 14),
                 Row(
                   children: [
-                    if (onStart != null)
+                    if (onStart != null) ...[
                       Expanded(
                         child: FilledButton.icon(
                           onPressed: onStart,
                           icon: const Icon(Icons.play_arrow, size: 18),
                           label: const Text('Start course'),
                         ),
-                      )
-                    else
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: onDownload,
+                          icon: const Icon(Icons.download, size: 17),
+                          label: const Text('Download'),
+                        ),
+                      ),
+                    ] else
                       Expanded(
                         child: FilledButton.icon(
                           onPressed: onDownload,
                           icon: const Icon(Icons.download, size: 17),
-                          label: const Text('Get it in Telegram'),
+                          label: const Text('Download course'),
                         ),
-                      ),
-                    const SizedBox(width: 8),
-                    if (hasLessons)
-                      IconButton.filledTonal(
-                        tooltip: 'Download for offline',
-                        onPressed: offlineBusy ? null : onDownload,
-                        icon: const Icon(Icons.download_for_offline_outlined,
-                            size: 19),
                       ),
                     if (onPreview != null)
                       Padding(
@@ -1100,26 +1910,183 @@ class _DownloadsPanel extends StatelessWidget {
         border: Border.all(color: AppColors.border),
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Wrap(
-        spacing: 26,
-        runSpacing: 12,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final s in stats)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${s.$2}',
-                    style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.text)),
-                Text(s.$1,
-                    style: const TextStyle(
-                        fontSize: 8.5,
-                        letterSpacing: .7,
-                        color: AppColors.dim)),
-              ],
+          Wrap(
+            spacing: 26,
+            runSpacing: 12,
+            children: [
+              for (final s in stats)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${s.$2}',
+                        style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.text)),
+                    Text(s.$1,
+                        style: const TextStyle(
+                            fontSize: 8.5,
+                            letterSpacing: .7,
+                            color: AppColors.dim)),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 34,
+            width: double.infinity,
+            child: _Sparkline(
+              values: ((downloads['sparkline'] as List?) ?? const [])
+                  .map((e) => (e as num?)?.toDouble() ?? 0)
+                  .toList(),
             ),
+          ),
+          const SizedBox(height: 5),
+          const Text('LAST 14 DAYS',
+              style: TextStyle(
+                  fontSize: 8.5, letterSpacing: .7, color: AppColors.dim)),
+        ],
+      ),
+    );
+  }
+}
+
+class _Sparkline extends StatelessWidget {
+  const _Sparkline({required this.values});
+  final List<double> values;
+
+  @override
+  Widget build(BuildContext context) {
+    if (values.length < 2) {
+      return const Align(
+        alignment: Alignment.centerLeft,
+        child: Text('No recent download activity.',
+            style: TextStyle(fontSize: 9, color: AppColors.dim)),
+      );
+    }
+    return CustomPaint(
+      painter: _SparklinePainter(values),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _SparklinePainter extends CustomPainter {
+  _SparklinePainter(this.values);
+  final List<double> values;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final max = values.fold<double>(1, (a, b) => b > a ? b : a);
+    final dx =
+        values.length == 1 ? size.width : size.width / (values.length - 1);
+    final points = <Offset>[
+      for (var i = 0; i < values.length; i++)
+        Offset(i * dx, size.height - (values[i] / max) * (size.height - 4) - 2),
+    ];
+    final line = Path()..moveTo(points.first.dx, points.first.dy);
+    for (final p in points.skip(1)) {
+      line.lineTo(p.dx, p.dy);
+    }
+    final fill = Path.from(line)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+      fill,
+      Paint()..color = AppColors.accent.withValues(alpha: .12),
+    );
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = AppColors.accent
+        ..strokeWidth = 1.8
+        ..style = PaintingStyle.stroke
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SparklinePainter old) => old.values != values;
+}
+
+class _PremiumBadge extends StatelessWidget {
+  const _PremiumBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.accentSoft,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.workspace_premium_outlined,
+              size: 11, color: AppColors.accent),
+          SizedBox(width: 4),
+          Text('PREMIUM',
+              style: TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: .6,
+                  color: AppColors.accent)),
+        ],
+      ),
+    );
+  }
+}
+
+class _PremiumFilesPanel extends StatelessWidget {
+  const _PremiumFilesPanel({
+    required this.fileCount,
+    required this.moduleCount,
+    required this.onUnlock,
+  });
+
+  final int fileCount, moduleCount;
+  final VoidCallback onUnlock;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.lock_outline, size: 24, color: AppColors.accent),
+          const SizedBox(height: 9),
+          const Text('These files are part of Premium',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 5),
+          Text(
+            '$fileCount file${fileCount == 1 ? '' : 's'} in '
+            '$moduleCount module${moduleCount == 1 ? '' : 's'} unlock with an '
+            'active Syncourse Premium plan. Your progress and saved courses '
+            'stay free.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 12, height: 1.5, color: AppColors.dim),
+          ),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: onUnlock,
+            icon: const Icon(Icons.workspace_premium_outlined, size: 15),
+            label: const Text('Unlock with Premium'),
+          ),
         ],
       ),
     );
@@ -1188,9 +2155,7 @@ class _FileModuleCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          (f.fileName == null || f.fileName!.isEmpty)
-                              ? 'Part ${f.partIndex}'
-                              : f.fileName!,
+                          _mediaTitle(f, 'Part ${f.partIndex}'),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -1356,10 +2321,7 @@ class _RatingsPanel extends StatelessWidget {
   final int myRating;
   final ValueChanged<int> onRate;
 
-  int _votes(int stars) =>
-      (distribution['$stars'] as num?)?.toInt() ??
-      (distribution[stars] as num?)?.toInt() ??
-      0;
+  int _votes(int stars) => (distribution['$stars'] as num?)?.toInt() ?? 0;
 
   @override
   Widget build(BuildContext context) {
@@ -1462,14 +2424,32 @@ class _RatingsPanel extends StatelessWidget {
   }
 }
 
-class _ReviewCard extends StatelessWidget {
-  const _ReviewCard({required this.review, required this.onUpvote});
+class _ReviewCard extends StatefulWidget {
+  const _ReviewCard({
+    required this.review,
+    required this.onUpvote,
+    required this.onReply,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onReplyUpvote,
+    required this.onReplyEdit,
+    required this.onReplyDelete,
+  });
 
   final Review review;
-  final VoidCallback onUpvote;
+  final VoidCallback onUpvote, onReply, onEdit, onDelete;
+  final ValueChanged<Review> onReplyUpvote, onReplyEdit, onReplyDelete;
+
+  @override
+  State<_ReviewCard> createState() => _ReviewCardState();
+}
+
+class _ReviewCardState extends State<_ReviewCard> {
+  bool _showSpoiler = false;
 
   @override
   Widget build(BuildContext context) {
+    final review = widget.review;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -1480,80 +2460,26 @@ class _ReviewCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              CoverPlate(
-                seed: review.userName,
-                imageUrl: review.userAvatar,
-                width: 30,
-                height: 30,
-                radius: 15,
-                glyph: review.userName.isEmpty
-                    ? '?'
-                    : review.userName[0].toUpperCase(),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(review.userName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 12.5, fontWeight: FontWeight.w700)),
-                        ),
-                        if (review.isStaff) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: AppColors.accentSoft,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: const Text('EDITORIAL',
-                                style: TextStyle(
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.accent)),
-                          ),
-                        ],
-                      ],
-                    ),
-                    Row(
-                      children: [
-                        for (var i = 1; i <= 5; i++)
-                          Icon(
-                            i <= review.rating ? Icons.star : Icons.star_border,
-                            size: 11,
-                            color: AppColors.accent,
-                          ),
-                        const SizedBox(width: 6),
-                        Text(_shortDate(review.createdAt),
-                            style: const TextStyle(
-                                fontSize: 9.5, color: AppColors.dim)),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          _ReviewHead(review: review),
           if ((review.body ?? '').isNotEmpty) ...[
             const SizedBox(height: 9),
-            Text(review.body!,
-                style: const TextStyle(
-                    fontSize: 12.5, height: 1.6, color: AppColors.ink2)),
+            if (review.containsSpoilers && !_showSpoiler)
+              TextButton.icon(
+                onPressed: () => setState(() => _showSpoiler = true),
+                icon: const Icon(Icons.visibility_off_outlined, size: 14),
+                label: const Text('May contain spoilers — show review',
+                    style: TextStyle(fontSize: 11.5)),
+              )
+            else
+              Text(review.body!,
+                  style: const TextStyle(
+                      fontSize: 12.5, height: 1.6, color: AppColors.ink2)),
           ],
           const SizedBox(height: 6),
           Row(
             children: [
               TextButton.icon(
-                onPressed: onUpvote,
+                onPressed: widget.onUpvote,
                 style: TextButton.styleFrom(
                     padding: EdgeInsets.zero, minimumSize: const Size(0, 30)),
                 icon: Icon(
@@ -1566,17 +2492,205 @@ class _ReviewCard extends StatelessWidget {
                   style: const TextStyle(fontSize: 10.5, color: AppColors.dim),
                 ),
               ),
-              if (review.replyCount > 0) ...[
-                const SizedBox(width: 12),
-                Text(
-                    '${review.replyCount} repl${review.replyCount == 1 ? 'y' : 'ies'}',
-                    style:
-                        const TextStyle(fontSize: 10.5, color: AppColors.dim)),
+              const SizedBox(width: 10),
+              TextButton(
+                onPressed: widget.onReply,
+                style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero, minimumSize: const Size(0, 30)),
+                child: const Text('Reply',
+                    style: TextStyle(fontSize: 10.5, color: AppColors.dim)),
+              ),
+              if (review.mine) ...[
+                const Spacer(),
+                TextButton(
+                  onPressed: widget.onEdit,
+                  style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero, minimumSize: const Size(0, 30)),
+                  child: const Text('Edit',
+                      style: TextStyle(fontSize: 10.5, color: AppColors.dim)),
+                ),
+                const SizedBox(width: 10),
+                TextButton(
+                  onPressed: widget.onDelete,
+                  style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero, minimumSize: const Size(0, 30)),
+                  child: const Text('Delete',
+                      style:
+                          TextStyle(fontSize: 10.5, color: AppColors.danger)),
+                ),
+              ],
+            ],
+          ),
+          if (review.replies.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Container(
+              margin: const EdgeInsets.only(left: 8),
+              padding: const EdgeInsets.only(left: 12),
+              decoration: const BoxDecoration(
+                border: Border(left: BorderSide(color: AppColors.border)),
+              ),
+              child: Column(
+                children: [
+                  for (final reply in review.replies)
+                    _ReplyRow(
+                      reply: reply,
+                      onUpvote: () => widget.onReplyUpvote(reply),
+                      onEdit: () => widget.onReplyEdit(reply),
+                      onDelete: () => widget.onReplyDelete(reply),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ReplyRow extends StatelessWidget {
+  const _ReplyRow({
+    required this.reply,
+    required this.onUpvote,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final Review reply;
+  final VoidCallback onUpvote, onEdit, onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _ReviewHead(review: reply, compact: true),
+          const SizedBox(height: 5),
+          Text(reply.body ?? '',
+              style: const TextStyle(
+                  fontSize: 12, height: 1.55, color: AppColors.ink3)),
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: onUpvote,
+                style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
+                icon: Icon(
+                  reply.upvoted ? Icons.thumb_up : Icons.thumb_up_outlined,
+                  size: 12,
+                  color: reply.upvoted ? AppColors.accent : AppColors.dim,
+                ),
+                label: Text(
+                  reply.upvotes > 0 ? '${reply.upvotes}' : 'Helpful',
+                  style: const TextStyle(fontSize: 10, color: AppColors.dim),
+                ),
+              ),
+              if (reply.mine) ...[
+                const Spacer(),
+                TextButton(
+                  onPressed: onEdit,
+                  style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
+                  child: const Text('Edit',
+                      style: TextStyle(fontSize: 10, color: AppColors.dim)),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: onDelete,
+                  style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
+                  child: const Text('Delete',
+                      style: TextStyle(fontSize: 10, color: AppColors.danger)),
+                ),
               ],
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ReviewHead extends StatelessWidget {
+  const _ReviewHead({required this.review, this.compact = false});
+
+  final Review review;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = compact ? 24.0 : 30.0;
+    return Row(
+      children: [
+        CoverPlate(
+          seed: review.userName,
+          imageUrl: review.userAvatar,
+          width: size,
+          height: size,
+          radius: size / 2,
+          glyph:
+              review.userName.isEmpty ? '?' : review.userName[0].toUpperCase(),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: GestureDetector(
+                      onTap: (review.username ?? '').isEmpty
+                          ? null
+                          : () => Navigator.pushNamed(
+                              context, '/u/${review.username}'),
+                      child: Text(review.userName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: compact ? 11.5 : 12.5,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                  if (review.isStaff) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: AppColors.accentSoft,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text('EDITORIAL',
+                          style: TextStyle(
+                              fontSize: 8,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.accent)),
+                    ),
+                  ],
+                ],
+              ),
+              Row(
+                children: [
+                  for (var i = 1; i <= 5; i++)
+                    Icon(
+                      i <= review.rating ? Icons.star : Icons.star_border,
+                      size: compact ? 10 : 11,
+                      color: AppColors.accent,
+                    ),
+                  const SizedBox(width: 6),
+                  Text(
+                      '${_shortDate(review.createdAt)}${review.editedAt != null ? ' · edited' : ''}',
+                      style: TextStyle(
+                          fontSize: compact ? 9 : 9.5, color: AppColors.dim)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1649,42 +2763,61 @@ class _ListPicker extends StatelessWidget {
 
 /// Progress and the certificate for the current course. Archive courses list
 /// their Telegram files here so they can be ticked off like lessons.
-class _ProgressCard extends StatelessWidget {
+class _ProgressCard extends StatefulWidget {
   const _ProgressCard({
     required this.progress,
     required this.marking,
     required this.slug,
+    required this.courseIsPremium,
     required this.onToggle,
     required this.onIssue,
     required this.onToast,
+    required this.onDownload,
+    required this.onPremium,
   });
 
   final Map<String, dynamic> progress;
-  final bool marking;
+  final bool marking, courseIsPremium;
   final String slug;
   final Future<void> Function(String unitId, bool done) onToggle;
   final Future<void> Function() onIssue;
   final ValueChanged<String> onToast;
+  final VoidCallback onDownload, onPremium;
 
-  Future<void> _open(String url) async {
+  @override
+  State<_ProgressCard> createState() => _ProgressCardState();
+}
+
+class _ProgressCardState extends State<_ProgressCard> {
+  /// The web keeps the long module list folded away: the summary answers
+  /// "how far am I?" and "Details" opts into the tick-by-tick list.
+  bool _open = false;
+  bool _issuing = false;
+
+  Future<void> _openUrl(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null) return;
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok) onToast('Could not open $url');
+    if (!ok) widget.onToast('Could not open $url');
   }
 
   @override
   Widget build(BuildContext context) {
-    final total = (progress['total'] as num?)?.toInt() ?? 0;
-    final completed = (progress['completed'] as num?)?.toInt() ?? 0;
-    final pct = (progress['pct'] as num?)?.toDouble() ?? 0;
-    final unitType = progress['unitType'] as String? ?? 'none';
-    final unitLabel = progress['unitLabel'] as String? ?? 'lesson';
-    final units = (progress['units'] as List?) ?? [];
-    final cert = progress['certificate'] as Map?;
-    final premium = progress['premiumActive'] == true;
+    final p = widget.progress;
+    final total = (p['total'] as num?)?.toInt() ?? 0;
+    final completed = (p['completed'] as num?)?.toInt() ?? 0;
+    final pct = (p['pct'] as num?)?.toDouble() ?? 0;
+    final unitType = p['unitType'] as String? ?? 'none';
+    final unitLabel = p['unitLabel'] as String? ?? 'lesson';
+    final units = (p['units'] as List?) ?? [];
+    final cert = p['certificate'] is Map
+        ? Map<String, dynamic>.from(p['certificate'] as Map)
+        : null;
+    final premium = p['premiumActive'] == true;
+    final downloaded = p['downloaded'] == true;
     final unitWord = unitLabel == 'module' ? 'modules' : 'lessons';
-    final nextLesson = ((progress['lessons'] as List?) ?? [])
+    final locked = unitType == 'file' && !downloaded;
+    final nextLesson = ((p['lessons'] as List?) ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .where((e) => e['completed'] != true)
         .cast<Map<String, dynamic>?>()
@@ -1705,163 +2838,331 @@ class _ProgressCard extends StatelessWidget {
               const Text('Your progress',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
               const Spacer(),
-              Text('$completed/$total $unitWord',
-                  style: const TextStyle(fontSize: 10.5, color: AppColors.dim)),
+              TextButton.icon(
+                onPressed: () => setState(() => _open = !_open),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 32),
+                  foregroundColor: AppColors.ink4,
+                  textStyle: const TextStyle(
+                      fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                icon: Icon(_open ? Icons.expand_less : Icons.expand_more,
+                    size: 16),
+                label: Text(_open ? 'Hide details' : 'Details'),
+              ),
             ],
           ),
-          const SizedBox(height: 9),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: pct / 100,
-              minHeight: 7,
-              backgroundColor: AppColors.surfaceRaised,
-              valueColor: const AlwaysStoppedAnimation<Color>(AppColors.accent),
-            ),
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              _ProgressRing(pct: pct),
+              const SizedBox(width: 14),
               Expanded(
-                child: Text(
-                  '${pct.toStringAsFixed(0)}% complete'
-                  '${cert != null ? ' · certificate earned' : ''}',
-                  style: const TextStyle(fontSize: 11.5, color: AppColors.dim),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('${pct.toStringAsFixed(0)}%',
+                            style: const TextStyle(
+                                fontSize: 24,
+                                height: 1,
+                                fontWeight: FontWeight.w900)),
+                        Text('$completed/$total $unitWord',
+                            style: const TextStyle(
+                                fontSize: 10,
+                                fontFamily: 'GeistMono',
+                                color: AppColors.dim)),
+                        if (cert != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.accentSoft,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: const Text('Certificate earned',
+                                style: TextStyle(
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.accent)),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: (pct / 100).clamp(0, 1),
+                        minHeight: 7,
+                        backgroundColor: AppColors.surfaceRaised,
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                            AppColors.accent),
+                      ),
+                    ),
+                    const SizedBox(height: 7),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            locked
+                                ? 'Download the course to unlock marking'
+                                : 'Progress is saved to your account',
+                            style: const TextStyle(
+                                fontSize: 10.5, color: AppColors.dim),
+                          ),
+                        ),
+                        if (nextLesson != null)
+                          TextButton(
+                            onPressed: () => Navigator.pushNamed(
+                              context,
+                              '/courses/${widget.slug}/lessons/${nextLesson['id']}',
+                            ),
+                            style: TextButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              minimumSize: const Size(0, 30),
+                            ),
+                            child: Text(
+                              completed > 0 ? 'Continue' : 'Start',
+                              style: const TextStyle(
+                                  fontSize: 11, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-              if (nextLesson != null)
-                TextButton(
-                  onPressed: () => Navigator.pushNamed(
-                    context,
-                    '/courses/$slug/lessons/${nextLesson['id']}',
-                  ),
-                  child: Text(
-                    completed > 0 ? 'Continue' : 'Start the first lesson',
-                    style: const TextStyle(
-                        fontSize: 11.5, fontWeight: FontWeight.w800),
-                  ),
-                ),
             ],
           ),
-          if (unitType == 'file') ...[
-            const SizedBox(height: 8),
-            for (final raw in units)
-              _unitRow(Map<String, dynamic>.from(raw as Map)),
-          ],
-          const SizedBox(height: 10),
-          const Divider(height: 1, color: AppColors.border),
-          const SizedBox(height: 10),
-          if (cert != null)
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text('Certificate ${cert['serial'] ?? ''}',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700)),
-                OutlinedButton(
-                  onPressed: () =>
-                      Navigator.pushNamed(context, '/certificates'),
-                  child: const Text('View & verify'),
-                ),
-                OutlinedButton(
-                  onPressed: () =>
-                      _open('$_webApp/certificates/${cert['serial']}'),
-                  child: const Text('Public page'),
-                ),
-              ],
-            )
-          else if (total > 0 && completed == total)
-            premium
-                ? Row(
-                    children: [
-                      Expanded(
-                        child: Text('Every $unitLabel is done.',
-                            style: const TextStyle(fontSize: 12)),
-                      ),
-                      FilledButton(
-                        onPressed: () => onIssue(),
-                        child: const Text('Get certificate'),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Every $unitLabel is done. Certificates are part of Premium.',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      TextButton(
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                        onPressed: () =>
-                            Navigator.pushNamed(context, '/premium'),
-                        child: const Text('Unlock certificates'),
-                      ),
-                    ],
-                  )
-          else
-            Text(
-              'Mark every $unitLabel complete to earn a certificate. Tracking is free; issuing it is part of Premium.',
-              style: const TextStyle(
-                  fontSize: 11, height: 1.5, color: AppColors.dim),
+          if (locked) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceSunk,
+                border: Border.all(color: AppColors.border),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(children: [
+                        const TextSpan(
+                            text: 'Download first. ',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                        const TextSpan(
+                            text:
+                                'Progress can only be marked after the files are delivered to your Telegram.'),
+                      ]),
+                      style: const TextStyle(
+                          fontSize: 11, height: 1.45, color: AppColors.ink4),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: widget.courseIsPremium && !premium
+                        ? widget.onPremium
+                        : widget.onDownload,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 7),
+                      minimumSize: const Size(0, 34),
+                      textStyle: const TextStyle(
+                          fontSize: 10.5, fontWeight: FontWeight.w700),
+                    ),
+                    icon: Icon(
+                        widget.courseIsPremium && !premium
+                            ? Icons.workspace_premium_outlined
+                            : Icons.download,
+                        size: 13),
+                    label: Text(widget.courseIsPremium && !premium
+                        ? 'Unlock Premium'
+                        : 'Download course'),
+                  ),
+                ],
+              ),
             ),
+          ],
+          if (_open) ...[
+            if (unitType == 'file') ...[
+              const SizedBox(height: 10),
+              for (final raw in units)
+                _unitRow(Map<String, dynamic>.from(raw as Map), locked),
+            ],
+            const SizedBox(height: 12),
+            const Divider(height: 1, color: AppColors.border),
+            const SizedBox(height: 11),
+            if (cert != null)
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Certificate of completion  ${cert['serial'] ?? ''}',
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w700)),
+                  OutlinedButton(
+                    onPressed: () =>
+                        Navigator.pushNamed(context, '/certificates'),
+                    child: const Text('View & verify'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => _openUrl((cert['pdfUrl'] as String?) ??
+                        '$_webApp/api/certificates/${cert['serial']}/pdf'),
+                    child: const Text('Download PDF'),
+                  ),
+                ],
+              )
+            else if (total > 0 && completed == total)
+              premium
+                  ? Row(
+                      children: [
+                        Expanded(
+                          child: Text('Every $unitLabel is done.',
+                              style: const TextStyle(fontSize: 12)),
+                        ),
+                        FilledButton(
+                          onPressed: _issuing
+                              ? null
+                              : () async {
+                                  setState(() => _issuing = true);
+                                  await widget.onIssue();
+                                  if (mounted) setState(() => _issuing = false);
+                                },
+                          child: Text(
+                              _issuing ? 'Issuing…' : 'Get my certificate'),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Every $unitLabel is done. Certificates are part of Premium.',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                          onPressed: () =>
+                              Navigator.pushNamed(context, '/premium'),
+                          child: const Text('Unlock certificates'),
+                        ),
+                      ],
+                    )
+            else
+              Text(
+                'Mark every $unitLabel complete to earn a certificate. Tracking is free; issuing it is part of Premium.',
+                style: const TextStyle(
+                    fontSize: 11, height: 1.5, color: AppColors.dim),
+              ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _unitRow(Map<String, dynamic> u) {
+  Widget _unitRow(Map<String, dynamic> u, bool locked) {
     final done = u['completed'] == true;
+    final blocked = !done && locked;
     final title = (u['title'] as String?) ?? 'Module';
     final section = (u['sectionTitle'] as String?) ?? '';
     final size = (u['sizeMb'] as num?)?.toDouble();
     final sub = [
       if (section.isNotEmpty) section,
       if (size != null) _bytesLabel(size),
-      done ? 'Completed' : 'Mark when you have the file',
+      done
+          ? 'Completed'
+          : blocked
+              ? 'Download first'
+              : 'Mark when you have the file',
     ].join(' · ');
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: marking ? null : () => onToggle('${u['id']}', done),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        child: Row(
-          children: [
-            Icon(
-              done ? Icons.check_circle : Icons.radio_button_unchecked,
-              size: 19,
-              color: done ? AppColors.accent : AppColors.dim,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5)),
-                  Text(sub,
-                      style: const TextStyle(
-                          fontSize: 10.5, color: AppColors.dim)),
-                ],
+      onTap: widget.marking || blocked
+          ? null
+          : () => widget.onToggle('${u['id']}', done),
+      child: Opacity(
+        opacity: blocked ? .6 : 1,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Row(
+            children: [
+              Icon(
+                done ? Icons.check_circle : Icons.radio_button_unchecked,
+                size: 19,
+                color: done ? AppColors.accent : AppColors.dim,
               ),
-            ),
-            Text(
-              marking
-                  ? 'Saving…'
-                  : done
-                      ? 'Undo'
-                      : 'Mark',
-              style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.accent),
-            ),
-          ],
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12.5)),
+                    Text(sub,
+                        style: const TextStyle(
+                            fontSize: 10.5, color: AppColors.dim)),
+                  ],
+                ),
+              ),
+              if (blocked)
+                const Icon(Icons.lock_outline, size: 13, color: AppColors.dim)
+              else
+                Text(
+                  widget.marking
+                      ? 'Saving…'
+                      : done
+                          ? 'Undo'
+                          : 'Mark',
+                  style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.accent),
+                ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _ProgressRing extends StatelessWidget {
+  const _ProgressRing({required this.pct});
+  final double pct;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 58,
+      height: 58,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          SizedBox(
+            width: 58,
+            height: 58,
+            child: CircularProgressIndicator(
+              value: (pct / 100).clamp(0, 1),
+              strokeWidth: 5,
+              backgroundColor: AppColors.surfaceRaised,
+              valueColor: const AlwaysStoppedAnimation<Color>(AppColors.accent),
+            ),
+          ),
+          Text('${pct.toStringAsFixed(0)}%',
+              style:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w900)),
+        ],
       ),
     );
   }

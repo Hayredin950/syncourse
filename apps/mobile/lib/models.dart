@@ -137,7 +137,7 @@ class Note {
 class LessonFile {
   final String id, label, format;
   final double sizeMb;
-  final String? codec;
+  final String? codec, audio;
   final bool hasSubtitles, isBest;
   LessonFile.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String,
@@ -145,6 +145,7 @@ class LessonFile {
         format = j['format'] as String? ?? 'mp4',
         sizeMb = (j['sizeMb'] as num?)?.toDouble() ?? 0,
         codec = j['codec'] as String?,
+        audio = j['audio'] as String?,
         hasSubtitles = j['hasSubtitles'] as bool? ?? false,
         isBest = j['isBest'] as bool? ?? false;
 }
@@ -163,23 +164,111 @@ class LecturerLite {
 
 class Review {
   final String id, userName;
-  final String? userAvatar, body;
+  final String? username, userAvatar, body, parentId;
   final int rating, replyCount, upvotes;
-  final bool isStaff, mine, upvoted;
+  final bool isStaff, mine, upvoted, containsSpoilers;
   final DateTime createdAt;
+  final DateTime? editedAt;
+  final List<Review> replies;
   Review.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String,
         userName = j['userName'] as String? ?? 'Learner',
+        username = j['username'] as String?,
         userAvatar = j['userAvatar'] as String?,
         body = j['body'] as String?,
+        parentId = j['parentId'] as String?,
         rating = (j['rating'] as num?)?.toInt() ?? 0,
         replyCount = (j['replyCount'] as num?)?.toInt() ?? 0,
         upvotes = (j['upvotes'] as num?)?.toInt() ?? 0,
         isStaff = j['isStaff'] as bool? ?? false,
         mine = j['mine'] as bool? ?? false,
         upvoted = j['upvoted'] as bool? ?? false,
+        containsSpoilers = j['containsSpoilers'] as bool? ?? false,
         createdAt = DateTime.tryParse(j['createdAt'] as String? ?? '') ??
-            DateTime.now();
+            DateTime.now(),
+        editedAt = DateTime.tryParse(j['editedAt'] as String? ?? ''),
+        replies = ((j['replies'] as List?) ?? const [])
+            .map((e) => Review.fromJson(e as Map<String, dynamic>))
+            .toList();
+
+  Review copyWith({
+    String? body,
+    DateTime? editedAt,
+    List<Review>? replies,
+    int? replyCount,
+    int? upvotes,
+    bool? upvoted,
+    bool? containsSpoilers,
+  }) =>
+      Review._(
+        id: id,
+        userName: userName,
+        username: username,
+        userAvatar: userAvatar,
+        body: body ?? this.body,
+        parentId: parentId,
+        rating: rating,
+        replyCount: replyCount ?? this.replyCount,
+        upvotes: upvotes ?? this.upvotes,
+        isStaff: isStaff,
+        mine: mine,
+        upvoted: upvoted ?? this.upvoted,
+        containsSpoilers: containsSpoilers ?? this.containsSpoilers,
+        createdAt: createdAt,
+        editedAt: editedAt ?? this.editedAt,
+        replies: replies ?? this.replies,
+      );
+
+  Review._({
+    required this.id,
+    required this.userName,
+    required this.username,
+    required this.userAvatar,
+    required this.body,
+    required this.parentId,
+    required this.rating,
+    required this.replyCount,
+    required this.upvotes,
+    required this.isStaff,
+    required this.mine,
+    required this.upvoted,
+    required this.containsSpoilers,
+    required this.createdAt,
+    required this.editedAt,
+    required this.replies,
+  });
+}
+
+class ArchiveManifestEntry {
+  final String name, kind;
+  final int size;
+  ArchiveManifestEntry.fromJson(Map<String, dynamic> j)
+      : name = j['name'] as String? ?? '',
+        kind = j['kind'] as String? ?? 'other',
+        size = (j['size'] as num?)?.toInt() ?? 0;
+}
+
+class ArchiveManifest {
+  final int entryCount, totalBytes;
+  final bool truncated;
+  final List<ArchiveManifestEntry> entries;
+  final List<({String label, int count, int bytes})> kinds;
+  ArchiveManifest.fromJson(Map<String, dynamic> j)
+      : entryCount = (j['entryCount'] as num?)?.toInt() ?? 0,
+        totalBytes = (j['totalBytes'] as num?)?.toInt() ?? 0,
+        truncated = j['truncated'] as bool? ?? false,
+        entries = ((j['entries'] as List?) ?? const [])
+            .map((e) => ArchiveManifestEntry.fromJson(
+                Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        kinds = ((j['kinds'] as List?) ?? const []).map((k) {
+          final m = Map<String, dynamic>.from(k as Map);
+          return (
+            label: m['label'] as String? ?? 'file',
+            count: (m['count'] as num?)?.toInt() ?? 0,
+            bytes: (m['bytes'] as num?)?.toInt() ?? 0,
+          );
+        }).toList();
 }
 
 class TelegramFile {
@@ -187,6 +276,7 @@ class TelegramFile {
   final String? moduleTitle, fileName, chatUsername, caption;
   final int moduleOrder, partIndex;
   final double? fileSizeMb;
+  final ArchiveManifest? manifest;
   TelegramFile.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String,
         moduleTitle = j['moduleTitle'] as String?,
@@ -195,7 +285,11 @@ class TelegramFile {
         caption = j['caption'] as String?,
         moduleOrder = (j['moduleOrder'] as num?)?.toInt() ?? 0,
         partIndex = (j['partIndex'] as num?)?.toInt() ?? 1,
-        fileSizeMb = (j['fileSizeMb'] as num?)?.toDouble();
+        fileSizeMb = (j['fileSizeMb'] as num?)?.toDouble(),
+        manifest = j['manifest'] is Map
+            ? ArchiveManifest.fromJson(
+                Map<String, dynamic>.from(j['manifest'] as Map))
+            : null;
 }
 
 class CourseDetail {
@@ -315,9 +409,19 @@ class LessonAttachment {
         sizeMb = (j['sizeMb'] as num?)?.toDouble() ?? 0;
 }
 
+/// A course-order neighbour returned alongside a lesson, so the app can offer
+/// Previous/Next and autoplay without a second request.
+class LessonNeighbour {
+  final String id, title;
+  LessonNeighbour.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as String? ?? '',
+        title = j['title'] as String? ?? '';
+}
+
 class LessonDetail {
   final String id, title;
   final String? sectionTitle;
+  final LessonNeighbour? nextLesson, previousLesson;
   final List<Note> notes;
   final List<LessonFile> files;
   final List<LessonAttachment> attachments;
@@ -328,6 +432,14 @@ class LessonDetail {
       : id = j['id'] as String,
         title = j['title'] as String,
         sectionTitle = j['sectionTitle'] as String?,
+        nextLesson = j['nextLesson'] is Map
+            ? LessonNeighbour.fromJson(
+                Map<String, dynamic>.from(j['nextLesson'] as Map))
+            : null,
+        previousLesson = j['previousLesson'] is Map
+            ? LessonNeighbour.fromJson(
+                Map<String, dynamic>.from(j['previousLesson'] as Map))
+            : null,
         notes = ((j['notes'] as List?) ?? [])
             .map((e) => Note.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -800,6 +912,7 @@ class HomeFeed {
   final List<HomeRail> rails;
   final List<CategoryRow> categories;
   final List<LecturerRow> lecturers;
+  final List<OrganizationRow> organizations;
   final List<LearningPathRow> featuredPaths;
   final List<Map<String, dynamic>> bestOf;
   HomeFeed({
@@ -809,6 +922,7 @@ class HomeFeed {
     required this.rails,
     this.categories = const [],
     this.lecturers = const [],
+    this.organizations = const [],
     this.featuredPaths = const [],
     this.bestOf = const [],
   });
@@ -849,6 +963,9 @@ class HomeFeed {
       lecturers: ((j['lecturers'] as List?) ?? [])
           .map((e) => LecturerRow.fromJson(e as Map<String, dynamic>))
           .toList(),
+      organizations: ((j['organizations'] as List?) ?? [])
+          .map((e) => OrganizationRow.fromJson(e as Map<String, dynamic>))
+          .toList(),
       featuredPaths: ((j['featuredPaths'] as List?) ?? [])
           .map((e) => LearningPathRow.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -861,10 +978,12 @@ class HomeFeed {
 
 class MyLearningItem {
   final String id, title, slug;
-  final String? thumbnailUrl, level;
+  final String? thumbnailUrl, level, description;
   final bool isPremium;
   final int lessonCount;
   final double durationMin;
+  final double ratingAvg;
+  final int ratingCount;
   final DateTime? savedAt, likedAt, downloadedAt, addedAt;
   MyLearningItem.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String,
@@ -872,9 +991,12 @@ class MyLearningItem {
         slug = j['slug'] as String,
         thumbnailUrl = j['thumbnailUrl'] as String?,
         level = j['level'] as String?,
+        description = j['description'] as String?,
         isPremium = j['isPremium'] as bool? ?? false,
         lessonCount = (j['lessonCount'] as num?)?.toInt() ?? 0,
         durationMin = (j['durationMin'] as num?)?.toDouble() ?? 0,
+        ratingAvg = (j['ratingAvg'] as num?)?.toDouble() ?? 0,
+        ratingCount = (j['ratingCount'] as num?)?.toInt() ?? 0,
         savedAt = DateTime.tryParse(j['savedAt'] as String? ?? ''),
         likedAt = DateTime.tryParse(j['likedAt'] as String? ?? ''),
         downloadedAt = DateTime.tryParse(j['downloadedAt'] as String? ?? ''),
@@ -967,11 +1089,12 @@ class ActivityItem {
 
 class ActivityFeedItem {
   final String id, type, userName, createdAt;
-  final String? body, courseTitle, courseSlug, courseThumbnailUrl;
+  final String? username, body, courseTitle, courseSlug, courseThumbnailUrl;
   ActivityFeedItem.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String? ?? '',
         type = j['type'] as String? ?? 'download',
         userName = j['userName'] as String? ?? '',
+        username = j['username'] as String?,
         createdAt = j['createdAt'] as String? ?? '',
         body = j['body'] as String?,
         courseTitle = (j['course'] as Map?)?['title'] as String?,
@@ -1069,6 +1192,7 @@ class CategoryNode {
         courseCount = (j['courseCount'] as num?)?.toInt() ?? 0,
         resourceCount = (j['resourceCount'] as num?)?.toInt() ?? 0,
         children = ((j['children'] as List?) ?? [])
-            .map((e) => CategoryNode.fromJson(Map<String, dynamic>.from(e as Map)))
+            .map((e) =>
+                CategoryNode.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
 }

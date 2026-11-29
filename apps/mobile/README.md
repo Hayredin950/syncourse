@@ -18,9 +18,19 @@ flutter create --org et.syncourse --project-name syncourse .
 # 2. install dependencies
 flutter pub get
 
-# 3. run it against a local API
+# 3. patch the generated manifests (INTERNET, microphone for voice search,
+#    deep links, window titles). The release workflow runs this too.
+dart tool/prepare_platforms.dart
+
+# 4. run it against a local API
 flutter run --dart-define=API_URL=http://localhost:4000
 ```
+
+Voice search uses the platform recogniser (`speech_to_text`): Android and iOS
+get a permission prompt on first use, and platforms without one (Linux desktop)
+show a short "unavailable" note instead of a dead button. The manifest patches
+in step 3 are what grant the microphone on Android and add the Apple purpose
+strings.
 
 Release builds default to `https://syncourse-api.vercel.app`; pass
 `--dart-define=API_URL=…` to point a build somewhere else.
@@ -39,6 +49,33 @@ Every tagged `v*` push, and manual runs of the **Build apps** workflow, publish
 `syncourse-linux-x64.tar.gz` and `syncourse-macos-arm64.dmg` to GitHub
 Releases. `/download` links to those assets through `releases/latest`, so they
 never need a redeploy.
+
+## In-app updates
+
+The publish job also writes `version.json` beside the assets:
+
+```json
+{ "version": "0.4.1", "build": 14, "tag": "app-latest",
+  "apk": "syncourse-android.apk", "sha256": "…", "notes": "…" }
+```
+
+On launch the app reads
+`https://github.com/Hayredin950/syncourse-downloads/releases/latest/download/version.json`
+and compares it with its own `PackageInfo`. A newer build shows a dialog once
+per app run (Later is optional and it returns next launch), plus a banner on
+Home and a row in **Me → Settings → App update**. Tapping Update downloads the
+APK in the app, verifies its SHA-256, and hands it to the Android system
+installer, which installs over the current build and keeps the reader signed in
+with their library intact. Desktop builds open the releases page instead,
+because a running app cannot replace itself.
+
+Two things make this work, so keep them true:
+
+- **Bump `version:` in `pubspec.yaml`** for every release you want noticed.
+  The manifest and the APK's `versionCode` both come from that line.
+- **Keep the signing key stable.** Android only installs an update signed with
+  the same key as the installed app; the workflow re-signs with
+  `ANDROID_KEYSTORE_BASE64` from repository secrets.
 
 ## What's implemented
 

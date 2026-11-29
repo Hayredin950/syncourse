@@ -190,10 +190,37 @@ jobs:
       # step-level `if` expression.
       DOWNLOADS_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # The installed app checks this manifest to decide whether an update
+      # exists, then downloads the APK beside it. It must describe the APK that
+      # is actually published, so version/build come from pubspec.yaml — bump
+      # `version:` in apps/mobile/pubspec.yaml for every release you want the
+      # app to notice.
+      - name: Write update manifest
+        run: |
+          set -euo pipefail
+          LINE=$(grep -m1 '^version:' apps/mobile/pubspec.yaml | awk '{print $2}')
+          VERSION=${LINE%%+*}
+          BUILD=${LINE##*+}
+          [ "$BUILD" = "$LINE" ] && BUILD=0
+          SHA=$(sha256sum dist/syncourse-android.apk | awk '{print $1}')
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || 'app-latest' }}"
+          NOTES=$(git log -1 --pretty=%s | sed 's/"/\\"/g')
+          cat > dist/version.json <<JSON
+          {
+            "version": "$VERSION",
+            "build": $BUILD,
+            "tag": "$TAG",
+            "apk": "syncourse-android.apk",
+            "sha256": "$SHA",
+            "notes": "$NOTES"
+          }
+          JSON
+          cat dist/version.json
       - name: List assets
         run: ls -lh dist
       - uses: softprops/action-gh-release@v2

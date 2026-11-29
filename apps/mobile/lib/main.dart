@@ -17,6 +17,7 @@ import 'screens/download_screen.dart';
 import 'screens/entity_screens.dart';
 import 'screens/home_screen.dart';
 import 'screens/lesson_screen.dart';
+import 'screens/legal_screen.dart';
 import 'screens/list_detail_screen.dart';
 import 'screens/lists_screen.dart';
 import 'screens/my_learning_screen.dart';
@@ -27,13 +28,16 @@ import 'screens/onboarding_screen.dart';
 import 'screens/path_screens.dart';
 import 'screens/premium_screen.dart';
 import 'screens/profile_screen.dart';
+import 'screens/public_profile_screen.dart';
 import 'screens/recommendations_screen.dart';
 import 'screens/resource_screens.dart';
 import 'screens/search_screen.dart';
 import 'screens/shelf_screens.dart';
 import 'screens/updates_screen.dart';
 import 'theme.dart';
+import 'updater.dart';
 import 'widgets/desktop_shell.dart';
+import 'widgets/update_notice.dart';
 
 void main() {
   runApp(const SynCourseApp());
@@ -54,6 +58,9 @@ class _SynCourseAppState extends State<SynCourseApp> {
   int _tab = 0;
   UserProfile? _user;
   bool _onboardingShown = false;
+  bool _legalChecked = false;
+  bool _shellReady = false;
+  bool _updatePrompted = false;
 
   @override
   void initState() {
@@ -62,6 +69,11 @@ class _SynCourseAppState extends State<SynCourseApp> {
     // `syncourse://auth?token=…`. Catch that link, store the session and return
     // to the shell. Only Android and iOS have a registered handler today.
     if (Platform.isAndroid || Platform.isIOS) _listenForLinks();
+    // The update check runs in the background from the first frame. Its result
+    // surfaces as a launch dialog once, then as the Home banner and the row in
+    // Me → Settings until the reader actually installs it.
+    AppUpdater.instance.addListener(_onUpdateChanged);
+    unawaited(AppUpdater.instance.init());
     _loadMe();
   }
 
@@ -81,9 +93,55 @@ class _SynCourseAppState extends State<SynCourseApp> {
           await _navigator.currentState?.pushNamed('/onboarding');
           if (mounted) _loadMe();
         });
+      } else {
+        _shellReady = true;
+        // The update prompt is the one that matters when both are due: show it
+        // first, then the legal nudge once the dialog is gone.
+        _maybePromptUpdate().whenComplete(_maybePromptLegal);
       }
     } catch (_) {
       if (mounted) setState(() => _user = null);
+      // Signed out is still a shell worth updating.
+      _shellReady = true;
+      _maybePromptUpdate();
+    }
+  }
+
+  /// Modern-app behaviour: if a newer build exists, ask once per launch. The
+  /// dialog is optional — "Later" closes it for this run only, and it comes
+  /// back the next time the app opens until the update is taken.
+  void _onUpdateChanged() {
+    if (AppUpdater.instance.hasUpdate) _maybePromptUpdate();
+  }
+
+  Future<void> _maybePromptUpdate() async {
+    if (_updatePrompted || !_shellReady) return;
+    if (!AppUpdater.instance.hasUpdate) return;
+    final navContext = _navigator.currentContext;
+    if (navContext == null) return;
+    _updatePrompted = true;
+    await showUpdateDialog(navContext);
+  }
+
+  /// The web's `LegalConsent`, once per app run. A failure is silent: the
+  /// prompt is a nudge, never a gate.
+  Future<void> _maybePromptLegal() async {
+    if (_legalChecked) return;
+    _legalChecked = true;
+    try {
+      final status = await Api.legalStatus();
+      final pending = ((status['pending'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (pending.isEmpty || !mounted) return;
+      final navContext = _navigator.currentContext;
+      if (navContext == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showLegalConsentSheet(navContext, pending);
+      });
+    } catch (_) {
+      /* Silent by design. */
     }
   }
 
@@ -133,6 +191,7 @@ class _SynCourseAppState extends State<SynCourseApp> {
 
   @override
   void dispose() {
+    AppUpdater.instance.removeListener(_onUpdateChanged);
     _links?.cancel();
     super.dispose();
   }
@@ -154,39 +213,53 @@ class _SynCourseAppState extends State<SynCourseApp> {
         // The web keeps its TopNav and footer around every route, so the
         // desktop frame sits outside the Navigator rather than inside the home
         // tab. Pushed pages therefore keep the same chrome.
-        return ColoredBox(
+        // `Material` is not just a surface here: it also installs the
+        // DefaultTextStyle the chrome relies on. Without it, every Text in the
+        // top bar and footer falls back to Flutter's error style (yellow
+        // underline), and hovering an InkWell throws in Material.of because
+        // there is no ancestor to paint the ripple on.
+        return Material(
           color: AppColors.bg,
-          child: Column(
-            children: [
-              DesktopTopBar(
-                tab: _tab,
-                user: _user,
-                onTab: _goTab,
-                onCircles: () => _push('/circles'),
-                onPremium: () => _push('/premium'),
-                onSignIn: () {
-                  _push('/auth').then((_) => _loadMe());
-                },
-                onDownload: () => _push('/download'),
-                onSearch: (q) => _push('/search', {'q': q}),
-                onBrowseType: (type) => _push('/browse', {'type': type}),
-                onResources: () => _push('/resources'),
-              ),
-              Expanded(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: kPageMaxWidth),
-                    child: child,
+          // The web's `.site-shell`: one warm light source above the page so
+          // the near-black never reads as a flat void.
+          child: DecoratedBox(
+            decoration: const BoxDecoration(gradient: AppGradients.shell),
+            child: Column(
+              children: [
+                DesktopTopBar(
+                  tab: _tab,
+                  user: _user,
+                  onTab: _goTab,
+                  onCircles: () => _push('/circles'),
+                  onPremium: () => _push('/premium'),
+                  onSignIn: () {
+                    _push('/auth').then((_) => _loadMe());
+                  },
+                  onDownload: () => _push('/download'),
+                  onSearch: (q) => _push('/search', {'q': q}),
+                  onBrowseType: (type) => _push('/browse', {'type': type}),
+                  onResources: () => _push('/resources'),
+                  onEthiopian: () => _push('/ethiopian'),
+                  onBooks: () => _push('/books'),
+                  onNotifications: () => _push('/notifications'),
+                  onAdmin: () => _openWeb('https://syncourse.pages.dev/admin'),
+                ),
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints:
+                          const BoxConstraints(maxWidth: kPageMaxWidth),
+                      child: child,
+                    ),
                   ),
                 ),
-              ),
-              DesktopFooter(
-                onDownload: () => _push('/download'),
-                onOpenWeb: () => _openWeb('https://syncourse.pages.dev'),
-                onLegal: (slug) =>
-                    _openWeb('https://syncourse.pages.dev/legal/$slug'),
-              ),
-            ],
+                DesktopFooter(
+                  onDownload: () => _push('/download'),
+                  onOpenWeb: () => _openWeb('https://syncourse.pages.dev'),
+                  onLegal: (slug) => _push('/legal/$slug'),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -292,6 +365,19 @@ class _SynCourseAppState extends State<SynCourseApp> {
             settings: settings,
           );
         }
+        if (name.startsWith('/u/')) {
+          return MaterialPageRoute(
+            builder: (_) =>
+                PublicProfileScreen(username: name.substring('/u/'.length)),
+            settings: settings,
+          );
+        }
+        if (name.startsWith('/legal/')) {
+          return MaterialPageRoute(
+            builder: (_) => LegalScreen(type: name.substring('/legal/'.length)),
+            settings: settings,
+          );
+        }
         return null;
       },
     );
@@ -355,7 +441,9 @@ class ShellState extends State<Shell> {
     // way to the desktop frame in `MaterialApp.builder`.
     if (MediaQuery.sizeOf(context).width >= kDesktopBreakpoint) {
       return Scaffold(
-        backgroundColor: AppColors.bg,
+        // Transparent so the shell's radial glow (`.site-shell`) shows through
+        // instead of being covered by a flat near-black slab.
+        backgroundColor: Colors.transparent,
         body: IndexedStack(index: _index, children: _pages),
       );
     }

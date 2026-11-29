@@ -19,6 +19,8 @@ void main() {
   _patchAndroidManifest();
   _patchAndroidDeepLinks();
   _patchIosDeepLinks();
+  _patchIosSpeechUsage();
+  _patchMacosSpeechUsage();
   _patchWindowsTitle();
   _patchLinuxTitles();
   _patchMacosDisplayName();
@@ -47,6 +49,42 @@ void _patchAndroidManifest() {
     stdout.writeln(xml == before
         ? 'Could not find <application> in the Android manifest.'
         : 'Added INTERNET permission to AndroidManifest.xml');
+  }
+
+  // Voice search (the mic beside the search box) needs the microphone, and
+  // Android 11+ hides the recogniser unless the package declares it here.
+  const micPermission =
+      '<uses-permission android:name="android.permission.RECORD_AUDIO"/>';
+  if (!xml.contains('android.permission.RECORD_AUDIO')) {
+    xml = xml.replaceFirst(
+      '<application',
+      '$micPermission\n\n    <application',
+    );
+    stdout.writeln('Added RECORD_AUDIO permission to AndroidManifest.xml');
+  }
+  if (!xml.contains('android.speech.RecognitionService')) {
+    const queries = '''    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
+''';
+    xml = xml.replaceFirst('<application', '$queries    <application');
+    stdout.writeln('Declared the speech recogniser query on Android.');
+  }
+
+  // In-app updates hand the downloaded APK to the system installer. Android 8+
+  // refuses that hand-off unless the app declares the install-packages
+  // permission; the reader still confirms in the system sheet.
+  const installPermission =
+      '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>';
+  if (!xml.contains('android.permission.REQUEST_INSTALL_PACKAGES')) {
+    xml = xml.replaceFirst(
+      '<application',
+      '$installPermission\n\n    <application',
+    );
+    stdout.writeln('Added REQUEST_INSTALL_PACKAGES to AndroidManifest.xml');
   }
 
   // `flutter create --project-name syncourse` writes android:label="syncourse".
@@ -103,6 +141,66 @@ void _patchIosDeepLinks() {
   if (patched == xml) return;
   plist.writeAsStringSync(patched);
   stdout.writeln('Registered the syncourse:// deep link on iOS.');
+}
+
+/// Voice search reads the microphone and, on Apple platforms, uses the system
+/// speech recogniser. Both need a purpose string in Info.plist or the app is
+/// terminated the moment the mic button is tapped.
+void _patchIosSpeechUsage() {
+  final plist = File('ios/Runner/Info.plist');
+  if (!plist.existsSync()) return;
+  var xml = plist.readAsStringSync();
+  final before = xml;
+  const entries = '''	<key>NSMicrophoneUsageDescription</key>
+	<string>Syncourse uses the microphone only when you tap the mic to search by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Syncourse turns your spoken search into text on your device.</string>
+''';
+  if (!xml.contains('NSMicrophoneUsageDescription')) {
+    xml = xml.replaceFirst(
+        RegExp(r'</dict>\s*</plist>'), '$entries</dict>\n</plist>');
+  }
+  if (xml != before) {
+    plist.writeAsStringSync(xml);
+    stdout.writeln('Added speech purpose strings to iOS Info.plist.');
+  }
+}
+
+/// macOS additionally gates microphone access behind a hardened-runtime
+/// entitlement, so the usage strings alone are not enough.
+void _patchMacosSpeechUsage() {
+  final plist = File('macos/Runner/Info.plist');
+  if (plist.existsSync()) {
+    var xml = plist.readAsStringSync();
+    final before = xml;
+    const entries = '''	<key>NSMicrophoneUsageDescription</key>
+	<string>Syncourse uses the microphone only when you tap the mic to search by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Syncourse turns your spoken search into text on your device.</string>
+''';
+    if (!xml.contains('NSMicrophoneUsageDescription')) {
+      xml = xml.replaceFirst(
+          RegExp(r'</dict>\s*</plist>'), '$entries</dict>\n</plist>');
+    }
+    if (xml != before) {
+      plist.writeAsStringSync(xml);
+      stdout.writeln('Added speech purpose strings to macOS Info.plist.');
+    }
+  }
+  for (final name in ['DebugProfile.entitlements', 'Release.entitlements']) {
+    final file = File('macos/Runner/$name');
+    if (!file.existsSync()) continue;
+    final xml = file.readAsStringSync();
+    if (xml.contains('com.apple.security.device.audio-input')) continue;
+    final patched = xml.replaceFirst(
+      '</dict>',
+      '\t<key>com.apple.security.device.audio-input</key>\n\t<true/>\n</dict>',
+    );
+    if (patched != xml) {
+      file.writeAsStringSync(patched);
+      stdout.writeln('Allowed microphone access in $name.');
+    }
+  }
 }
 
 void _patchWindowsTitle() {
