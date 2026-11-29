@@ -202,11 +202,11 @@ export class ReviewsService {
         skip,
         take,
         include: {
-          user: { select: { name: true, avatarUrl: true, isStaff: true } },
+          user: { select: { name: true, username: true, avatarUrl: true, isStaff: true } },
           _count: { select: { replies: true } },
           replies: {
             orderBy: { createdAt: 'asc' },
-            include: { user: { select: { name: true, avatarUrl: true, isStaff: true } } },
+            include: { user: { select: { name: true, username: true, avatarUrl: true, isStaff: true } } },
           },
         },
       }),
@@ -234,6 +234,7 @@ export class ReviewsService {
       reviews: rows.map((r) => ({
         id: r.id,
         userName: r.user.name,
+        username: r.user.username,
         userAvatar: r.user.avatarUrl,
         isStaff: r.user.isStaff,
         body: r.body,
@@ -245,14 +246,24 @@ export class ReviewsService {
         upvotes: r.upvotes,
         upvoted: upvotedIds.has(r.id),
         mine: !!userId && r.userId === userId,
+        // Replies carry the same state as the preview in the course detail
+        // payload. Without upvotes/mine a reply loaded on page 2 lost its
+        // Helpful count and its Edit/Delete controls.
         replies: r.replies.map((rep) => ({
           id: rep.id,
           userName: rep.user.name,
+          username: rep.user.username,
           userAvatar: rep.user.avatarUrl,
           isStaff: rep.user.isStaff,
           rating: ratingByUser.get(rep.userId) ?? 0,
           body: rep.body,
+          containsSpoilers: rep.containsSpoilers,
+          editedAt: rep.editedAt,
           createdAt: rep.createdAt,
+          replyCount: 0,
+          upvotes: rep.upvotes,
+          upvoted: upvotedIds.has(rep.id),
+          mine: !!userId && rep.userId === userId,
         })),
       })),
     };

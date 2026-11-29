@@ -1548,7 +1548,14 @@ function ReviewCard({
     <div className="review">
       <div className="review-top">
         <span>
-          <strong>{review.userName}</strong> <span className="muted mono">· {formatDate(review.createdAt)}</span>
+          {review.username ? (
+            <Link href={`/u/${review.username}`} style={{ fontWeight: 700, color: "inherit" }}>
+              {review.userName}
+            </Link>
+          ) : (
+            <strong>{review.userName}</strong>
+          )}{" "}
+          <span className="muted mono">· {formatDate(review.createdAt)}</span>
           {review.isStaff && <span className="badge" style={{ marginLeft: 6 }}>Staff</span>}
         </span>
         <span className="rating">
@@ -1628,7 +1635,13 @@ function ReviewCard({
         >
           <div className="review-top">
             <span>
-              <strong style={{ fontSize: 12 }}>{rep.userName}</strong>{" "}
+              {rep.username ? (
+                <Link href={`/u/${rep.username}`} style={{ fontSize: 12, fontWeight: 700, color: "inherit" }}>
+                  {rep.userName}
+                </Link>
+              ) : (
+                <strong style={{ fontSize: 12 }}>{rep.userName}</strong>
+              )}{" "}
               <span className="muted mono" style={{ fontSize: 10 }}>· {formatDate(rep.createdAt)}</span>
               {rep.isStaff && <span className="badge" style={{ marginLeft: 6 }}>Staff</span>}
             </span>

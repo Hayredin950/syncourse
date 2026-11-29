@@ -44,7 +44,13 @@ function ActivityRow({ item }: { item: ActivityFeed["items"][number] }) {
       </span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 12 }}>
-          <strong>{item.userName}</strong>{" "}
+          {item.username ? (
+            <Link href={`/u/${item.username}`} style={{ fontWeight: 700, color: "inherit" }}>
+              {item.userName}
+            </Link>
+          ) : (
+            <strong>{item.userName}</strong>
+          )}{" "}
           <span className="muted">{ACTIVITY_VERB[item.type] ?? "shared"} </span>
           <Link href={`/courses/${item.course.slug}`} style={{ color: "hsl(var(--primary))", fontWeight: 600 }}>{item.course.title}</Link>
         </div>

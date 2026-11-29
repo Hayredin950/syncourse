@@ -10,6 +10,7 @@ import PublisherPage from "@/components/PublisherPage";
 import CertificatePage from "./certificates/[serial]/page-client";
 import PathDetailPage from "./paths/[id]/page-client";
 import LessonPage from "./courses/[slug]/lessons/[lessonId]/page-client";
+import ProfilePage from "./u/[username]/page-client";
 
 /**
  * Smart 404 — Cloudflare Pages serves this page for ANY unmatched URL.
@@ -33,7 +34,8 @@ type Hit =
   | { kind: "publisher"; slug: string }
   | { kind: "certificate"; slug: string }
   | { kind: "path"; slug: string }
-  | { kind: "lesson"; slug: string; lessonId: string };
+  | { kind: "lesson"; slug: string; lessonId: string }
+  | { kind: "profile"; slug: string };
 
 /** First capture group is the slug. */
 const ROUTES: [RegExp, Hit["kind"]][] = [
@@ -47,6 +49,9 @@ const ROUTES: [RegExp, Hit["kind"]][] = [
   // fallback hit on the exported build.
   [/^\/certificates\/([^/]+)\/?$/, "certificate"],
   [/^\/paths\/([^/]+)\/?$/, "path"],
+  // A reader profile is created after the build, so a shared /u/<handle> is
+  // always a fallback hit on the exported build.
+  [/^\/u\/([^/]+)\/?$/, "profile"],
   // A lesson belongs to a course; the first group is the course slug.
   [/^\/courses\/([^/]+)\/lessons\/([^/]+)\/?$/, "lesson"],
 ];
@@ -129,5 +134,7 @@ export default function NotFound() {
       return <PathDetailPage id={hit.slug} />;
     case "lesson":
       return <LessonPage slug={hit.slug} lessonId={hit.lessonId} />;
+    case "profile":
+      return <ProfilePage slug={hit.slug} />;
   }
 }

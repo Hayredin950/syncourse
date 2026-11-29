@@ -29,6 +29,7 @@ import {
   Share2,
   ShieldCheck,
   Smartphone,
+  UserRound,
   Wrench,
   Zap,
 } from "lucide-react";
@@ -586,10 +587,10 @@ export default function MePage() {
   const tabValues = tabs.map((t) => t.id);
 
   const privacyDefaults: { key: string; label: string; desc: string }[] = [
-    { key: "downloadHistory", label: "Download history", desc: "Courses you've downloaded, shown in the activity feed" },
-    { key: "reviews", label: "Reviews", desc: "Ratings and written reviews, shown in the activity feed" },
-    { key: "watchlist", label: "Saved", desc: "Courses you've saved, shown in the activity feed" },
-    { key: "likes", label: "Likes", desc: "Courses you've liked, shown in the activity feed" },
+    { key: "downloadHistory", label: "Download history", desc: "Courses you've downloaded, on your public page and in the activity feed" },
+    { key: "reviews", label: "Reviews", desc: "Ratings and written reviews, on your public page and in the activity feed" },
+    { key: "watchlist", label: "Saved", desc: "Courses you've saved, on your public page and in the activity feed" },
+    { key: "likes", label: "Likes", desc: "Courses you've liked, on your public page and in the activity feed" },
   ];
 
   return (
@@ -608,6 +609,18 @@ export default function MePage() {
             <button className="profile-action" onClick={onShareProfile} title="Share profile" aria-label="Share profile">
               <Share2 size={14} /> Share
             </button>
+            {/* The privacy switches below are only meaningful if the reader can
+                see the page they control. This is the exact view others get. */}
+            {user.username && (
+              <Link
+                href={`/u/${user.username}`}
+                className="profile-action"
+                title="See your public page"
+                aria-label="See your public page"
+              >
+                <UserRound size={14} /> Public page
+              </Link>
+            )}
             {/* The console used to be a rail at the foot of Settings — behind a
                 tab, below privacy switches, four screens down on a phone. It is
                 the thing staff open most, so it sits with the other identity

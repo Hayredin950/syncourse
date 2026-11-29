@@ -53,6 +53,8 @@ export interface RatingBlock {
 export interface ReviewRow {
   id: string;
   userName: string;
+  /** Handle for `/u/<username>`; absent on older payloads and anonymous rows. */
+  username?: string | null;
   userAvatar: string | null;
   isStaff: boolean;
   rating: number;
@@ -428,6 +430,36 @@ export interface CollectionMembership {
   visibility: "public" | "private";
   itemCount: number;
   contains: boolean;
+}
+
+export interface ProfileCourse {
+  id: string;
+  title: string;
+  slug: string;
+  thumbnailUrl: string | null;
+}
+
+/** The public half of a reader profile — see `UsersService.publicProfile`. */
+export interface PublicProfile {
+  id: string;
+  name: string;
+  username: string;
+  avatarUrl: string | null;
+  memberSince: string;
+  isSelf: boolean;
+  following: boolean;
+  study: {
+    university: string | null;
+    department: string | null;
+    yearOfStudy: number | null;
+  };
+  counts: { followers: number; following: number };
+  sections: {
+    downloads?: { id: string; createdAt: string; course: ProfileCourse }[];
+    reviews?: { id: string; body: string; createdAt: string; rating: number; course: ProfileCourse }[];
+    saved?: { createdAt: string; course: ProfileCourse }[];
+    likes?: { createdAt: string; course: ProfileCourse }[];
+  };
 }
 
 export interface ActivityFeed {

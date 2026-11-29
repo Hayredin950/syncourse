@@ -444,6 +444,156 @@ export class UsersService {
     return rows.map((r) => ({ id: r.followee.id, name: r.followee.name, username: r.followee.username, avatarUrl: r.followee.avatarUrl }));
   }
 
+  /**
+   * A profile as another reader sees it.
+   *
+   * The switches on /me (download history, reviews, saved, likes) were only
+   * honoured inside the Circles feed, so "Only me" did not stop anything from
+   * being visible on a real profile page. Each section is filtered here, before
+   * the response is built, and an off section is omitted entirely rather than
+   * returned as an empty list.
+   *
+   * `friends` means either direction of a follow — the same audience the
+   * Circles feed uses — and a signed-out visitor is never a friend.
+   */
+  async publicProfile(username: string, viewerId?: string) {
+    const handle = String(username ?? '')
+      .trim()
+      .replace(/^@/, '')
+      .toLowerCase();
+    if (!handle) throw new NotFoundException('Profile not found');
+
+    const user = await this.prisma.user.findFirst({
+      // Handles are stored as typed; a profile link should not depend on the
+      // case someone used in the address bar.
+      where: { username: { equals: handle, mode: 'insensitive' } },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        avatarUrl: true,
+        createdAt: true,
+        privacy: true,
+        university: true,
+        department: true,
+        yearOfStudy: true,
+      },
+    });
+    if (!user) throw new NotFoundException('Profile not found');
+
+    const privacy = (user.privacy ?? {}) as Record<string, string>;
+    let friend = viewerId === user.id;
+    if (viewerId && !friend) {
+      const link = await this.prisma.follow.findFirst({
+        where: {
+          OR: [
+            { followerId: viewerId, followeeId: user.id },
+            { followerId: user.id, followeeId: viewerId },
+          ],
+        },
+        select: { followerId: true },
+      });
+      friend = !!link;
+    }
+    const allowed = (key: string) => {
+      const audience = privacy[key] ?? 'everyone';
+      if (audience === 'everyone') return true;
+      if (audience === 'nobody') return false;
+      return friend;
+    };
+
+    const showDownloads = allowed('downloadHistory');
+    const showReviews = allowed('reviews');
+    const showSaved = allowed('watchlist');
+    const showLikes = allowed('likes');
+
+    const course = { select: { id: true, title: true, slug: true, thumbnailUrl: true } } as const;
+
+    const [followers, following, downloads, reviews, saved, likes, viewerFollow] = await Promise.all([
+      this.prisma.follow.count({ where: { followeeId: user.id } }),
+      this.prisma.follow.count({ where: { followerId: user.id } }),
+      showDownloads
+        ? this.prisma.downloadEvent.findMany({
+            where: { userId: user.id, course: { deletedAt: null } },
+            orderBy: { createdAt: 'desc' },
+            distinct: ['courseId'],
+            take: 12,
+            select: { id: true, createdAt: true, course },
+          })
+        : Promise.resolve([]),
+      showReviews
+        ? this.prisma.review.findMany({
+            where: { userId: user.id, parentId: null, course: { deletedAt: null } },
+            orderBy: { createdAt: 'desc' },
+            take: 12,
+            select: { id: true, body: true, createdAt: true, course },
+          })
+        : Promise.resolve([]),
+      showSaved
+        ? this.prisma.savedCourse.findMany({
+            where: { userId: user.id, course: { deletedAt: null } },
+            orderBy: { createdAt: 'desc' },
+            take: 12,
+            select: { createdAt: true, course },
+          })
+        : Promise.resolve([]),
+      showLikes
+        ? this.prisma.likedCourse.findMany({
+            where: { userId: user.id, course: { deletedAt: null } },
+            orderBy: { createdAt: 'desc' },
+            take: 12,
+            select: { createdAt: true, course },
+          })
+        : Promise.resolve([]),
+      // Directional, unlike `friend` above: the button says "Follow", not
+      // "You know each other". A signed-out visitor is never following.
+      viewerId && viewerId !== user.id
+        ? this.prisma.follow.findUnique({
+            where: { followerId_followeeId: { followerId: viewerId, followeeId: user.id } },
+            select: { followerId: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const reviewRatings =
+      showReviews && reviews.length
+        ? await this.prisma.rating.findMany({
+            where: { userId: user.id, courseId: { in: reviews.map((r) => r.course.id) } },
+            select: { courseId: true, stars: true },
+          })
+        : [];
+    const starsByCourse = new Map(reviewRatings.map((r) => [r.courseId, r.stars]));
+
+    return {
+      id: user.id,
+      name: user.name,
+      username: user.username,
+      avatarUrl: user.avatarUrl,
+      memberSince: user.createdAt,
+      isSelf: viewerId === user.id,
+      following: !!viewerFollow,
+      study: {
+        university: user.university,
+        department: user.department,
+        yearOfStudy: user.yearOfStudy,
+      },
+      counts: { followers, following },
+      sections: {
+        ...(showDownloads ? { downloads } : {}),
+        ...(showReviews
+          ? {
+              reviews: reviews.map((r) => ({
+                ...r,
+                rating: starsByCourse.get(r.course.id) ?? 0,
+              })),
+            }
+          : {}),
+        ...(showSaved ? { saved } : {}),
+        ...(showLikes ? { likes } : {}),
+      },
+    };
+  }
+
   async terminateSession(userId: string, sessionId: string) {
     await this.prisma.session.updateMany({
       where: { id: sessionId, userId },

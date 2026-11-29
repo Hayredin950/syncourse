@@ -424,12 +424,12 @@ export class CatalogService {
         // the preview with an identical first page instead of dropping two rows.
         take: 10,
         include: {
-          user: { select: { name: true, avatarUrl: true, isStaff: true } },
+          user: { select: { name: true, username: true, avatarUrl: true, isStaff: true } },
           _count: { select: { replies: true } },
           // without this the cards show a "1 reply" counter but no reply text
           replies: {
             orderBy: { createdAt: 'asc' },
-            include: { user: { select: { name: true, avatarUrl: true, isStaff: true } } },
+            include: { user: { select: { name: true, username: true, avatarUrl: true, isStaff: true } } },
           },
         },
       }),
@@ -522,6 +522,7 @@ export class CatalogService {
       reviews: reviewRows.map((r) => ({
         id: r.id,
         userName: r.user.name,
+        username: r.user.username,
         userAvatar: r.user.avatarUrl,
         rating: ratingByUser.get(r.userId) ?? 0,
         body: r.body,
@@ -538,6 +539,7 @@ export class CatalogService {
         replies: r.replies.map((rep) => ({
           id: rep.id,
           userName: rep.user.name,
+          username: rep.user.username,
           userAvatar: rep.user.avatarUrl,
           isStaff: rep.user.isStaff,
           rating: ratingByUser.get(rep.userId) ?? 0,

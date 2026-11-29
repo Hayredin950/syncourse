@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CurrentUser } from '../common/current-user.decorator';
+import { Public } from '../common/public.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { IsArray, IsInt, IsOptional, IsString } from 'class-validator';
 
@@ -72,6 +73,19 @@ export class UsersController {
   @Get('me')
   me(@CurrentUser() user: AuthUser) {
     return this.users.profile(user.id);
+  }
+
+  /**
+   * The public half of a profile, used by /u/<handle>.
+   *
+   * Every section is filtered by the owner's privacy switches before it leaves
+   * the API; an off section is omitted, not returned empty. Nothing private
+   * (email, plan, Telegram ids, sessions) is ever in this payload.
+   */
+  @Public()
+  @Get('u/:username')
+  publicProfile(@Param('username') username: string, @CurrentUser() user?: AuthUser) {
+    return this.users.publicProfile(username, user?.id);
   }
 
   @Patch('me')
