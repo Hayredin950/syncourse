@@ -77,6 +77,7 @@ jobs:
             --ks-key-alias "$KEY_ALIAS" \
             --ks-pass "pass:$KEYSTORE_PASSWORD" \
             --key-pass "pass:$KEY_PASSWORD" \
+            --v4-signing-enabled false \
             --out "$GITHUB_WORKSPACE/dist/syncourse-android.apk" \
             "$RUNNER_TEMP/syncourse-aligned.apk"
           "$APKSIGNER" verify --verbose "$GITHUB_WORKSPACE/dist/syncourse-android.apk" | head -5
