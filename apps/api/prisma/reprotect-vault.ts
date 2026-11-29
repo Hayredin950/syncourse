@@ -193,8 +193,19 @@ async function main() {
   if (!vault) throw new Error('No reachable vault chat: set TELEGRAM_VAULT_CHAT_ID or TELEGRAM_ADMIN_IDS');
   const limit = Math.max(1, Math.min(500, Number(arg('limit', '200')) || 200));
 
+  // Only rows that are not already in the target vault. Moving a copy updates
+  // `vaultedAt`, so ordering by it alone would re-select the same newest batch
+  // on every run and never reach the rest of the backlog.
+  const notInVault = {
+    vaultFileId: { not: null },
+    OR: [
+      { vaultChatId: null },
+      { vaultChatId: { not: BigInt(vault) } },
+    ],
+  };
+
   const courses = await prisma.telegramCourseLink.findMany({
-    where: { vaultFileId: { not: null } },
+    where: notInVault,
     orderBy: { vaultedAt: 'desc' },
     take: limit,
     select: {
@@ -210,7 +221,7 @@ async function main() {
   const resources =
     remaining > 0
       ? await prisma.resourceMedia.findMany({
-          where: { vaultFileId: { not: null } },
+          where: notInVault,
           orderBy: { vaultedAt: 'desc' },
           take: remaining,
           select: {
