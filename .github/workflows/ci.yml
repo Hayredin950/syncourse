@@ -56,6 +56,7 @@ jobs:
           npm run test:parser -w apps/api
           npm run test:assistant-unit -w apps/api
           npm run test:bot-format -w apps/api
+          npm run test:vault-plan -w apps/api
           npm run test:premium-expiry -w apps/api
           npm run test:admin-audit -w apps/api
           npm run test:qr -w apps/api

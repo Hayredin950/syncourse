@@ -1,0 +1,51 @@
+name: vault-reorganize
+
+# Re-file copies that are already inside the private forum. The first forum
+# copies were placed with the old category-only mapping, so uncategorised
+# courses (ethical hacking, RAG, AutoCAD, SOLIDWORKS) all landed in Unsorted.
+# Telegram cannot move a message between topics, so this sends the same
+# `file_id` to the correct shelf and deletes the old message.
+#
+# Safe to re-run; it always replaces the current copy with a copy in the
+# expected topic.
+#
+# Required repository secrets: DATABASE_URL, TELEGRAM_BOT_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only print where each copy would go'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vault-reorganize
+  cancel-in-progress: false
+
+jobs:
+  reorganize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Re-file forum copies
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          npx tsx apps/api/prisma/vault-reorganize.ts \
+            ${{ inputs.dry_run == 'true' && '--dry-run' || '' }}

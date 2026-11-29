@@ -46,6 +46,8 @@ interface StoredRef {
   chatId: number;
   messageId: number;
   fileId: string;
+  /** Forum topic the copy was filed under; absent for General. */
+  threadId?: number;
 }
 
 export interface GuardRunResult {
@@ -134,11 +136,15 @@ export class ContentGuardService {
           },
         },
       });
+      const course = await this.prisma.course.findUnique({
+        where: { id: courseId },
+        select: { title: true },
+      });
       const slugs = rows.flatMap((row) => [
         row.category.slug,
         row.category.parent?.slug,
       ]);
-      return vaultThreadId(vaultTopicForSlugs(slugs));
+      return vaultThreadId(vaultTopicForSlugs(slugs, course?.title));
     } catch (err) {
       this.logger.warn(`vault topic lookup failed: ${(err as Error).message}`);
       return undefined;
@@ -153,13 +159,17 @@ export class ContentGuardService {
       const row = await this.prisma.resource.findUnique({
         where: { id: resourceId },
         select: {
+          title: true,
           category: {
             select: { slug: true, parent: { select: { slug: true } } },
           },
         },
       });
       return vaultThreadId(
-        vaultTopicForSlugs([row?.category?.slug, row?.category?.parent?.slug]),
+        vaultTopicForSlugs(
+          [row?.category?.slug, row?.category?.parent?.slug],
+          row?.title,
+        ),
       );
     } catch (err) {
       this.logger.warn(`vault topic lookup failed: ${(err as Error).message}`);
@@ -268,6 +278,7 @@ export class ContentGuardService {
           chatId: vault,
           messageId: json.result.message_id ?? 0,
           fileId: json.result.document.file_id,
+          threadId,
         };
       }
       if (chatId != null && messageId != null) {
@@ -301,6 +312,7 @@ export class ContentGuardService {
           chatId: vault,
           messageId: json.result?.message_id ?? 0,
           fileId: file,
+          threadId,
         };
       }
     } catch (err) {
@@ -345,6 +357,7 @@ export class ContentGuardService {
         chatId: vault,
         messageId: json.result.message_id ?? 0,
         fileId: json.result.document.file_id,
+        threadId,
       };
     } catch (err) {
       this.logger.warn(`clean upload error: ${(err as Error).message}`);
@@ -411,6 +424,7 @@ export class ContentGuardService {
           ? {
               vaultChatId: BigInt(ref.chatId),
               vaultMessageId: BigInt(ref.messageId),
+              vaultThreadId: ref.threadId ?? null,
               vaultFileId: ref.fileId,
               vaultedAt: new Date(),
             }
@@ -450,6 +464,7 @@ export class ContentGuardService {
           ? {
               vaultChatId: BigInt(ref.chatId),
               vaultMessageId: BigInt(ref.messageId),
+              vaultThreadId: ref.threadId ?? null,
               vaultFileId: ref.fileId,
               vaultedAt: new Date(),
             }
@@ -604,6 +619,7 @@ export class ContentGuardService {
         data: {
           vaultChatId: BigInt(ref.chatId),
           vaultMessageId: BigInt(ref.messageId),
+          vaultThreadId: ref.threadId ?? null,
           vaultFileId: ref.fileId,
           vaultedAt: new Date(),
         },
@@ -623,6 +639,7 @@ export class ContentGuardService {
         data: {
           vaultChatId: BigInt(ref.chatId),
           vaultMessageId: BigInt(ref.messageId),
+          vaultThreadId: ref.threadId ?? null,
           vaultFileId: ref.fileId,
           vaultedAt: new Date(),
         },

@@ -31,10 +31,26 @@ function adminIds(): number[] {
 }
 
 async function api(method: string, body: unknown): Promise<Response> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (res.status !== 429) return res;
+    const json = (await res.clone().json()) as {
+      parameters?: { retry_after?: number };
+    };
+    const wait = Math.min(60, Math.max(1, Number(json.parameters?.retry_after) || 5));
+    console.log(`  ${method}: rate limited, waiting ${wait}s`);
+    await new Promise((resolve) => setTimeout(resolve, wait * 1000));
+  }
   return fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
   });
 }
 
@@ -103,6 +119,7 @@ async function replace(candidate: Candidate, vault: number): Promise<'protected'
         data: {
           vaultChatId: BigInt(vault),
           vaultMessageId: BigInt(json.result.message_id ?? 0),
+          vaultThreadId: candidate.threadId ?? null,
           vaultFileId: json.result.document.file_id,
           vaultedAt: new Date(),
         },
@@ -113,6 +130,7 @@ async function replace(candidate: Candidate, vault: number): Promise<'protected'
         data: {
           vaultChatId: BigInt(vault),
           vaultMessageId: BigInt(json.result.message_id ?? 0),
+          vaultThreadId: candidate.threadId ?? null,
           vaultFileId: json.result.document.file_id,
           vaultedAt: new Date(),
         },
@@ -147,6 +165,11 @@ async function courseThreadIds(
       category: { select: { slug: true, parent: { select: { slug: true } } } },
     },
   });
+  const courses = await prisma.course.findMany({
+    where: { id: { in: courseIds } },
+    select: { id: true, title: true },
+  });
+  const titles = new Map(courses.map((course) => [course.id, course.title]));
   const slugs = new Map<string, string[]>();
   for (const row of rows) {
     const list = slugs.get(row.courseId) ?? [];
@@ -155,7 +178,10 @@ async function courseThreadIds(
     slugs.set(row.courseId, list);
   }
   for (const id of courseIds) {
-    out.set(id, vaultThreadId(vaultTopicForSlugs(slugs.get(id) ?? [])));
+    out.set(
+      id,
+      vaultThreadId(vaultTopicForSlugs(slugs.get(id) ?? [], titles.get(id))),
+    );
   }
   return out;
 }
@@ -170,6 +196,7 @@ async function resourceThreadIds(
     where: { id: { in: resourceIds } },
     select: {
       id: true,
+      title: true,
       category: { select: { slug: true, parent: { select: { slug: true } } } },
     },
   });
@@ -177,7 +204,10 @@ async function resourceThreadIds(
     out.set(
       row.id,
       vaultThreadId(
-        vaultTopicForSlugs([row.category?.slug, row.category?.parent?.slug]),
+        vaultTopicForSlugs(
+          [row.category?.slug, row.category?.parent?.slug],
+          row.title,
+        ),
       ),
     );
   }
@@ -272,6 +302,9 @@ async function main() {
     } else if (result === 'failed') {
       failed++;
     }
+    // The Bot API allows roughly twenty messages a minute to one group. A tight
+    // loop moved 27 copies and then had every later call rejected with 429.
+    await new Promise((resolve) => setTimeout(resolve, 3200));
   }
   console.log(`done: ${protectedCount} protected, ${failed} failed, ${candidates.length - protectedCount - failed} skipped`);
 }

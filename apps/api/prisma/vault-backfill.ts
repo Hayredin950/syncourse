@@ -68,6 +68,11 @@ async function courseThreadIds(
       category: { select: { slug: true, parent: { select: { slug: true } } } },
     },
   });
+  const courses = await prisma.course.findMany({
+    where: { id: { in: courseIds } },
+    select: { id: true, title: true },
+  });
+  const titles = new Map(courses.map((course) => [course.id, course.title]));
   const slugs = new Map<string, string[]>();
   for (const row of rows) {
     const list = slugs.get(row.courseId) ?? [];
@@ -76,7 +81,10 @@ async function courseThreadIds(
     slugs.set(row.courseId, list);
   }
   for (const id of courseIds) {
-    out.set(id, vaultThreadId(vaultTopicForSlugs(slugs.get(id) ?? [])));
+    out.set(
+      id,
+      vaultThreadId(vaultTopicForSlugs(slugs.get(id) ?? [], titles.get(id))),
+    );
   }
   return out;
 }
@@ -90,6 +98,7 @@ async function resourceThreadIds(
     where: { id: { in: resourceIds } },
     select: {
       id: true,
+      title: true,
       category: { select: { slug: true, parent: { select: { slug: true } } } },
     },
   });
@@ -97,7 +106,10 @@ async function resourceThreadIds(
     out.set(
       row.id,
       vaultThreadId(
-        vaultTopicForSlugs([row.category?.slug, row.category?.parent?.slug]),
+        vaultTopicForSlugs(
+          [row.category?.slug, row.category?.parent?.slug],
+          row.title,
+        ),
       ),
     );
   }
@@ -155,6 +167,11 @@ async function main() {
     `vault ${vault} · ${links.length} course file(s), ${media.length} resource file(s)`,
   );
 
+  // The Bot API allows about twenty messages a minute to one group. Pacing
+  // keeps a batch from ending with a wall of 429s; the retry in `bot` is only a
+  // safety net.
+  const pace = () => new Promise((resolve) => setTimeout(resolve, 3200));
+
   let done = 0;
   let failed = 0;
 
@@ -171,6 +188,7 @@ async function main() {
         ...(threadId ? { message_thread_id: threadId } : {}),
       },
     );
+    await pace();
     if (!reply.ok || !reply.result?.document?.file_id) {
       failed++;
       console.warn(
@@ -183,6 +201,7 @@ async function main() {
       data: {
         vaultChatId: BigInt(vault),
         vaultMessageId: BigInt(reply.result.message_id ?? 0),
+        vaultThreadId: threadId ?? null,
         vaultFileId: reply.result.document.file_id,
         vaultedAt: new Date(),
       },
@@ -218,6 +237,7 @@ async function main() {
       data: {
         vaultChatId: BigInt(vault),
         vaultMessageId: BigInt(reply.result.message_id ?? 0),
+        vaultThreadId: threadId ?? null,
         vaultFileId: reply.result.document.file_id,
         vaultedAt: new Date(),
       },

@@ -19,7 +19,9 @@
     "programming": 8,
     "data": 7,
     "genai": 6,
-    "ai": 5
+    "ai": 5,
+    "cybersecurity": 66,
+    "engineering": 67
   },
   "guideMessageId": 18
 }

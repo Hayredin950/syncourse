@@ -369,6 +369,9 @@ model ResourceMedia {
   /// Durable vault copy, same idea as TelegramCourseLink.vaultFileId.
   vaultChatId       BigInt?
   vaultMessageId    BigInt?
+  /// Forum topic the copy was filed under, so a re-run can skip rows that are
+  /// already on the right shelf instead of re-sending every file.
+  vaultThreadId     Int?
   vaultFileId       String?
   vaultedAt         DateTime?
   /// Content guard state, see TelegramCourseLink.
@@ -926,6 +929,9 @@ model TelegramCourseLink {
   /// that someone already paid for.
   vaultChatId       BigInt?
   vaultMessageId    BigInt?
+  /// Forum topic the copy was filed under, so a re-run can skip rows that are
+  /// already on the right shelf instead of re-sending every file.
+  vaultThreadId     Int?
   vaultFileId       String?
   vaultedAt         DateTime?
   /// Content guard state: pending → clean | flagged | cleaned | too-large |

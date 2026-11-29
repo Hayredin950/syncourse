@@ -39,6 +39,7 @@
     "test:actions": "tsx src/assistant/action-parser.test.ts",
     "test:content-guard": "tsx --test src/telegram/content-guard.test.ts",
     "test:bot-format": "tsx --test src/telegram/bot-format.test.ts",
+    "test:vault-plan": "tsx --test src/telegram/vault-plan.test.ts",
     "test:zip-guard": "tsx --test prisma/lib/zip-guard.test.ts",
     "guard:large": "tsx --env-file=.env prisma/large-guard-worker.ts",
     "guard:large:stats": "tsx --env-file=.env prisma/large-guard-worker.ts --stats",
