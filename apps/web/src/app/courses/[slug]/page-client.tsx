@@ -528,9 +528,6 @@ export function CourseDetailView({ slug }: { slug: string }) {
           alt={course.title}
           eager
         />
-        <Link href="/browse" className="detail-back">
-          <ChevronRight size={16} style={{ transform: "rotate(180deg)" }} /> Browse
-        </Link>
         <div className="hero-content detail-hero__content">
           <span className="eyebrow">
             {course.categoryNames.join(" · ") || "Course"} · {course.level}
