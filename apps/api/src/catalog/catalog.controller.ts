@@ -20,14 +20,14 @@ export class CatalogController {
   }
 
   @Get('categories')
-  categories() {
-    return this.catalog.categories();
+  categories(@CurrentUser() user?: AuthUser) {
+    return this.catalog.categories(user?.id);
   }
 
   /** The full taxonomy as a tree, including shelves that hold only resources. */
   @Get('categories/tree')
-  categoryTree() {
-    return this.catalog.categoryTree();
+  categoryTree(@CurrentUser() user?: AuthUser) {
+    return this.catalog.categoryTree(user?.id);
   }
 
   @Get('categories/:slug/courses')

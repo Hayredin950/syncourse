@@ -45,6 +45,7 @@
     "guard:large:stats": "tsx --env-file=.env prisma/large-guard-worker.ts --stats",
     "test:premium-expiry": "tsx --test src/payments/premium-expiry.test.ts",
     "test:admin-audit": "tsx --test src/admin/admin-audit.interceptor.test.ts",
+    "test:catalog": "tsx --test src/catalog/category-visibility.test.ts",
     "test:qr": "tsx --test src/cloudinary/image-sanitizer.test.ts"
   },
   "prisma": {

@@ -27,6 +27,10 @@ model Category {
   icon       String     @default("📚")
   coverImage String?
   sortOrder  Int        @default(0)
+  /// Hidden categories stay in the catalogue for staff authoring, but are
+  /// omitted from public listings and category pages until an admin releases
+  /// them. A hidden parent hides its whole subtree.
+  visible    Boolean    @default(true)
   /// Parent for the Ethiopian taxonomy (`Ethiopian > Freshman > Year 1`).
   /// Topic categories keep it null; a reader can still browse everything.
   parentId   String?

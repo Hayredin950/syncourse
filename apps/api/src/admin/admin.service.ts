@@ -125,6 +125,11 @@ export interface AdminCategoryInput {
   name?: string;
   icon?: string;
   sortOrder?: number;
+  /**
+   * Whether readers see the shelf. Staff always do; this is how an unfinished
+   * branch is authored without appearing in browse or the category tree.
+   */
+  visible?: boolean;
 }
 
 export interface AdminResourceMediaInput {
@@ -1379,6 +1384,7 @@ export class AdminService {
       icon: c.icon,
       coverImage: c.coverImage,
       sortOrder: c.sortOrder,
+      visible: c.visible,
       courseCount: c._count.courses,
       createdAt: c.createdAt,
     }));
@@ -1397,6 +1403,7 @@ export class AdminService {
         slug: await this.uniqueSlugFor('category', slugify(name)),
         icon: dto.icon || '📚',
         sortOrder: dto.sortOrder ?? (max._max.sortOrder ?? 0) + 1,
+        ...(dto.visible !== undefined ? { visible: dto.visible } : {}),
       },
     });
     return { id: category.id, name: category.name, slug: category.slug };
@@ -1412,9 +1419,10 @@ export class AdminService {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.icon !== undefined ? { icon: dto.icon } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+        ...(dto.visible !== undefined ? { visible: dto.visible } : {}),
       },
     });
-    return { id: updated.id, name: updated.name };
+    return { id: updated.id, name: updated.name, visible: updated.visible };
   }
 
   async removeCategory(userId: string, id: string) {

@@ -239,6 +239,11 @@ class AdminCategoryDto {
   @IsOptional()
   @IsNumber()
   sortOrder?: number;
+
+  /** Readers only see the shelf when this is true; staff always do. */
+  @IsOptional()
+  @IsBoolean()
+  visible?: boolean;
 }
 
 class AdminPaymentActionDto {

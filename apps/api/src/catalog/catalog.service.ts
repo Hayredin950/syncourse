@@ -6,6 +6,7 @@ import { withPartNumbers } from '../telegram/part-numbering';
 import { parseManifest } from '../telegram/content-guard';
 import { combineRating } from '../reviews/rating';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
+import { filterVisibleCategories } from './category-visibility';
 
 type CourseWith = Prisma.CourseGetPayload<{
   include: {
@@ -27,7 +28,6 @@ type HomeSnapshot = {
   featuredPaths: Prisma.LearningPathGetPayload<{
     include: { courses: { include: { course: true } } };
   }>[];
-  categories: Prisma.CategoryGetPayload<{ include: { courses: true } }>[];
   lecturers: Prisma.LecturerGetPayload<{
     include: { _count: { select: { courseLinks: true } } };
   }>[];
@@ -69,9 +69,9 @@ export interface CategoryTreeNode {
 @Injectable()
 export class CatalogService {
   /**
-   * The home fan-out is eight catalogue-wide queries. They are identical for
+   * The home fan-out is seven catalogue-wide queries. They are identical for
    * every visitor, so one short in-process snapshot serves the burst; only the
-   * per-viewer `saved` set is resolved afterwards.
+   * per-viewer `saved` set and category list are resolved afterwards.
    */
   private homeCache: { at: number; data: HomeSnapshot } | null = null;
 
@@ -84,8 +84,12 @@ export class CatalogService {
   // ---------------------------------------------------------------
   async home(userId?: string) {
     const now = new Date();
-    const { trending, latest, topRated, featuredPaths, categories, lecturers, organizations } =
+    const { trending, latest, topRated, featuredPaths, lecturers, organizations } =
       await this.homeSnapshot();
+
+    // Categories are viewer-specific: a hidden shelf must never be baked into
+    // the shared snapshot and leak to the next anonymous reader.
+    const categories = await this.categories(userId);
 
     // Saved is a per-viewer fact; browser cards start in the right state when
     // this list carries it. Trending is the widest set (latest/topRated are
@@ -125,16 +129,7 @@ export class CatalogService {
           })),
         };
       }),
-      categories: categories
-        .filter((cat) => cat.courses.length > 0)
-        .map((cat) => ({
-          id: cat.id,
-          name: cat.name,
-          slug: cat.slug,
-          icon: cat.icon,
-          coverImage: cat.coverImage,
-          courseCount: cat.courses.length,
-        })),
+      categories,
       lecturers: lecturers.map((l) => ({
         id: l.id,
         name: l.name,
@@ -163,7 +158,7 @@ export class CatalogService {
     const now = Date.now();
     if (this.homeCache && now - this.homeCache.at < 60_000) return this.homeCache.data;
 
-    const [trending, latest, topRated, featuredPaths, categories, lecturers, organizations] =
+    const [trending, latest, topRated, featuredPaths, lecturers, organizations] =
       await Promise.all([
         // Trending = raw download volume, tie-broken by rating then recency.
         this.prisma.course.findMany({
@@ -189,10 +184,6 @@ export class CatalogService {
           take: 10,
           include: { courses: { include: { course: true } } },
         }),
-        this.prisma.category.findMany({
-          orderBy: { sortOrder: 'asc' },
-          include: { courses: true },
-        }),
         this.prisma.lecturer.findMany({
           orderBy: { name: 'asc' },
           take: 12,
@@ -205,17 +196,20 @@ export class CatalogService {
         }),
       ]);
 
-    const data: HomeSnapshot = { trending, latest, topRated, featuredPaths, categories, lecturers, organizations };
+    const data: HomeSnapshot = { trending, latest, topRated, featuredPaths, lecturers, organizations };
     this.homeCache = { at: now, data };
     return data;
   }
 
-  async categories() {
-    const cats = await this.prisma.category.findMany({
-      orderBy: { sortOrder: 'asc' },
-      include: { courses: true },
-    });
-    return cats
+  async categories(userId?: string) {
+    const [cats, staff] = await Promise.all([
+      this.prisma.category.findMany({
+        orderBy: { sortOrder: 'asc' },
+        include: { courses: true },
+      }),
+      this.isStaff(userId),
+    ]);
+    return filterVisibleCategories(cats, staff)
       .filter((c) => c.courses.length > 0)
       .map((c) => ({
         id: c.id,
@@ -235,20 +229,24 @@ export class CatalogService {
    * courses, so the taxonomy page needs this view instead — and it still hides
    * a shelf that is empty in both, so no branch leads nowhere.
    */
-  async categoryTree() {
-    const cats = await this.prisma.category.findMany({
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        icon: true,
-        coverImage: true,
-        parentId: true,
-        _count: { select: { courses: true, resources: true } },
-      },
-    });
-    const rows: CategoryTreeNode[] = cats.map((c) => ({
+  async categoryTree(userId?: string) {
+    const [cats, staff] = await Promise.all([
+      this.prisma.category.findMany({
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          icon: true,
+          coverImage: true,
+          parentId: true,
+          visible: true,
+          _count: { select: { courses: true, resources: true } },
+        },
+      }),
+      this.isStaff(userId),
+    ]);
+    const rows: CategoryTreeNode[] = filterVisibleCategories(cats, staff).map((c) => ({
       id: c.id,
       name: c.name,
       slug: c.slug,
@@ -280,6 +278,16 @@ export class CatalogService {
   async categoryCourses(slug: string, userId?: string) {
     const cat = await this.prisma.category.findUnique({ where: { slug } });
     if (!cat) throw new NotFoundException('Category not found');
+    // A hidden shelf is not a public page, even when someone guesses its slug.
+    // Staff can still open it to preview what they are authoring.
+    if (!(await this.isStaff(userId))) {
+      const rows = await this.prisma.category.findMany({
+        select: { id: true, parentId: true, visible: true },
+      });
+      if (!filterVisibleCategories(rows, false).some((row) => row.id === cat.id)) {
+        throw new NotFoundException('Category not found');
+      }
+    }
     const courses = await this.prisma.course.findMany({
       where: { deletedAt: null, categories: { some: { categoryId: cat.id } } },
       orderBy: { publishedAt: 'desc' },
@@ -794,6 +802,16 @@ export class CatalogService {
   // ---------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------
+  /** Staff see unreleased categories; signed-out readers and users do not. */
+  private async isStaff(userId?: string): Promise<boolean> {
+    if (!userId) return false;
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isStaff: true },
+    });
+    return !!user?.isStaff;
+  }
+
   /**
    * "New" is a short welcome, not a permanent label. A month made half the
    * catalogue look fresh; a week is long enough to notice a drop and short

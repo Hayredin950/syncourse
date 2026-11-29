@@ -52,6 +52,7 @@ function AdminCategories() {
   const [editing, setEditing] = useState<AdminCategoryRow | null | undefined>(undefined);
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("📚");
+  const [visible, setVisible] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -77,11 +78,13 @@ function AdminCategories() {
   // Empty categories are the ones worth spotting: they show up in browse with
   // nothing behind them.
   const empty = rows.filter((c) => c.courseCount === 0).length;
+  const hidden = rows.filter((c) => !c.visible).length;
 
   function open(c: AdminCategoryRow | null) {
     setEditing(c);
     setName(c?.name ?? "");
     setIcon(c?.icon ?? "📚");
+    setVisible(c?.visible ?? true);
   }
   const close = () => setEditing(undefined);
 
@@ -90,11 +93,14 @@ function AdminCategories() {
     setSaving(true);
     try {
       if (editing) {
-        const res = await patch<{ id: string; name: string }>(`/admin/categories/${editing.id}`, { name, icon });
-        setRows((p) => p.map((x) => (x.id === res.id ? { ...x, name: res.name, icon } : x)));
+        const res = await patch<{ id: string; name: string; visible: boolean }>(
+          `/admin/categories/${editing.id}`,
+          { name, icon, visible },
+        );
+        setRows((p) => p.map((x) => (x.id === res.id ? { ...x, name: res.name, icon, visible: res.visible } : x)));
         toast.success(`${res.name} updated`);
       } else {
-        const res = await post<{ id: string; name: string; slug: string }>("/admin/categories", { name, icon });
+        const res = await post<{ id: string; name: string; slug: string }>("/admin/categories", { name, icon, visible });
         setRows((p) => [
           ...p,
           {
@@ -104,6 +110,7 @@ function AdminCategories() {
             icon,
             coverImage: null,
             sortOrder: p.length,
+            visible,
             courseCount: 0,
             createdAt: new Date().toISOString(),
           },
@@ -115,6 +122,26 @@ function AdminCategories() {
       toast.error(e instanceof Error ? e.message : "Could not save that category");
     } finally {
       setSaving(false);
+    }
+  };
+
+  /**
+   * Releasing a shelf is a one-tap decision, not a form edit: staff flip it
+   * the moment the first course on that shelf is published.
+   */
+  const toggleVisible = async (c: AdminCategoryRow) => {
+    setBusyId(c.id);
+    try {
+      const res = await patch<{ id: string; name: string; visible: boolean }>(
+        `/admin/categories/${c.id}`,
+        { visible: !c.visible },
+      );
+      setRows((p) => p.map((x) => (x.id === res.id ? { ...x, visible: res.visible } : x)));
+      toast.success(res.visible ? `${c.name} is live for readers` : `${c.name} is hidden from readers`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not change visibility");
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -138,7 +165,8 @@ function AdminCategories() {
           <h1>Categories</h1>
           <p className="page-desc">
             Browse groupings shown on the home page — {rows.length.toLocaleString("en-US")} in use
-            {empty > 0 && `, ${empty} with no courses`}.
+            {empty > 0 && `, ${empty} with no courses`}
+            {hidden > 0 && `, ${hidden} hidden from readers`}.
           </p>
         </div>
         <div className="admin-page-head__actions">
@@ -183,6 +211,24 @@ function AdminCategories() {
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="admin-field admin-field--wide">
+              <span className="admin-label">Visibility</span>
+              <label className="admin-inline" style={{ gap: 7, fontSize: 12.5, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  className="admin-check"
+                  checked={visible}
+                  onChange={(e) => setVisible(e.target.checked)}
+                />
+                <span>
+                  Show this shelf to readers
+                  <span className="admin-dim">
+                    {" "}
+                    — leave off while the branch is still being filled; staff always see it
+                  </span>
+                </span>
+              </label>
             </div>
           </div>
           <div className="admin-form-actions admin-form-actions--sticky">
@@ -245,9 +291,24 @@ function AdminCategories() {
               <div className="admin-row__meta">
                 {c.courseCount === 0 ? "No courses yet" : plural(c.courseCount, "course")} ·{" "}
                 {c.slug}
+                {!c.visible && (
+                  <>
+                    {" · "}
+                    <span className="admin-dim">Hidden from readers</span>
+                  </>
+                )}
               </div>
             </div>
             <div className="admin-row__actions">
+              <button
+                type="button"
+                className="admin-btn admin-btn--ghost admin-btn--sm"
+                onClick={() => toggleVisible(c)}
+                disabled={busyId === c.id}
+                title={c.visible ? "Remove this shelf from the public site" : "Release this shelf to readers"}
+              >
+                {c.visible ? "Hide" : "Show"}
+              </button>
               <button type="button" className="admin-btn admin-btn--ghost admin-btn--sm" onClick={() => open(c)}>
                 Edit
               </button>

@@ -630,6 +630,8 @@ export interface AdminCategoryRow {
   icon: string;
   coverImage: string | null;
   sortOrder: number;
+  /** False while a shelf is still being filled; staff see it, readers do not. */
+  visible: boolean;
   courseCount: number;
   createdAt: string;
 }
