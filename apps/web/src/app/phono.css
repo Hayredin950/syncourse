@@ -1666,7 +1666,15 @@ a.lesson:hover, button.lesson:hover { background: #1a1815; border-color: rgba(24
   scrollbar-width: none;
 }
 .mobile-cats::-webkit-scrollbar { display: none; }
-@media (max-width: 899px) { .mobile-cats { display: flex; } }
+@media (max-width: 899px) {
+  .mobile-cats {
+    display: flex;
+    /* Five shelves never fit 360px; the row scrolls. The fade says "there is
+       more" instead of slicing the last pill at the viewport edge. */
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+  }
+}
 
 /* --- footer ---------------------------------------------------------------- */
 .footer {
