@@ -401,22 +401,6 @@ async function main(): Promise<void> {
     console.warn(`avatar skipped: ${(err as Error).message}`);
   }
 
-  await client
-    .invoke(new Api.messages.ToggleNoForwards({ peer: channel, enabled: true }))
-    .catch((err) => console.warn(`no-forwards: ${(err as Error).message}`));
-  await client
-    .invoke(
-      new Api.channels.ToggleParticipantsHidden({ channel, enabled: true }),
-    )
-    .catch((err) => console.warn(`hidden members: ${(err as Error).message}`));
-  await client
-    .invoke(new Api.channels.TogglePreHistoryHidden({ channel, enabled: true }))
-    .catch((err) => console.warn(`hidden history: ${(err as Error).message}`));
-  await client
-    .invoke(new Api.channels.ToggleJoinRequest({ channel, enabled: false }))
-    .catch(() => undefined);
-  console.log('privacy: no forwards, hidden members, hidden history, invite-only');
-
   // ---- topics ------------------------------------------------------------
   const existing = new Map<string, number>();
   try {
@@ -496,6 +480,26 @@ async function main(): Promise<void> {
   };
   await writeFile(CONFIG_PATH, `${JSON.stringify(config, null, 2)}\n`);
 
+  // ---- privacy -----------------------------------------------------------
+  // These are the last calls on purpose: the group, topics and guide are
+  // already written to the config above, so a rate limit or a dropped
+  // connection here cannot lose the vault itself.
+  await client
+    .invoke(new Api.messages.ToggleNoForwards({ peer: channel, enabled: true }))
+    .catch((err) => console.warn(`no-forwards: ${(err as Error).message}`));
+  await client
+    .invoke(
+      new Api.channels.ToggleParticipantsHidden({ channel, enabled: true }),
+    )
+    .catch((err) => console.warn(`hidden members: ${(err as Error).message}`));
+  await client
+    .invoke(new Api.channels.TogglePreHistoryHidden({ channel, enabled: true }))
+    .catch((err) => console.warn(`hidden history: ${(err as Error).message}`));
+  await client
+    .invoke(new Api.channels.ToggleJoinRequest({ channel, enabled: false }))
+    .catch(() => undefined);
+  console.log('privacy: no forwards, hidden members, hidden history, invite-only');
+
   console.log('');
   console.log('vault ready');
   console.log(`  title:  ${TITLE}`);
@@ -507,5 +511,8 @@ async function main(): Promise<void> {
 main()
   .catch((err) => {
     console.error(err);
-    process.exitCode = 1;
+    // `process.exitCode` leaves the GramJS socket and update loop open, so a
+    // revoked session or a failed RPC kept the step "in progress" until the
+    // job timeout. Exiting here surfaces the real error immediately.
+    process.exit(1);
   });

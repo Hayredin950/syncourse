@@ -44,7 +44,13 @@ jobs:
       - name: Install
         run: npm ci
 
+      # The config is written before the slow privacy calls, and this step is
+      # allowed to fail so the commit below still keeps a group/topics created
+      # by a run that hit a rate limit at the very end.
       - name: Create or repair the vault
+        id: setup
+        continue-on-error: true
+        timeout-minutes: 10
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -55,6 +61,7 @@ jobs:
         run: npx tsx apps/api/prisma/vault-group.ts
 
       - name: Commit the vault config
+        if: always()
         run: |
           if git diff --quiet -- apps/api/src/telegram/vault-config.json; then
             echo "vault config unchanged"
@@ -66,3 +73,9 @@ jobs:
           git commit -m "vault: record the private group and topic ids"
           git pull --rebase --autostash
           git push
+
+      - name: Report a setup failure
+        if: steps.setup.outcome == 'failure'
+        run: |
+          echo "::error::The vault setup did not finish. The config was committed if it had been written; re-run the job to repair the rest."
+          exit 1
