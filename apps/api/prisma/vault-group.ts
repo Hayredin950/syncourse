@@ -198,6 +198,38 @@ async function main(): Promise<void> {
   }
 
   if (!channel) {
+    // A previous run may have created the group but failed before writing the
+    // config (rate limit, network drop). Reuse it instead of leaving an orphan
+    // and creating a second vault on the retry.
+    try {
+      const dialogs = await client.getDialogs({ limit: 100 });
+      const match = dialogs.find((dialog) => {
+        const entity = dialog.entity as Api.Channel | undefined;
+        return (
+          entity?.className === 'Channel' &&
+          entity.title === TITLE &&
+          entity.megagroup === true &&
+          entity.creator === true &&
+          entity.accessHash != null
+        );
+      });
+      const entity = match?.entity as Api.Channel | undefined;
+      if (entity && entity.accessHash != null) {
+        channel = new Api.InputChannel({
+          channelId: entity.id,
+          accessHash: entity.accessHash,
+        });
+        rawId = String(entity.id);
+        accessHash = String(entity.accessHash);
+        chatId = Number(`-100${rawId}`);
+        console.log(`found an earlier ${TITLE} (${chatId}); reusing it`);
+      }
+    } catch (err) {
+      console.warn(`dialog scan failed: ${(err as Error).message}`);
+    }
+  }
+
+  if (!channel) {
     let created: unknown;
     try {
       created = await client.invoke(
