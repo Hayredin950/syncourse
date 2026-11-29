@@ -10,11 +10,16 @@ export const metadata: Metadata = {
   description:
     "Discover, track, and enjoy courses, mini-courses, cheat-sheets and roadmaps. Browse trending content, manage your learning, and explore by category on Syncourse.",
   icons: {
+    // Tab icons stay transparent and tightly cropped: the padded, dark-backed
+    // versions exist for install/home-screen surfaces, where a solid square is
+    // required. Using those in the tab made the mark look smaller on a black
+    // tile, which read as a branding change.
     icon: [
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/icons/favicon-96.png", sizes: "96x96", type: "image/png" },
+      { url: "/icons/favicon-192.png", sizes: "192x192", type: "image/png" },
     ],
-    shortcut: "/logo.png",
+    shortcut: "/icons/favicon-192.png",
     apple: "/icons/apple-touch-icon.png",
   },
   // iOS keeps its own switch for the home-screen app; the manifest covers
