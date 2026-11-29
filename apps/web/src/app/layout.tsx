@@ -48,6 +48,13 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   themeColor: "#0e0e0d",
   colorScheme: "dark",
+  // Let the layout reach the notch/home-indicator area; the CSS already pads
+  // with `env(safe-area-inset-*)`, but those values are zero unless the page
+  // opts into `viewport-fit=cover`.
+  viewportFit: "cover",
+  // The on-screen keyboard should shrink the layout instead of covering the
+  // field the reader is typing into (search, support, password).
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
