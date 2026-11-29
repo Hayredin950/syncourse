@@ -88,18 +88,40 @@ interface BotResult<T> {
   ok: boolean;
   result?: T;
   description?: string;
+  parameters?: { retry_after?: number };
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Bot API call with a hard timeout and `429` retry.
+ *
+ * Creating fourteen topics in a row can trip Telegram's per-chat limit; a
+ * plain fetch would either fail the whole setup or, worse, hang forever with
+ * no log line. A short, bounded retry keeps the run moving, and the timeout
+ * makes a stuck request visible instead of leaving the job "in progress".
+ */
 async function bot<T = unknown>(
   method: string,
   body: unknown,
 ): Promise<BotResult<T>> {
-  const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  return (await res.json()) as BotResult<T>;
+  let last: BotResult<T> = { ok: false, description: 'request did not run' };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const json = (await res.json()) as BotResult<T>;
+    if (json.ok) return json;
+    last = json;
+    const wait = Math.min(30, Math.max(1, Number(json.parameters?.retry_after) || 0));
+    if (res.status !== 429) break;
+    console.log(`  ${method}: rate limited, retrying in ${wait}s`);
+    await sleep(wait * 1000);
+  }
+  return last;
 }
 
 function fail(label: string, result: BotResult<unknown>): never {
@@ -339,7 +361,7 @@ async function main(): Promise<void> {
     );
     const res = await fetch(
       `https://api.telegram.org/bot${BOT_TOKEN}/setChatPhoto`,
-      { method: 'POST', body: form },
+      { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) },
     );
     const json = (await res.json()) as BotResult<unknown>;
     if (!json.ok) console.warn(`setChatPhoto: ${json.description}`);
