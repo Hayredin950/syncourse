@@ -146,6 +146,7 @@ export default function SettingsScreen() {
     queryKey: ["me"],
     queryFn: () => api.me() as Promise<UserProfileFull>,
   });
+  const categoriesQ = useQuery({ queryKey: ["categories"], queryFn: api.categories });
   const { width } = useWindowDimensions();
   const gutter = Math.max(16, Math.round((width - 720) / 2));
 
@@ -153,6 +154,10 @@ export default function SettingsScreen() {
   const [username, setUsername] = useState("");
   const [gender, setGender] = useState("");
   const [telegram, setTelegram] = useState("");
+  const [yearOfStudy, setYearOfStudy] = useState("");
+  const [department, setDepartment] = useState("");
+  const [university, setUniversity] = useState("");
+  const [interests, setInterests] = useState<string[]>([]);
   /* Hydrate the editable fields from the loaded profile. They used to start
      empty and only be filled by `defaultValue`, so choosing "Prefer not" fell
      back to `profile.gender` and the selection could never be cleared. Hydrate
@@ -165,6 +170,10 @@ export default function SettingsScreen() {
     setName(profile.name ?? "");
     setUsername(profile.username ?? "");
     setGender(profile.gender ?? "");
+    setYearOfStudy(profile.yearOfStudy ? String(profile.yearOfStudy) : "");
+    setDepartment(profile.department ?? "");
+    setUniversity(profile.university ?? "");
+    setInterests(profile.interests ?? []);
   }, [profile]);
   /* Was a `note` state plus a bare `setTimeout` that nothing cleared — it fired
      into a dead component if you left the page while a toast was up, and stacked
@@ -259,6 +268,17 @@ export default function SettingsScreen() {
     },
     onError: (e) => say((e as Error).message || "Could not save that", true),
   });
+
+  /* The same topic slugs onboarding saves, editable later so the home shelves
+     keep following what the reader actually cares about. Eight is the API cap. */
+  const toggleInterest = (slug: string) =>
+    setInterests((current) =>
+      current.includes(slug)
+        ? current.filter((s) => s !== slug)
+        : current.length >= 8
+          ? current
+          : [...current, slug],
+    );
 
   const pwMut = useMutation({
     mutationFn: () => api.changePassword(pwCurrent, pwNew),
@@ -390,6 +410,92 @@ export default function SettingsScreen() {
             accessibilityLabel="Save your profile"
           >
             <Text style={styles.primaryLabel}>{saveMut.isPending ? "Saving…" : "Save profile"}</Text>
+          </Press>
+        </Section>
+
+        <Section title="Study profile">
+          <Text style={styles.muted}>
+            Year, department and university tune the shelves and the "for your year" recommendations.
+          </Text>
+          <Text style={styles.label}>Year of study</Text>
+          <TextInput
+            style={styles.input}
+            value={yearOfStudy}
+            onChangeText={(t) => setYearOfStudy(t.replace(/[^0-9]/g, ""))}
+            placeholder="1–7 (optional)"
+            placeholderTextColor={colors.dim}
+            keyboardType="number-pad"
+            accessibilityLabel="Year of study"
+          />
+          <Text style={styles.label}>Department</Text>
+          <TextInput
+            style={styles.input}
+            value={department}
+            onChangeText={setDepartment}
+            placeholder="e.g. Software Engineering"
+            placeholderTextColor={colors.dim}
+            accessibilityLabel="Department"
+          />
+          <Text style={styles.label}>University</Text>
+          <TextInput
+            style={styles.input}
+            value={university}
+            onChangeText={setUniversity}
+            placeholder="e.g. Addis Ababa University"
+            placeholderTextColor={colors.dim}
+            accessibilityLabel="University"
+          />
+          <Press
+            style={styles.primaryBtn}
+            disabled={settingsMut.isPending}
+            onPress={() =>
+              settingsMut.mutate({
+                yearOfStudy: yearOfStudy.trim() ? Number(yearOfStudy) : null,
+                department: department.trim() || null,
+                university: university.trim() || null,
+              })
+            }
+            accessibilityLabel="Save your study profile"
+          >
+            <Text style={styles.primaryLabel}>
+              {settingsMut.isPending ? "Saving…" : "Save study profile"}
+            </Text>
+          </Press>
+        </Section>
+
+        <Section title="Interests">
+          <Text style={styles.muted}>
+            Pick up to eight topics. The home shelves and recommendations use them.
+          </Text>
+          <View style={styles.interestWrap}>
+            {(categoriesQ.data ?? []).map((c) => {
+              const on = interests.includes(c.slug);
+              return (
+                <Press
+                  key={c.slug}
+                  style={[styles.interestChip, on && styles.interestChipOn]}
+                  onPress={() => toggleInterest(c.slug)}
+                  accessibilityLabel={c.name}
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[styles.interestLabel, on && styles.interestLabelOn]}>{c.name}</Text>
+                </Press>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>
+            {interests.length}/8 selected
+            {interests.length === 8 ? " — remove one to add another" : ""}
+          </Text>
+          <Press
+            style={styles.primaryBtn}
+            disabled={settingsMut.isPending}
+            onPress={() => settingsMut.mutate({ interests })}
+            accessibilityLabel="Save your interests"
+          >
+            <Text style={styles.primaryLabel}>
+              {settingsMut.isPending ? "Saving…" : "Save interests"}
+            </Text>
           </Press>
         </Section>
 
@@ -748,6 +854,18 @@ const styles = StyleSheet.create({
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: 3 },
   label: { color: colors.dim, fontSize: 11, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase" },
   hint: { color: colors.muted, fontSize: 11, lineHeight: 16 },
+  interestWrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  interestChip: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  interestChipOn: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
+  interestLabel: { color: colors.muted, fontSize: 12, fontWeight: "600" },
+  interestLabelOn: { color: colors.accent },
   hintOk: { color: colors.success },
   avatarRow: { flexDirection: "row", alignItems: "center", gap: 13 },
   avatar: { width: 54, height: 54, borderRadius: radius.pill, backgroundColor: colors.surfaceRaised },

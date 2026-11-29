@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { cloudinaryUrl } from "../../../lib/cloudinary";
-import { Image, RefreshControl, ScrollView, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
+import { Image, RefreshControl, ScrollView, Share, StyleSheet, Switch, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text, TextInput } from "../../../components/Type";
 import * as ImagePicker from "expo-image-picker";
@@ -16,7 +16,7 @@ import { Press } from "../../../components/Press";
 import { Sheet } from "../../../components/Sheet";
 import { SkCourse } from "../../../components/Skeleton";
 import { colors, radius } from "../../../lib/tokens";
-import { formatDurationSec, isOpaqueFileName, mediaTitle, plural, type Category, type CourseDetail, type CourseSummary, type Review, type TelegramFile } from "../../../lib/types";
+import { formatDurationSec, isOpaqueFileName, mediaTitle, plural, type Category, type CourseDetail, type CourseProgress, type CourseSummary, type Review, type TelegramFile } from "../../../lib/types";
 import { Stars, StarPicker, StarRow } from "../../../components/StarRating";
 
 const BOT_USERNAME = "syncourse_bot";
@@ -227,6 +227,48 @@ export default function CourseDetailScreen() {
   // has loaded changes the hook count between renders.
   const fileModules = useMemo(() => groupTelegramFiles(data?.telegramFiles ?? []), [data]);
 
+  /* Completion is free and per account. The course page owns the summary; a
+     lesson page writes to the same row and this refetches when you come back
+     because the screen remounts. */
+  const [progressOpen, setProgressOpen] = useState(false);
+  const [progressNotice, setProgressNotice] = useState<string | null>(null);
+  const progressQ = useQuery({
+    queryKey: ["progress", slug],
+    queryFn: () => api.courseProgress(slug!),
+    enabled: !!slug,
+    retry: false,
+  });
+  const progress = progressQ.data ?? null;
+  const toggleUnitMut = useMutation({
+    mutationFn: (input: { unitId: string; completed: boolean }) =>
+      api.markCourseUnit(slug!, input.unitId, input.completed),
+    onSuccess: (p) => {
+      queryClient.setQueryData(["progress", slug], p);
+      setProgressNotice(null);
+    },
+    onError: (e) => setProgressNotice((e as Error).message || "Could not save your progress"),
+  });
+  const certMut = useMutation({
+    mutationFn: () => api.issueCertificate(slug!),
+    onSuccess: (r) => {
+      queryClient.setQueryData<CourseProgress>(["progress", slug], (p) =>
+        p
+          ? {
+              ...p,
+              certificate: {
+                serial: r.serial,
+                issuedAt: r.issuedAt,
+                verifyUrl: `/certificates/${r.serial}`,
+                pdfUrl: r.pdfUrl,
+              },
+            }
+          : p,
+      );
+      setProgressNotice("Certificate issued");
+    },
+    onError: (e) => setProgressNotice((e as Error).message || "Could not issue the certificate"),
+  });
+
   const coverMut = useMutation({
     mutationFn: async (input: { dataUrl?: string; imageUrl?: string }) => {
       const up = await api.uploadImage(input);
@@ -244,6 +286,16 @@ export default function CourseDetailScreen() {
   const closeCover = () => {
     setCoverOpen(false);
     setCoverErr(null);
+  };
+
+  /** The same link the web hero shares; the public page reads fine signed out. */
+  const shareCourse = async () => {
+    const url = `${api.WEB_URL}/courses/${slug}`;
+    try {
+      await Share.share({ message: `${data?.title ?? "A course on Syncourse"}\n${url}`, url });
+    } catch {
+      /* The OS sheet was dismissed — nothing to report. */
+    }
   };
 
   const pickFromGallery = async () => {
@@ -482,6 +534,16 @@ export default function CourseDetailScreen() {
                 <Text style={styles.primaryLabel}>Download</Text>
               </Press>
             )}
+            {/* Opens the assistant scoped to this course, so "what does this
+                cover?" answers from these transcripts without leaving the page. */}
+            <Press
+              style={styles.secondaryBtn}
+              onPress={() => router.push(`/assistant?course=${c.slug}` as never)}
+              accessibilityLabel={`Ask the study assistant about ${c.title}`}
+            >
+              <Ionicons name="sparkles-outline" size={14} color={colors.text} />
+              <Text style={styles.secondaryLabel}>Ask about this</Text>
+            </Press>
           </View>
           {/* These three were <Text onPress>: no press state, no button role for
               a screen reader, and a 16px tap target instead of 44. */}
@@ -518,6 +580,9 @@ export default function CourseDetailScreen() {
                 hand the group to someone else. */}
             <Press style={styles.iconBtn} onPress={gated(() => setListOpen(true))} accessibilityLabel="Add to a collection">
               <Ionicons name="albums-outline" size={18} color={colors.text} />
+            </Press>
+            <Press style={styles.iconBtn} onPress={shareCourse} accessibilityLabel="Share this course">
+              <Ionicons name="share-outline" size={18} color={colors.text} />
             </Press>
           </View>
         </View>
@@ -585,6 +650,172 @@ export default function CourseDetailScreen() {
             </Press>
           </>
         )}
+
+        {/* Progress is tracked here, free. The certificate is the Premium
+            artefact and is only offered once every unit is marked. Archive
+            courses have no lessons, so each Telegram file is a unit. */}
+        {progress && progress.total > 0 && (() => {
+          const progressWord = progress.unitLabel === "module" ? "modules" : "lessons";
+          const progressOne = progress.unitLabel === "module" ? "module" : "lesson";
+          const next = progress.lessons.find((l) => !l.completed);
+          const fileLocked = progress.unitType === "file" && !progress.downloaded;
+          return (
+            <>
+              <View style={styles.headingRow}>
+                <Text style={styles.heading}>Your progress</Text>
+                <Press
+                  onPress={() => setProgressOpen((v) => !v)}
+                  accessibilityLabel={progressOpen ? "Hide progress details" : "Show progress details"}
+                >
+                  <Text style={styles.detailsToggle}>{progressOpen ? "Hide details" : "Details"}</Text>
+                </Press>
+              </View>
+              <View style={styles.progressCard}>
+                <View style={styles.progressTop}>
+                  <Text style={styles.progressPct}>{progress.pct}%</Text>
+                  <Text style={styles.progressCount}>
+                    {progress.completed}/{progress.total} {progressWord}
+                  </Text>
+                  {!!progress.certificate && (
+                    <View style={styles.earnedBadge}>
+                      <Ionicons name="ribbon-outline" size={11} color={colors.accent} />
+                      <Text style={styles.earnedText}>Certificate earned</Text>
+                    </View>
+                  )}
+                </View>
+                <View style={styles.progressTrack}>
+                  <View style={[styles.progressFill, { width: `${progress.pct}%` }]} />
+                </View>
+                <View style={styles.progressFoot}>
+                  <Text style={styles.muted}>
+                    {fileLocked
+                      ? "Download the course to unlock marking"
+                      : "Progress is saved to your account"}
+                  </Text>
+                  {!!next && (
+                    <Press
+                      style={styles.progressCta}
+                      onPress={() => router.push(`/courses/${c.slug}/lessons/${next.id}` as never)}
+                      accessibilityLabel={`${progress.completed > 0 ? "Continue" : "Start"} the course`}
+                    >
+                      <Text style={styles.progressCtaLabel}>
+                        {progress.completed > 0 ? "Continue" : "Start"}
+                      </Text>
+                      <Ionicons name="arrow-forward" size={12} color={colors.onAccent} />
+                    </Press>
+                  )}
+                </View>
+
+                {!!progressNotice && (
+                  <Text style={[styles.muted, styles.progressNotice]}>{progressNotice}</Text>
+                )}
+
+                {progressOpen && (
+                  <>
+                    {progress.unitType === "file" && (
+                      <View style={styles.unitList}>
+                        {progress.units.map((u) => {
+                          const locked = !u.completed && fileLocked;
+                          return (
+                            <Press
+                              key={u.id}
+                              style={[styles.unitRow, locked && styles.unitRowLocked]}
+                              disabled={locked || (toggleUnitMut.isPending && toggleUnitMut.variables?.unitId === u.id)}
+                              onPress={() => toggleUnitMut.mutate({ unitId: u.id, completed: !u.completed })}
+                              accessibilityLabel={`${u.title}. ${u.completed ? "Completed" : locked ? "Download first" : "Mark complete"}`}
+                            >
+                              <Ionicons
+                                name={u.completed ? "checkmark-circle" : "ellipse-outline"}
+                                size={18}
+                                color={u.completed ? colors.accent : colors.dim}
+                              />
+                              <View style={styles.rowText}>
+                                <Text style={styles.unitTitle} numberOfLines={1}>{u.title}</Text>
+                                <Text style={styles.muted} numberOfLines={1}>
+                                  {u.sectionTitle ? `${u.sectionTitle} · ` : ""}
+                                  {u.sizeMb ? `${u.sizeMb} MB · ` : ""}
+                                  {u.completed ? "Completed" : locked ? "Download first" : "Mark when you have the file"}
+                                </Text>
+                              </View>
+                              <Text style={styles.unitAction}>
+                                {u.completed ? "Undo" : locked ? "Locked" : "Mark"}
+                              </Text>
+                            </Press>
+                          );
+                        })}
+                      </View>
+                    )}
+
+                    <View style={styles.certBlock}>
+                      {progress.certificate ? (
+                        <>
+                          <Text style={styles.certLine}>
+                            <Text style={styles.certStrong}>Certificate of completion</Text>{" "}
+                            <Text style={styles.muted}>{progress.certificate.serial}</Text>
+                          </Text>
+                          <View style={styles.certActions}>
+                            <Press
+                              style={styles.certBtn}
+                              onPress={() => router.push(`/certificates/${progress.certificate!.serial}` as never)}
+                              accessibilityLabel="View and verify the certificate"
+                            >
+                              <Text style={styles.certBtnLabel}>View &amp; verify</Text>
+                            </Press>
+                            <Press
+                              style={styles.certBtn}
+                              onPress={() => Linking.openURL(progress.certificate!.pdfUrl)}
+                              accessibilityLabel="Download the certificate PDF"
+                            >
+                              <Text style={styles.certBtnLabel}>Download PDF</Text>
+                            </Press>
+                          </View>
+                        </>
+                      ) : progress.completed === progress.total ? (
+                        progress.premiumActive ? (
+                          <View style={styles.certRow}>
+                            <Text style={styles.certLine}>
+                              Every {progressOne} is done.{" "}
+                              <Text style={styles.certStrong}>Issue your certificate.</Text>
+                            </Text>
+                            <Press
+                              style={styles.progressCta}
+                              disabled={certMut.isPending}
+                              onPress={() => certMut.mutate()}
+                              accessibilityLabel="Get my certificate"
+                            >
+                              <Text style={styles.progressCtaLabel}>
+                                {certMut.isPending ? "Issuing…" : "Get my certificate"}
+                              </Text>
+                            </Press>
+                          </View>
+                        ) : (
+                          <View style={styles.certRow}>
+                            <Text style={styles.certLine}>
+                              Every {progressOne} is done.{" "}
+                              <Text style={styles.certStrong}>Certificates are a Premium feature.</Text>
+                            </Text>
+                            <Press
+                              style={styles.progressCta}
+                              onPress={() => router.push("/premium" as never)}
+                              accessibilityLabel="Unlock certificates"
+                            >
+                              <Text style={styles.progressCtaLabel}>Unlock certificates</Text>
+                            </Press>
+                          </View>
+                        )
+                      ) : (
+                        <Text style={styles.muted}>
+                          Mark every {progressOne} complete to earn a certificate. Tracking is free; issuing the
+                          certificate is part of Premium.
+                        </Text>
+                      )}
+                    </View>
+                  </>
+                )}
+              </View>
+            </>
+          );
+        })()}
 
         {/* hidden for archive courses, which have no lessons to open in the app —
             a bare "Curriculum" heading over blank space read as broken */}
@@ -1319,6 +1550,90 @@ const styles = StyleSheet.create({
   dlValue: { color: colors.text, fontSize: 16, fontWeight: "800", fontVariant: ["tabular-nums"] },
   dlLabel: { color: colors.dim, fontSize: 10.5 },
   heading: { color: colors.text, fontSize: 17, fontWeight: "700", marginTop: 22, marginBottom: 8 },
+  headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  detailsToggle: { color: colors.accent, fontSize: 12, fontWeight: "700", paddingVertical: 8 },
+  progressCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: 14,
+    gap: 9,
+  },
+  progressTop: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
+  progressPct: { color: colors.text, fontSize: 24, fontWeight: "800", lineHeight: 27 },
+  progressCount: { color: colors.muted, fontSize: 11, fontVariant: ["tabular-nums"] },
+  earnedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  earnedText: { color: colors.accent, fontSize: 9.5, fontWeight: "800" },
+  progressTrack: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.surfaceRaised,
+    overflow: "hidden",
+  },
+  progressFill: { height: "100%", borderRadius: 4, backgroundColor: colors.accent },
+  progressFoot: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  progressCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  progressCtaLabel: { color: colors.onAccent, fontSize: 11.5, fontWeight: "800" },
+  progressNotice: { color: colors.muted },
+  unitList: { gap: 6, marginTop: 4 },
+  unitRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  unitRowLocked: { opacity: 0.6 },
+  unitTitle: { color: colors.text, fontSize: 13, fontWeight: "600" },
+  unitAction: { color: colors.accent, fontSize: 11, fontWeight: "700" },
+  certBlock: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    paddingTop: 11,
+    marginTop: 4,
+    gap: 8,
+  },
+  certLine: { color: colors.text, fontSize: 12.5, lineHeight: 18 },
+  certStrong: { fontWeight: "800" },
+  certRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 },
+  certActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  certBtn: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  certBtnLabel: { color: colors.text, fontSize: 11.5, fontWeight: "700" },
   lecturerRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 6 },
   avatar: {
     width: 44,

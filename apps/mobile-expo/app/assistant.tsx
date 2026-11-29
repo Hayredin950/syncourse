@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -42,12 +42,13 @@ const SUGGESTIONS = [
  */
 export default function AssistantScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ course?: string; q?: string }>();
   const { width } = useWindowDimensions();
   const gutter = Math.max(16, Math.round((width - 720) / 2));
   const scrollRef = useRef<ScrollView | null>(null);
 
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useState(typeof params.q === "string" ? params.q : "");
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,7 +65,11 @@ export default function AssistantScreen() {
     setTurns((prev) => [...prev, { role: "user", content: clean }]);
     setAsking(true);
     try {
-      const answer = await api.askAssistant({ question: clean, history });
+      const answer = await api.askAssistant({
+        question: clean,
+        history,
+        ...(params.course ? { courseSlug: params.course } : {}),
+      });
       setTurns((prev) => [...prev, { role: "assistant", content: answer.answer, answer }]);
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
     } catch (e) {

@@ -91,6 +91,25 @@ export interface TelegramFile {
   caption: string | null;
 }
 
+export interface CourseProgress {
+  unitType: "lesson" | "file" | "none";
+  unitLabel: "lesson" | "module";
+  total: number;
+  completed: number;
+  pct: number;
+  premiumActive: boolean;
+  downloaded: boolean;
+  certificate: { serial: string; issuedAt: string; verifyUrl: string; pdfUrl: string } | null;
+  units: {
+    id: string;
+    title: string;
+    sectionTitle: string | null;
+    sizeMb: number | null;
+    completed: boolean;
+  }[];
+  lessons: { id: string; title: string; completed: boolean }[];
+}
+
 export interface CourseDetail extends CourseSummary {
   bannerUrl: string | null;
   previewVideoUrl: string | null;
@@ -165,6 +184,12 @@ export interface UserProfile {
   isStaff: boolean;
   planType: "free" | "premium";
   planExpiresAt: string | null;
+  pendingPayment?: {
+    id: string;
+    planName: string;
+    paymentMethod: string;
+    amount: number;
+  } | null;
   telegramUsername: string | null;
   memberSince: string;
   hasGoogle?: boolean;
@@ -532,6 +557,10 @@ export interface UserStats {
 
 export interface UserProfileFull extends UserProfile {
   sessions: Session[];
+  yearOfStudy?: number | null;
+  department?: string | null;
+  university?: string | null;
+  interests?: string[];
 }
 
 /**

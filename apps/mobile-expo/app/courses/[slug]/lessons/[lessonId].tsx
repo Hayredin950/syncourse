@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useVideoPlayer, VideoView } from "expo-video";
 import * as Linking from "expo-linking";
@@ -13,7 +13,7 @@ import { Sk } from "../../../../components/Skeleton";
 import { Text } from "../../../../components/Type";
 import * as api from "../../../../lib/api";
 import { colors, elevation, radius } from "../../../../lib/tokens";
-import { formatDurationSec, mediaTitle } from "../../../../lib/types";
+import { formatDurationSec, mediaTitle, type CourseProgress } from "../../../../lib/types";
 
 export default function LessonScreen() {
   const { slug, lessonId } = useLocalSearchParams<{ slug: string; lessonId: string }>();
@@ -23,10 +23,34 @@ export default function LessonScreen() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const { data, isLoading, error, refetch, isRefetching } = useQuery({
     queryKey: ["lesson", lessonId],
     queryFn: () => api.lessonDetail(lessonId!),
+  });
+
+  /* Completion is free and lives on the course's progress row, which the course
+     page also reads. Signed-out readers get a zeroed row, so the card still
+     explains what signing in would keep. */
+  const progressQ = useQuery({
+    queryKey: ["progress", slug],
+    queryFn: () => api.courseProgress(slug!),
+    enabled: !!slug,
+    retry: false,
+  });
+  const progress = progressQ.data ?? null;
+  const toggleMut = useMutation({
+    mutationFn: (completed: boolean) => api.markLessonProgress(lessonId!, completed),
+    onSuccess: (p) => {
+      queryClient.setQueryData(["progress", slug], p);
+      setNotice(null);
+    },
+    onError: (e: unknown) =>
+      setNotice({
+        text: e instanceof Error ? e.message : "Could not save your progress.",
+        bad: true,
+      }),
   });
 
   // On a tablet a 16px gutter drags a three-line paragraph across a thousand
@@ -132,6 +156,7 @@ export default function LessonScreen() {
 
   const l = data;
   const firstFile = l.attachments[0];
+  const done = progress?.lessons.find((x) => x.id === lessonId)?.completed ?? false;
 
   return (
     <ScrollView
@@ -209,6 +234,42 @@ export default function LessonScreen() {
       {!!notice && (
         <Note text={notice.text} bad={notice.bad} onDismiss={() => setNotice(null)} style={styles.notice} />
       )}
+
+      {/* Tracking is free; the certificate is the Premium part. Signing in is
+          what makes the tick follow you to the next device. */}
+      <View style={styles.progressCard}>
+        <View style={styles.progressHead}>
+          <View style={styles.rowText}>
+            <Text style={styles.progressTitle}>
+              {done ? "Completed" : "Mark this lesson complete"}
+            </Text>
+            <Text style={styles.muted}>
+              {progress
+                ? `${progress.completed} of ${progress.total} ${progress.unitLabel === "module" ? "modules" : "lessons"} · ${progress.pct}%`
+                : "Sign in to keep your place across devices"}
+            </Text>
+          </View>
+          <Press
+            style={[styles.completeBtn, done && styles.completeBtnDone]}
+            disabled={toggleMut.isPending}
+            onPress={() => toggleMut.mutate(!done)}
+            haptic
+            accessibilityLabel={done ? "Mark this lesson as not complete" : "Mark this lesson complete"}
+          >
+            {done ? (
+              <Ionicons name="checkmark" size={13} color={colors.accent} />
+            ) : null}
+            <Text style={[styles.completeLabel, done && styles.completeLabelDone]}>
+              {toggleMut.isPending ? "Saving…" : done ? "Complete" : "Mark complete"}
+            </Text>
+          </Press>
+        </View>
+        {progress && progress.total > 0 && (
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${progress.pct}%` }]} />
+          </View>
+        )}
+      </View>
 
       {l.attachments.length > 0 && (
         <>
@@ -355,6 +416,40 @@ const styles = StyleSheet.create({
   outlineLabel: { color: colors.text, fontSize: 13, fontWeight: "700" },
   /* Matches the auth screen and the paywall — see components/Note. */
   notice: { marginTop: 12 },
+  progressCard: {
+    marginTop: 14,
+    gap: 10,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    padding: 13,
+  },
+  progressHead: { flexDirection: "row", alignItems: "center", gap: 10 },
+  progressTitle: { color: colors.text, fontSize: 13.5, fontWeight: "700", marginBottom: 2 },
+  completeBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    minHeight: 38,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+    paddingHorizontal: 14,
+  },
+  completeBtnDone: {
+    backgroundColor: "transparent",
+    borderWidth: 1,
+    borderColor: colors.accent,
+  },
+  completeLabel: { color: colors.onAccent, fontSize: 12, fontWeight: "800" },
+  completeLabelDone: { color: colors.accent },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.surfaceRaised,
+    overflow: "hidden",
+  },
+  progressFill: { height: "100%", borderRadius: 3, backgroundColor: colors.accent },
   heading: { color: colors.text, fontSize: 16, fontWeight: "700", marginTop: 24, marginBottom: 10 },
   fileRow: {
     flexDirection: "row",

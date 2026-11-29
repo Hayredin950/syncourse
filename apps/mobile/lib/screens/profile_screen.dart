@@ -208,6 +208,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     var year = p.yearOfStudy ?? 0;
     final department = TextEditingController(text: p.department ?? '');
     final university = TextEditingController(text: p.university ?? '');
+    final picked = <String>{...p.interests};
+    var cats = <CategoryRow>[];
+    try {
+      cats = await Api.categories();
+    } catch (_) {
+      /* Offline: the rest of the sheet still saves. */
+    }
     var saving = false;
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -294,6 +301,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 decoration:
                     const InputDecoration(hintText: 'e.g. Addis Ababa University'),
               ),
+              if (cats.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                const _FieldLabel('Interests'),
+                const Text(
+                    'Up to eight topics. The home shelves and recommendations use them.',
+                    style: TextStyle(fontSize: 11, color: AppColors.dim)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final c in cats)
+                      ChoiceChip(
+                        label: Text(c.name),
+                        selected: picked.contains(c.slug),
+                        onSelected: (_) => setSheet(() {
+                          if (picked.contains(c.slug)) {
+                            picked.remove(c.slug);
+                          } else if (picked.length < 8) {
+                            picked.add(c.slug);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
@@ -322,6 +355,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               'yearOfStudy': year,
                               'department': department.text.trim(),
                               'university': university.text.trim(),
+                              'interests': picked.toList(),
                             });
                             if (context.mounted) {
                               Navigator.pop(context, true);

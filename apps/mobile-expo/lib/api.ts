@@ -21,6 +21,7 @@ import type {
   CourseCollection,
   CourseCollectionDetail,
   CourseDetail,
+  CourseProgress,
   CourseSummary,
   DiscussionThread,
   HomeFeed,
@@ -229,6 +230,10 @@ export const browse = (params: {
   q?: string;
   lecturer?: string;
   organization?: string;
+  /** `course` or `mini-course`. */
+  contentType?: string;
+  /** `premium` or `free`; absent means both. */
+  premium?: string;
   limit?: number;
   /** Rows to skip. The Browse tab pages with this; the rails ask for one page. */
   offset?: number;
@@ -241,15 +246,31 @@ export const browse = (params: {
   if (params.q) qs.set("q", params.q);
   if (params.lecturer) qs.set("lecturer", params.lecturer);
   if (params.organization) qs.set("organization", params.organization);
+  if (params.contentType) qs.set("contentType", params.contentType);
+  if (params.premium) qs.set("premium", params.premium);
   qs.set("limit", String(params.limit ?? 60));
   if (params.offset) qs.set("offset", String(params.offset));
-  return get<{ total: number; results: CourseSummary[] }>(
+  return get<{ total: number; counts?: Record<string, number>; results: CourseSummary[] }>(
     `/courses?${qs.toString()}`
   );
 };
 
 export const courseDetail = (slug: string) => get<CourseDetail>(`/courses/${slug}`);
 export const lessonDetail = (lessonId: string) => get<LessonDetail>(`/lessons/${lessonId}`);
+
+// --- progress & certificates ---
+// Completion is free; the certificate is the Premium part. The course page and
+// a lesson page read and write the same per-course progress row.
+export const courseProgress = (slug: string) => get<CourseProgress>(`/courses/${slug}/progress`);
+export const markCourseUnit = (slug: string, unitId: string, completed: boolean) =>
+  post<CourseProgress>(`/courses/${slug}/progress`, { unitId, completed });
+export const markLessonProgress = (lessonId: string, completed: boolean) =>
+  post<CourseProgress>(`/lessons/${lessonId}/progress`, { completed });
+export const issueCertificate = (slug: string) =>
+  post<{ serial: string; issuedAt: string; verifyUrl: string; pdfUrl: string }>(
+    `/courses/${slug}/certificate`,
+    {},
+  );
 export const videoUrl = (lessonId: string) =>
   get<{ url: string; expiresAt: string }>(`/lessons/${lessonId}/video-url`);
 export const fileUrl = (lessonId: string, attachmentId: string) =>
@@ -258,8 +279,9 @@ export const fileUrl = (lessonId: string, attachmentId: string) =>
   );
 
 // --- library ---
-// No enrol and no lesson progress: a course is delivered whole through the
-// Telegram bot, so the only real signals are saved, liked and downloaded.
+// No enrol: a course is delivered whole through the Telegram bot. Progress
+// lives on the course page (`courseProgress` above); the library signals are
+// saved, liked and downloaded.
 // Both toggles answer with the state they left behind, so a screen can show the
 // truth after one tap without waiting for /me/learning to come back.
 export const toggleSave = (slug: string) => post<{ saved: boolean }>(`/courses/${slug}/save`);
@@ -345,7 +367,18 @@ export const activityFeed = () => get<ActivityFeed>("/activity");
 // --- users ---
 export const me = () => get<UserProfile>("/users/me");
 export const stats = () => get<UserStats>("/users/me/stats");
-export const updateProfile = (data: { name?: string; username?: string; gender?: string | null; avatarUrl?: string }) =>
+export const updateProfile = (data: {
+  name?: string;
+  username?: string;
+  gender?: string | null;
+  avatarUrl?: string;
+  yearOfStudy?: number | null;
+  department?: string | null;
+  university?: string | null;
+  interests?: string[];
+  settings?: Record<string, unknown>;
+  privacy?: Record<string, string>;
+}) =>
   request<UserProfile>("/users/me", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -446,6 +479,7 @@ export const toggleUpvote = (reviewId: string) =>
 export const notifications = () =>
   get<{ unread: number; notifications: NotificationItem[] }>("/notifications");
 export const markNotificationsRead = () => post("/notifications/read");
+export const markNotificationRead = (id: string) => post(`/notifications/read/${id}`);
 export const sendReminder = (title: string, body: string) =>
   post("/notifications/send", {
     type: "telegram_reminder",

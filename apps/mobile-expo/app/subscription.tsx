@@ -123,6 +123,29 @@ export default function SubscriptionScreen() {
           )}
         </View>
 
+        {!!user?.pendingPayment && (
+          <View style={styles.pending}>
+            <Ionicons name="time-outline" size={18} color={colors.accent} />
+            <View style={styles.pendingText}>
+              <Text style={styles.pendingTitle}>
+                Payment pending — {user.pendingPayment.planName.replace("_", " ")} via{" "}
+                {user.pendingPayment.paymentMethod}
+              </Text>
+              <Text style={styles.pendingBody}>
+                We're confirming your payment of {user.pendingPayment.amount} ETB. It usually takes a
+                few minutes.
+              </Text>
+            </View>
+            <Press
+              style={styles.pendingBtn}
+              onPress={() => router.push("/premium" as never)}
+              accessibilityLabel="Finish your payment"
+            >
+              <Text style={styles.pendingBtnText}>Finish</Text>
+            </Press>
+          </View>
+        )}
+
         <Text style={styles.sectionTitle}>WHAT PREMIUM UNLOCKS</Text>
         {perksQuery.isLoading ? (
           <Sk style={styles.sk} />
@@ -264,6 +287,27 @@ const styles = StyleSheet.create({
   },
   primaryText: { color: colors.onAccent, fontSize: 13, fontWeight: "800" },
   sectionTitle: { color: colors.dim, fontSize: 11, fontWeight: "800", letterSpacing: 1, marginTop: 24, marginBottom: 8 },
+  pending: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: colors.accentSoft,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    borderRadius: radius.md,
+    padding: 13,
+    marginTop: 12,
+  },
+  pendingText: { flex: 1, gap: 2 },
+  pendingTitle: { color: colors.accent, fontSize: 12.5, fontWeight: "800" },
+  pendingBody: { color: colors.muted, fontSize: 11.5, lineHeight: 16 },
+  pendingBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: radius.pill,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
+  pendingBtnText: { color: colors.onAccent, fontSize: 11.5, fontWeight: "800" },
   sk: { height: 80, borderRadius: radius.md },
   perks: { gap: 8 },
   perk: {

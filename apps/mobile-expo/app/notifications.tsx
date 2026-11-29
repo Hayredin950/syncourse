@@ -50,6 +50,13 @@ export default function NotificationsScreen() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
+  /* Opening one clears just that row. The web bell does the same before it
+     navigates, so a reminder you have read stops counting against the badge. */
+  const openMut = useMutation({
+    mutationFn: api.markNotificationRead,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+  });
+
   if (isLoading) {
     return (
       <View style={styles.loading}>
@@ -133,7 +140,10 @@ export default function NotificationsScreen() {
           {!!target && (
             <Press
               style={styles.open}
-              onPress={() => router.push(target as never)}
+              onPress={() => {
+                if (!item.read) openMut.mutate(item.id);
+                router.push(target as never);
+              }}
               accessibilityLabel={`Open: ${item.title}`}
             >
               <Text style={styles.openLabel}>Open</Text>

@@ -12,7 +12,7 @@ import { ResourceLibrary } from "../../components/ResourceLibrary";
 import { Text } from "../../components/Type";
 import * as api from "../../lib/api";
 import { colors, radius } from "../../lib/tokens";
-import type { Category, CourseSummary } from "../../lib/types";
+import type { Category, CourseSummary, Lecturer, Organization } from "../../lib/types";
 import { formatDuration, plural } from "../../lib/types";
 import { Stars } from "../../components/StarRating";
 
@@ -25,6 +25,12 @@ const SORTS = [
 
 const LEVELS = ["All Levels", "Beginner", "Intermediate", "Advanced"];
 const MIN_RATINGS = ["", "4", "4.5", "4.8"] as const;
+
+/** The content-type strip the web carries above its results. */
+const TYPE_TABS = [
+  { value: "course", label: "Courses", icon: "book-outline" },
+  { value: "mini-course", label: "Mini-courses", icon: "flash-outline" },
+] as const;
 
 /**
  * A page, not the whole shelf.
@@ -40,6 +46,10 @@ interface Filters {
   category: string;
   level: string;
   minRating: string;
+  contentType: string;
+  premium: string;
+  lecturer: string;
+  organization: string;
 }
 
 /**
@@ -101,7 +111,15 @@ function CourseBrowse() {
   const [sort, setSort] = useState<string>("top-rated");
   const [view, setView] = useState<"grid" | "list">("list");
   const [showFilters, setShowFilters] = useState(false);
-  const [filters, setFilters] = useState<Filters>({ category: "", level: "", minRating: "" });
+  const [filters, setFilters] = useState<Filters>({
+    category: "",
+    level: "",
+    minRating: "",
+    contentType: "",
+    premium: "",
+    lecturer: "",
+    organization: "",
+  });
   const { width } = useWindowDimensions();
   // Three fixed columns put four-inch-wide posters on a tablet. Breakpoints
   // match SkGrid so the skeleton has the column count the results will have.
@@ -122,6 +140,10 @@ function CourseBrowse() {
         category: filters.category || undefined,
         level: filters.level || undefined,
         minRating: filters.minRating ? Number(filters.minRating) : undefined,
+        contentType: filters.contentType || undefined,
+        premium: filters.premium || undefined,
+        lecturer: filters.lecturer || undefined,
+        organization: filters.organization || undefined,
         limit: PER_PAGE,
         offset: pageParam,
       }),
@@ -136,16 +158,36 @@ function CourseBrowse() {
   const { isLoading, error, refetch } = query;
 
   const categoriesQuery = useQuery({ queryKey: ["categories"], queryFn: api.categories });
+  const lecturersQuery = useQuery({ queryKey: ["lecturers"], queryFn: api.lecturers });
+  const orgsQuery = useQuery({ queryKey: ["organizations"], queryFn: api.organizations });
 
   const activeCount = useMemo(
-    () => [filters.category, filters.level, filters.minRating].filter(Boolean).length,
+    () =>
+      [
+        filters.category,
+        filters.level,
+        filters.minRating,
+        filters.contentType,
+        filters.premium,
+        filters.lecturer,
+        filters.organization,
+      ].filter(Boolean).length,
     [filters],
   );
 
   const setParam = (key: keyof Filters, value: string) => {
     setFilters((f) => ({ ...f, [key]: f[key] === value ? "" : value }));
   };
-  const clearFilters = () => setFilters({ category: "", level: "", minRating: "" });
+  const clearFilters = () =>
+    setFilters({
+      category: "",
+      level: "",
+      minRating: "",
+      contentType: "",
+      premium: "",
+      lecturer: "",
+      organization: "",
+    });
 
   const pages = query.data?.pages ?? [];
   const results = useMemo(() => pages.flatMap((p) => p.results), [pages]);
@@ -221,6 +263,43 @@ function CourseBrowse() {
           ))}
         </View>
       </View>
+
+      {/* Content type sits above the sort so the shelf you are browsing is the
+          first thing you pick. Choosing it again returns to "All". */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.typeRow}
+      >
+        <Press
+          style={[styles.typeTab, !filters.contentType && styles.typeTabOn]}
+          onPress={() => setFilters((f) => ({ ...f, contentType: "" }))}
+          accessibilityLabel="All content types"
+          accessibilityState={{ selected: !filters.contentType }}
+        >
+          <Ionicons
+            name="grid-outline"
+            size={13}
+            color={!filters.contentType ? colors.accent : colors.dim}
+          />
+          <Text style={[styles.typeLabel, !filters.contentType && styles.typeLabelOn]}>All</Text>
+        </Press>
+        {TYPE_TABS.map((t) => {
+          const on = filters.contentType === t.value;
+          return (
+            <Press
+              key={t.value}
+              style={[styles.typeTab, on && styles.typeTabOn]}
+              onPress={() => setParam("contentType", t.value)}
+              accessibilityLabel={t.label}
+              accessibilityState={{ selected: on }}
+            >
+              <Ionicons name={t.icon} size={13} color={on ? colors.accent : colors.dim} />
+              <Text style={[styles.typeLabel, on && styles.typeLabelOn]}>{t.label}</Text>
+            </Press>
+          );
+        })}
+      </ScrollView>
 
       {/* Four sort options plus "Most downloaded" ran off the edge of a small
           phone with no way to reach the last one. */}
@@ -316,6 +395,37 @@ function CourseBrowse() {
           </View>
         }
       >
+        <Group title="Access">
+          <View style={styles.chips}>
+            <Chip
+              label="All"
+              active={!filters.premium}
+              onPress={() => setFilters((f) => ({ ...f, premium: "" }))}
+            />
+            <Chip
+              label="Premium"
+              active={filters.premium === "premium"}
+              onPress={() => setParam("premium", "premium")}
+            >
+              <Ionicons
+                name="diamond-outline"
+                size={11}
+                color={filters.premium === "premium" ? colors.onAccent : colors.accent}
+              />
+              <Text
+                style={[styles.chipLabel, filters.premium === "premium" && styles.chipLabelActive]}
+              >
+                Premium
+              </Text>
+            </Chip>
+            <Chip
+              label="Free"
+              active={filters.premium === "free"}
+              onPress={() => setParam("premium", "free")}
+            />
+          </View>
+        </Group>
+
         <Group title="Category">
           <View style={styles.chips}>
             {categoriesQuery.data?.map((c: Category) => (
@@ -330,6 +440,52 @@ function CourseBrowse() {
               <Chip key={l} label={l} active={filters.level === l} onPress={() => setParam("level", l)} />
             ))}
           </View>
+        </Group>
+
+        <Group title="Instructor">
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.scrollChips}
+          >
+            <Chip
+              label="All instructors"
+              active={!filters.lecturer}
+              onPress={() => setFilters((f) => ({ ...f, lecturer: "" }))}
+            />
+            {(lecturersQuery.data ?? [])
+              .filter((l: Lecturer) => (l.courseCount ?? 0) > 0)
+              .map((l: Lecturer) => (
+                <Chip
+                  key={l.slug}
+                  label={l.name}
+                  active={filters.lecturer === l.slug}
+                  onPress={() => setParam("lecturer", l.slug)}
+                />
+              ))}
+          </ScrollView>
+        </Group>
+
+        <Group title="Organization">
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.scrollChips}
+          >
+            <Chip
+              label="All organizations"
+              active={!filters.organization}
+              onPress={() => setFilters((f) => ({ ...f, organization: "" }))}
+            />
+            {(orgsQuery.data ?? []).map((o: Organization) => (
+              <Chip
+                key={o.slug}
+                label={o.name}
+                active={filters.organization === o.slug}
+                onPress={() => setParam("organization", o.slug)}
+              />
+            ))}
+          </ScrollView>
         </Group>
 
         <Group title="Min rating">
@@ -529,6 +685,20 @@ const styles = StyleSheet.create({
   viewBtn: { width: 40, height: 36, alignItems: "center", justifyContent: "center" },
   viewBtnActive: { backgroundColor: colors.surfaceRaised },
   sortRow: { flexDirection: "row", gap: 8, paddingLeft: 16, paddingRight: 24, paddingTop: 12 },
+  typeRow: { flexDirection: "row", gap: 8, paddingLeft: 16, paddingRight: 24, paddingTop: 10 },
+  typeTab: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 32,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  typeTabOn: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
+  typeLabel: { color: colors.dim, fontSize: 12.5, fontWeight: "700" },
+  typeLabelOn: { color: colors.accent },
   sortChip: {
     minHeight: 34,
     justifyContent: "center",
@@ -601,6 +771,7 @@ const styles = StyleSheet.create({
     marginBottom: 9,
   },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  scrollChips: { flexDirection: "row", gap: 8, paddingRight: 16 },
   chip: {
     flexDirection: "row",
     alignItems: "center",
