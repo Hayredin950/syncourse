@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { get, post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 import { Markdown } from "@/components/Markdown";
 import { SkText } from "@/components/Skeleton";
 import { LoadError } from "@/components/LoadError";
@@ -81,6 +82,7 @@ export default function LegalPage() {
   return (
     <main className="page legal">
       <MobileHeader title="Legal" />
+      <BackButton fallback="/" />
       <span className="eyebrow">Syncourse legal</span>
       <h1 className="display page-title">{title}</h1>
 

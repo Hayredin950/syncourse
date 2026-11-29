@@ -8,6 +8,7 @@ import { get } from "@/lib/api";
 import type { LibraryData, LibraryCourse } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 import { SkRows } from "@/components/Skeleton";
 import { LoadError } from "@/components/LoadError";
 import { CoverImage } from "@/components/CoverImage";
@@ -60,6 +61,7 @@ export default function MyLibraryPage() {
       fallback={
         <main className="page">
           <MobileHeader title="My Library" />
+          <BackButton fallback="/me" />
           <SkRows n={6} label="Loading your library" />
         </main>
       }
@@ -245,6 +247,7 @@ function MyLibrary() {
     return (
       <main className="page">
         <MobileHeader title="My Library" />
+        <BackButton fallback="/me" />
         <span className="eyebrow">Your library</span>
         <h1 className="display page-title">My Library</h1>
         <div style={{ marginTop: 18 }}>
@@ -260,6 +263,7 @@ function MyLibrary() {
   return (
     <main className="page">
       <MobileHeader title="My Library" />
+      <BackButton fallback="/me" />
       <span className="eyebrow">Your library</span>
       <h1 className="display page-title">My Library</h1>
 

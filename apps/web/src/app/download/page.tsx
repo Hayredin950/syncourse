@@ -84,7 +84,7 @@ export default function DownloadPage() {
         <p className="dl-hero__note mono">
           Version history, checksums and every platform:{" "}
           <a href={APP_RELEASES} target="_blank" rel="noreferrer">
-            github.com/Hayredin950/syncourse-downloads/releases <ArrowUpRight size={10} />
+            github.com/Hayredin950/syncourse-downloads/releases<ArrowUpRight size={10} style={{ marginLeft: 4, verticalAlign: "middle" }} />
           </a>
         </p>
       </header>
@@ -139,7 +139,7 @@ export default function DownloadPage() {
             offline downloads are a feature of the native builds. A link always shows the newest
             release:{" "}
             <a href={APP_LATEST} target="_blank" rel="noreferrer">
-              latest build <ArrowUpRight size={10} />
+              latest build<ArrowUpRight size={10} style={{ marginLeft: 4, verticalAlign: "middle" }} />
             </a>
           </p>
         </div>

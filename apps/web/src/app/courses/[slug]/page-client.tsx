@@ -35,6 +35,7 @@ import { ArchivePreview } from "@/components/ArchivePreview";
 import Modal from "@/components/Modal";
 import { AddToListSheet } from "@/components/AddToListSheet";
 import { MobileHeader } from "@/components/Nav";
+import BackButton from "@/components/BackButton";
 import { SkHero } from "@/components/Skeleton";
 import { Toast } from "@/components/Toast";
 
@@ -508,6 +509,7 @@ export function CourseDetailView({ slug }: { slug: string }) {
   return (
     <main className="page">
       <MobileHeader title="Course detail" />
+      <BackButton fallback="/browse" />
 
       {/* hero */}
       <div
