@@ -27,6 +27,8 @@ import {
   stripContent,
 } from './content-guard';
 import { classifyObvious as classifyObviousRows } from './content-guard-bulk';
+import { configuredVaultChatId, vaultThreadId } from './vault-config';
+import { vaultTopicForSlugs, type VaultTopicKey } from './vault-plan';
 
 export type GuardStatus =
   | 'pending'
@@ -102,17 +104,13 @@ export class ContentGuardService {
   }
 
   /**
-   * The private channel if one is configured; otherwise the first operator's
-   * DM with the bot. The DM fallback needs no setup and still gives the file a
-   * bot-owned message that outlives the source post — it is simply less tidy
-   * than a dedicated channel.
+   * The private forum if one is configured; otherwise the first operator's DM
+   * with the bot. The committed `vault-config.json` is the normal source; the
+   * environment variable still wins for one-off runs and older deployments.
    */
   private get vaultChatId(): number | null {
-    const raw = (process.env.TELEGRAM_VAULT_CHAT_ID || '').trim();
-    if (raw) {
-      const id = Number(raw);
-      if (Number.isFinite(id)) return id;
-    }
+    const configured = configuredVaultChatId();
+    if (configured) return configured;
     const admin = (process.env.TELEGRAM_ADMIN_IDS || '')
       .split(',')
       .map((value) => Number(value.trim()))
@@ -121,8 +119,52 @@ export class ContentGuardService {
   }
 
   private get vaultTarget(): 'channel' | 'admin-dm' | 'off' {
-    if ((process.env.TELEGRAM_VAULT_CHAT_ID || '').trim()) return 'channel';
+    if (configuredVaultChatId()) return 'channel';
     return this.vaultChatId ? 'admin-dm' : 'off';
+  }
+
+  /** The shelf a course's files belong to, including its parent category. */
+  private async courseThreadId(courseId: string): Promise<number | undefined> {
+    try {
+      const rows = await this.prisma.courseCategory.findMany({
+        where: { courseId },
+        select: {
+          category: {
+            select: { slug: true, parent: { select: { slug: true } } },
+          },
+        },
+      });
+      const slugs = rows.flatMap((row) => [
+        row.category.slug,
+        row.category.parent?.slug,
+      ]);
+      return vaultThreadId(vaultTopicForSlugs(slugs));
+    } catch (err) {
+      this.logger.warn(`vault topic lookup failed: ${(err as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** The shelf a resource's files belong to, including its parent category. */
+  private async resourceThreadId(
+    resourceId: string,
+  ): Promise<number | undefined> {
+    try {
+      const row = await this.prisma.resource.findUnique({
+        where: { id: resourceId },
+        select: {
+          category: {
+            select: { slug: true, parent: { select: { slug: true } } },
+          },
+        },
+      });
+      return vaultThreadId(
+        vaultTopicForSlugs([row?.category?.slug, row?.category?.parent?.slug]),
+      );
+    } catch (err) {
+      this.logger.warn(`vault topic lookup failed: ${(err as Error).message}`);
+      return undefined;
+    }
   }
 
   /** Bot API `getFile` refuses anything above 20 MB; 19 leaves headroom. */
@@ -195,6 +237,7 @@ export class ContentGuardService {
     fileId: string | null,
     chatId?: bigint | null,
     messageId?: bigint | null,
+    threadId?: number,
   ): Promise<StoredRef | null> {
     const vault = this.vaultChatId;
     if (!vault) return null;
@@ -210,6 +253,7 @@ export class ContentGuardService {
           // file on. Delivery still re-sends the same file_id with its own
           // protection, so this does not break downloads.
           protect_content: true,
+          ...(threadId ? { message_thread_id: threadId } : {}),
         });
         const json = (await res.json()) as {
           ok: boolean;
@@ -233,6 +277,7 @@ export class ContentGuardService {
           message_id: Number(messageId),
           disable_notification: true,
           protect_content: true,
+          ...(threadId ? { message_thread_id: threadId } : {}),
         });
         const json = (await res.json()) as {
           ok: boolean;
@@ -267,6 +312,7 @@ export class ContentGuardService {
   private async upload(
     fileName: string,
     buf: Buffer,
+    threadId?: number,
   ): Promise<StoredRef | null> {
     const vault = this.vaultChatId;
     if (!vault) return null;
@@ -276,6 +322,7 @@ export class ContentGuardService {
       form.append('disable_notification', 'true');
       form.append('caption', `Syncourse cleaned copy · ${fileName}`);
       form.append('protect_content', 'true');
+      if (threadId) form.append('message_thread_id', String(threadId));
       form.append(
         'document',
         new Blob([new Uint8Array(buf)], { type: 'application/zip' }),
@@ -518,7 +565,7 @@ export class ContentGuardService {
       },
       orderBy: { createdAt: 'desc' },
       take: limit,
-      select: { id: true, fileId: true, chatId: true, fileMessageId: true },
+      select: { id: true, courseId: true, fileId: true, chatId: true, fileMessageId: true },
     });
     const olderRoom = limit - freshLinks.length;
     const links =
@@ -533,7 +580,7 @@ export class ContentGuardService {
               },
               orderBy: { createdAt: 'asc' },
               take: olderRoom,
-              select: { id: true, fileId: true, chatId: true, fileMessageId: true },
+              select: { id: true, courseId: true, fileId: true, chatId: true, fileMessageId: true },
             })),
           ]
         : freshLinks;
@@ -541,11 +588,16 @@ export class ContentGuardService {
       where: { vaultFileId: null, telegramFileId: { not: null } },
       orderBy: { id: 'asc' },
       take: limit,
-      select: { id: true, telegramFileId: true },
+      select: { id: true, resourceId: true, telegramFileId: true },
     });
     let done = 0;
     for (const link of links) {
-      const ref = await this.vaultCopy(link.fileId, link.chatId, link.fileMessageId);
+      const ref = await this.vaultCopy(
+        link.fileId,
+        link.chatId,
+        link.fileMessageId,
+        await this.courseThreadId(link.courseId),
+      );
       if (!ref) continue;
       await this.prisma.telegramCourseLink.update({
         where: { id: link.id },
@@ -559,7 +611,12 @@ export class ContentGuardService {
       done++;
     }
     for (const item of media) {
-      const ref = await this.vaultCopy(item.telegramFileId);
+      const ref = await this.vaultCopy(
+        item.telegramFileId,
+        undefined,
+        undefined,
+        await this.resourceThreadId(item.resourceId),
+      );
       if (!ref) continue;
       await this.prisma.resourceMedia.update({
         where: { id: item.id },
@@ -647,7 +704,12 @@ export class ContentGuardService {
     // A copy first: if the source disappears tomorrow, the scan still has a
     // file to read and delivery still has something to send.
     if (!ref) {
-      ref = await this.vaultCopy(link.fileId, link.chatId, link.fileMessageId);
+      ref = await this.vaultCopy(
+        link.fileId,
+        link.chatId,
+        link.fileMessageId,
+        await this.courseThreadId(link.courseId),
+      );
       if (ref) {
         await this.prisma.telegramCourseLink.update({
           where: { id: link.id },
@@ -713,7 +775,11 @@ export class ContentGuardService {
     if (shouldClean && removable.length) {
       const cleaned = stripContent(downloaded.buf, removable);
       if (cleaned) {
-        const uploaded = await this.upload(link.fileName ?? 'course.zip', cleaned);
+        const uploaded = await this.upload(
+          link.fileName ?? 'course.zip',
+          cleaned,
+          await this.courseThreadId(link.courseId),
+        );
         if (uploaded) {
           // Re-scan the copy we are about to deliver. Only findings that
           // survived the strip belong in the review list.
@@ -802,7 +868,12 @@ export class ContentGuardService {
         }
       : null;
     if (!ref) {
-      ref = await this.vaultCopy(media.telegramFileId);
+      ref = await this.vaultCopy(
+        media.telegramFileId,
+        undefined,
+        undefined,
+        await this.resourceThreadId(media.resourceId),
+      );
       if (ref) {
         await this.prisma.resourceMedia.update({
           where: { id: media.id },
@@ -864,7 +935,11 @@ export class ContentGuardService {
     if (shouldClean && removable.length) {
       const cleaned = stripContent(downloaded.buf, removable);
       if (cleaned) {
-        const uploaded = await this.upload(media.fileName ?? 'resource.zip', cleaned);
+        const uploaded = await this.upload(
+          media.fileName ?? 'resource.zip',
+          cleaned,
+          await this.resourceThreadId(media.resourceId),
+        );
         if (uploaded) {
           const residualReport = analyzeContent(
             media.fileName ?? 'resource',

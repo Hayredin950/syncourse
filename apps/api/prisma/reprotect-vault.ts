@@ -12,6 +12,8 @@
  *   npx tsx apps/api/prisma/reprotect-vault.ts --limit 200
  */
 import { PrismaClient } from '@prisma/client';
+import { configuredVaultChatId, vaultThreadId } from '../src/telegram/vault-config';
+import { vaultTopicForSlugs } from '../src/telegram/vault-plan';
 
 const prisma = new PrismaClient();
 const token = process.env.TELEGRAM_BOT_TOKEN || '';
@@ -47,10 +49,15 @@ async function reachable(chatId: number): Promise<boolean> {
 }
 
 async function resolveVault(): Promise<number | null> {
-  const configured = (process.env.TELEGRAM_VAULT_CHAT_ID || '').trim();
-  if (configured) {
-    if (/^-?\d+$/.test(configured)) return Number(configured);
-    const res = await api('getChat', { chat_id: configured });
+  // The committed config is the normal source. It is written by
+  // `vault-group.ts` after the private forum is created.
+  const configured = configuredVaultChatId();
+  if (configured && (await reachable(configured))) return configured;
+
+  const envValue = (process.env.TELEGRAM_VAULT_CHAT_ID || '').trim();
+  if (envValue) {
+    if (/^-?\d+$/.test(envValue)) return Number(envValue);
+    const res = await api('getChat', { chat_id: envValue });
     const json = (await res.json()) as { ok: boolean; result?: { id?: number } };
     if (json.ok && typeof json.result?.id === 'number') return json.result.id;
   }
@@ -66,6 +73,7 @@ interface Candidate {
   vaultChatId: bigint | null;
   vaultMessageId: bigint | null;
   vaultFileId: string | null;
+  threadId?: number;
 }
 
 async function replace(candidate: Candidate, vault: number): Promise<'protected' | 'skipped' | 'failed'> {
@@ -77,6 +85,7 @@ async function replace(candidate: Candidate, vault: number): Promise<'protected'
       caption: 'Syncourse vault copy',
       disable_notification: true,
       protect_content: true,
+      ...(candidate.threadId ? { message_thread_id: candidate.threadId } : {}),
     });
     const json = (await res.json()) as {
       ok: boolean;
@@ -125,6 +134,59 @@ async function replace(candidate: Candidate, vault: number): Promise<'protected'
   }
 }
 
+/** Shelf for each course, including the parent category slug. */
+async function courseThreadIds(
+  courseIds: string[],
+): Promise<Map<string, number | undefined>> {
+  const out = new Map<string, number | undefined>();
+  if (!courseIds.length) return out;
+  const rows = await prisma.courseCategory.findMany({
+    where: { courseId: { in: courseIds } },
+    select: {
+      courseId: true,
+      category: { select: { slug: true, parent: { select: { slug: true } } } },
+    },
+  });
+  const slugs = new Map<string, string[]>();
+  for (const row of rows) {
+    const list = slugs.get(row.courseId) ?? [];
+    list.push(row.category.slug);
+    if (row.category.parent?.slug) list.push(row.category.parent.slug);
+    slugs.set(row.courseId, list);
+  }
+  for (const id of courseIds) {
+    out.set(id, vaultThreadId(vaultTopicForSlugs(slugs.get(id) ?? [])));
+  }
+  return out;
+}
+
+/** Shelf for each resource, including the parent category slug. */
+async function resourceThreadIds(
+  resourceIds: string[],
+): Promise<Map<string, number | undefined>> {
+  const out = new Map<string, number | undefined>();
+  if (!resourceIds.length) return out;
+  const rows = await prisma.resource.findMany({
+    where: { id: { in: resourceIds } },
+    select: {
+      id: true,
+      category: { select: { slug: true, parent: { select: { slug: true } } } },
+    },
+  });
+  for (const row of rows) {
+    out.set(
+      row.id,
+      vaultThreadId(
+        vaultTopicForSlugs([row.category?.slug, row.category?.parent?.slug]),
+      ),
+    );
+  }
+  for (const id of resourceIds) {
+    if (!out.has(id)) out.set(id, vaultThreadId(vaultTopicForSlugs([])));
+  }
+  return out;
+}
+
 async function main() {
   if (!token) throw new Error('TELEGRAM_BOT_TOKEN is missing');
   const vault = await resolveVault();
@@ -137,6 +199,7 @@ async function main() {
     take: limit,
     select: {
       id: true,
+      courseId: true,
       fileName: true,
       vaultChatId: true,
       vaultMessageId: true,
@@ -152,6 +215,7 @@ async function main() {
           take: remaining,
           select: {
             id: true,
+            resourceId: true,
             fileName: true,
             vaultChatId: true,
             vaultMessageId: true,
@@ -160,9 +224,30 @@ async function main() {
         })
       : [];
 
+  const courseTopics = await courseThreadIds(courses.map((row) => row.courseId));
+  const resourceTopics = await resourceThreadIds(
+    resources.map((row) => row.resourceId),
+  );
+
   const candidates: Candidate[] = [
-    ...courses.map((row) => ({ kind: 'course' as const, label: row.fileName ?? row.id, ...row })),
-    ...resources.map((row) => ({ kind: 'resource' as const, label: row.fileName ?? row.id, ...row })),
+    ...courses.map((row) => ({
+      kind: 'course' as const,
+      id: row.id,
+      label: row.fileName ?? row.id,
+      vaultChatId: row.vaultChatId,
+      vaultMessageId: row.vaultMessageId,
+      vaultFileId: row.vaultFileId,
+      threadId: courseTopics.get(row.courseId),
+    })),
+    ...resources.map((row) => ({
+      kind: 'resource' as const,
+      id: row.id,
+      label: row.fileName ?? row.id,
+      vaultChatId: row.vaultChatId,
+      vaultMessageId: row.vaultMessageId,
+      vaultFileId: row.vaultFileId,
+      threadId: resourceTopics.get(row.resourceId),
+    })),
   ];
 
   console.log(`vault ${vault} · ${candidates.length} copy/copies to protect`);
@@ -172,7 +257,7 @@ async function main() {
     const result = await replace(candidate, vault);
     if (result === 'protected') {
       protectedCount++;
-      console.log(`✓ ${candidate.label}`);
+      console.log(`✓ ${candidate.label}${candidate.threadId ? ` → topic ${candidate.threadId}` : ''}`);
     } else if (result === 'failed') {
       failed++;
     }
