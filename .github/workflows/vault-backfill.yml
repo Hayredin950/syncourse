@@ -1,0 +1,48 @@
+name: vault-backfill
+
+# Drain the pre-forum backlog: every course/resource file that has a Telegram
+# file_id but no vault copy yet is sent to its shelf in the private forum.
+#
+# The ten-minute content-guard cron does this a few files at a time. This
+# workflow exists to catch up after the forum was created, and to finish a
+# backlog without waiting hours. Safe to re-run; it only picks rows whose
+# vaultFileId is still null.
+#
+# Required repository secrets: DATABASE_URL, TELEGRAM_BOT_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'How many files to vault in this run (max 500)'
+        required: false
+        default: '200'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vault-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Copy pending files into the vault
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: npx tsx apps/api/prisma/vault-backfill.ts --limit "${{ inputs.limit || '200' }}"
