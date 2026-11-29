@@ -35,6 +35,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Sliding-window limiter shared by every worker in one process. */
 class RateWindow {
   private stamps: number[] = [];
+  private lastGrant = 0;
   private chain: Promise<void> = Promise.resolve();
 
   constructor(
@@ -48,12 +49,20 @@ class RateWindow {
       for (;;) {
         const now = Date.now();
         this.stamps = this.stamps.filter((at) => now - at < this.windowMs);
-        if (this.stamps.length < this.perMinute) {
+        // Spread the quota evenly instead of firing twenty in one second:
+        // Telegram tolerates the burst less well than a steady trickle.
+        const gap = this.windowMs / this.perMinute;
+        const waitForGap = this.lastGrant + gap - now;
+        if (this.stamps.length < this.perMinute && waitForGap <= 0) {
           this.stamps.push(now);
+          this.lastGrant = now;
           return;
         }
-        const oldest = this.stamps[0];
-        await sleep(Math.max(50, this.windowMs - (now - oldest) + 20));
+        const waitForWindow =
+          this.stamps.length >= this.perMinute
+            ? this.windowMs - (now - this.stamps[0]) + 20
+            : 0;
+        await sleep(Math.max(50, waitForWindow, waitForGap));
       }
     });
     this.chain = next.catch(() => undefined);
