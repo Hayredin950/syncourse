@@ -1249,9 +1249,9 @@ select.badge option, .toolbar-select option { background: #1a1815; color: #f5f2e
   transition: border-color .15s, background .15s;
 }
 /* Password dots inherit the 14px text size and render as pinpricks in Urbanist.
-   A step up plus a little tracking makes the masked value legible without
-   turning the field into a different control. */
-.form-input[type="password"], .auth-input input[type="password"] { font-size: 18px; letter-spacing: .16em; }
+   Scale the mask up so the dots read at a glance; the revealed text keeps the
+   field's normal size. */
+.form-input[type="password"], .auth-input input[type="password"] { font-size: 22px; letter-spacing: .14em; }
 /* The wide tracking belongs to the dots, not to the hint inside the field.
    Without the second selector the auth placeholder inherited 18px + .16em and
    clipped to "Password (min 8 charact…". */
