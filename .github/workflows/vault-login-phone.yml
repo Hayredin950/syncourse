@@ -1,0 +1,68 @@
+name: vault-login-phone
+
+# Phone-code login for the automation account, in two dispatches.
+#
+#   1. mode=send, phone=+...     → Telegram sends a code to syncourse101.
+#   2. mode=signin, code=12345   → completes the login and prints the session.
+#
+# The short-lived state (unauthorised session + phoneCodeHash) is kept on the
+# temporary `vault-login-state` branch. Delete that branch after storing the
+# session as TELEGRAM_USER_SESSION.
+#
+# This repository is private; the inputs and logs are visible only to its
+# collaborators.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'send or signin'
+        required: true
+        default: 'send'
+        type: choice
+        options: [send, signin]
+      phone:
+        description: 'syncourse101 phone number (send only)'
+        required: false
+      code:
+        description: 'Telegram login code (signin only)'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vault-login-phone
+  cancel-in-progress: true
+
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Configure git for the state branch
+        run: |
+          git config user.name "syncourse-bot"
+          git config user.email "bot@syncourse.local"
+
+      - name: Phone-code login
+        env:
+          MODE: ${{ inputs.mode }}
+          TELEGRAM_AUTOMATION_PHONE: ${{ inputs.phone || secrets.TELEGRAM_AUTOMATION_PHONE }}
+          CODE: ${{ inputs.code }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_AUTOMATION_PASSWORD: ${{ secrets.TELEGRAM_AUTOMATION_PASSWORD }}
+        run: npx tsx apps/api/prisma/vault-login-phone.ts
