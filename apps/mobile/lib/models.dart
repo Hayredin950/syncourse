@@ -304,6 +304,9 @@ class CourseDetail {
       reviewTotal;
   final double durationMin;
   final bool isPremium, saved, liked;
+
+  /// First week after publishing — the same badge the cards show.
+  final bool isNew;
   final List<String> tags, audience, categoryNames;
   final LecturerLite? lecturer;
   final List<LecturerLite> lecturers;
@@ -336,6 +339,7 @@ class CourseDetail {
     this.isPremium = false,
     this.saved = false,
     this.liked = false,
+    this.isNew = false,
     this.tags = const [],
     this.audience = const [],
     this.categoryNames = const [],
@@ -371,6 +375,7 @@ class CourseDetail {
         isPremium: j['isPremium'] as bool? ?? false,
         saved: j['saved'] as bool? ?? false,
         liked: j['liked'] as bool? ?? false,
+        isNew: j['isNew'] as bool? ?? false,
         tags: ((j['tags'] as List?) ?? []).cast<String>(),
         audience: ((j['audience'] as List?) ?? []).cast<String>(),
         categoryNames: ((j['categoryNames'] as List?) ?? []).cast<String>(),

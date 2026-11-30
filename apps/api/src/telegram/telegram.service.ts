@@ -2768,6 +2768,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       premiumActive: premiumAccess,
       appUrl: APP_URL,
       inside: this.manifestSummary(files) || null,
+      isNew: Date.now() - course.publishedAt.getTime() < 7 * 24 * 60 * 60 * 1000,
     });
     const shareUrl =
       `https://t.me/share/url?url=${encodeURIComponent(`${APP_URL}/courses/${course.slug}`)}` +
@@ -7412,6 +7413,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       price: true,
       originalPrice: true,
       isPremium: true,
+      publishedAt: true,
       contentType: true,
       thumbnailUrl: true,
       bannerUrl: true,

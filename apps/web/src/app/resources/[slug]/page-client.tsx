@@ -299,6 +299,18 @@ export function ResourceDetailView({ slug }: { slug: string }) {
               </>
             )}
             {r.isPremium && <span className="badge primary res-kicker__badge">Premium</span>}
+            {r.isNew && (
+              <span
+                className="badge"
+                style={{
+                  background: "var(--success-ink)",
+                  color: "#10231a",
+                  fontWeight: 800,
+                }}
+              >
+                New
+              </span>
+            )}
           </span>
           <h1 className="display res-hero__title">{r.title}</h1>
           {r.summary && <p className="res-hero__lede">{r.summary}</p>}

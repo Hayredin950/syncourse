@@ -50,6 +50,7 @@ const base: CourseCardFacts = {
   premiumActive: false,
   appUrl: 'https://syncourse.pages.dev',
   inside: '📄 <b>120</b> files inside · 3.4 GB · 90 video',
+  isNew: false,
 };
 
 test('the header is the same on every screen', () => {

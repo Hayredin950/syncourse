@@ -531,6 +531,19 @@ export function CourseDetailView({ slug }: { slug: string }) {
         />
         <div className="hero-content detail-hero__content">
           <span className="eyebrow">
+            {course.isNew && (
+              <span
+                className="badge"
+                style={{
+                  background: "var(--success-ink)",
+                  color: "#10231a",
+                  marginRight: 8,
+                  fontWeight: 800,
+                }}
+              >
+                New
+              </span>
+            )}
             {course.categoryNames.join(" · ") || "Course"} · {course.level}
           </span>
           <h1 className="display" style={{ fontSize: "clamp(30px,4vw,52px)" }}>{course.title}</h1>

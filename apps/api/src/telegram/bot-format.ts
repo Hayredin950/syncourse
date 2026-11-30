@@ -106,6 +106,8 @@ export interface CourseCardFacts {
   premiumActive: boolean;
   appUrl: string;
   inside: string | null;
+  /** Published in the last 7 days — the live card badges it. */
+  isNew: boolean;
 }
 
 function ratingChip(ratingAvg: number, ratingCount: number): string {
@@ -140,6 +142,7 @@ export function priceLine(
 /** The course card: title, one fact line, the files, the price. Nothing else. */
 export function courseCardHtml(f: CourseCardFacts): string {
   const meta = [
+    f.isNew ? '🆕 New' : null,
     f.typeLabel,
     f.level ? `🎚 ${esc(f.level)}` : null,
     ratingChip(f.ratingAvg, f.ratingCount),

@@ -1565,6 +1565,21 @@ class _Hero extends StatelessWidget {
                                 fontWeight: FontWeight.w800,
                                 color: Colors.black)),
                       ),
+                    if (s.isNew)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppColors.success,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text('NEW',
+                            style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: .3,
+                                color: Color(0xFF10231A))),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 8),
