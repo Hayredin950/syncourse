@@ -1,7 +1,8 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { Building2, Plus, Search, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, Building2, Plus, Search, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { del, get, post, patch } from "@/lib/api";
 import type { AdminPublisherRow } from "@/lib/types";
@@ -30,6 +31,10 @@ export default function AdminPublishersPage() {
 function AdminPublishers() {
   const toast = useAdminToast();
   const wantsNew = useSearchParams().get("new") === "1";
+  // ?edit=<id>&from=<public path> comes from the staff shortcut on a channel.
+  const editId = useSearchParams().get("edit");
+  const from = useSearchParams().get("from") ?? "";
+  const back = from.startsWith("/") ? from : "/organizations";
   const [rows, setRows] = useState<AdminPublisherRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -54,6 +59,13 @@ function AdminPublishers() {
     if (wantsNew) open(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantsNew]);
+
+  useEffect(() => {
+    if (!editId || rows.length === 0) return;
+    const row = rows.find((p) => p.id === editId);
+    if (row) open(row);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editId, rows]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -133,6 +145,11 @@ function AdminPublishers() {
 
   return (
     <div>
+      {from.startsWith("/") && (
+        <Link href={back} className="admin-back">
+          <ArrowLeft size={13} /> Back to channel page
+        </Link>
+      )}
       <div className="admin-page-head">
         <div>
           <h1>Publishers</h1>

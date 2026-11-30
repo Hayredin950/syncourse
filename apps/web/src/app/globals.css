@@ -1414,6 +1414,7 @@ select option { background: var(--s-3); color: var(--ink-1); }
 .res-card__glyph { color: rgba(255,255,255,.42); }
 .res-card__type { position: absolute; top: 9px; left: 9px; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: var(--r-full); background: rgba(8,7,6,.78); backdrop-filter: blur(6px); color: var(--ink-1); font-size: 10px; font-weight: 700; letter-spacing: .01em; }
 .res-card__premium { position: absolute; top: 9px; right: 9px; padding: 4px 9px; border-radius: var(--r-full); background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); font-size: 10px; font-weight: 800; }
+.res-card__new { position: absolute; top: 9px; left: 9px; padding: 4px 9px; border-radius: var(--r-full); background: var(--success-ink); color: #10231a; font-size: 10px; font-weight: 800; letter-spacing: .04em; }
 .res-card__body { display: flex; flex-direction: column; gap: 7px; padding: 13px 14px 14px; flex: 1; }
 .res-card__title { font-size: 13px; font-weight: 700; line-height: 1.35; color: hsl(var(--foreground)); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .res-card__excerpt { font-size: 12px; line-height: 1.55; color: hsl(var(--muted-foreground)); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

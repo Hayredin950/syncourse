@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
-import type { TelegramCourseLink } from '@prisma/client';
+import { Prisma, type TelegramCourseLink } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { partFromFile, organizeParts } from '../telegram-ingest/telegram-feed.parser';
@@ -9,6 +9,8 @@ import type { DraftPayload } from '../telegram-ingest/draft-parser';
 import { autoPublishBlockers } from '../telegram-ingest/draft-fields';
 import { withPartNumbers } from './part-numbering';
 import { isUnsupportedArchive, parseManifest, type ArchiveManifest } from './content-guard';
+import { PipelineService } from '../pipeline/pipeline.service';
+import { HAS_BYTES_WHERE, HAS_FILES_WHERE, hasBytes } from '../common/file-rules';
 import {
   botHeader,
   catalogRowHtml,
@@ -123,8 +125,9 @@ interface TelegramMessage {
     chat?: { id: number; username?: string };
     message_thread_id?: number;
     document?: { file_id: string; file_name?: string; file_size?: number; mime_type?: string };
-    video?: { file_id: string; file_name?: string; file_size?: number };
-    audio?: { file_id: string; file_name?: string; file_size?: number };
+    video?: { file_id: string; file_name?: string; file_size?: number; mime_type?: string };
+    audio?: { file_id: string; file_name?: string; file_size?: number; mime_type?: string };
+    photo?: { file_id: string; file_size?: number }[];
     text?: string;
     caption?: string;
   };
@@ -249,6 +252,25 @@ const GROUP_URL = process.env.TELEGRAM_PUBLIC_GROUP || 'https://t.me/syncourse_c
 const CHANNEL_HANDLE = (process.env.TELEGRAM_CHANNEL_HANDLE || 'syncourse1').replace(/^@/, '');
 /** Community-group archive. Course posts stay here after the channel copy expires. */
 const GROUP_CHAT_ID = process.env.TELEGRAM_GROUP_ID || '-1003949840205';
+
+/**
+ * Telegram caps a `/start` deep-link payload at 64 characters.
+ *
+ * Course slugs are long enough that `dl_` + slug can exceed that, and the
+ * channel's Download button then arrives truncated — the bot sees a slug that
+ * does not exist and answers "course not found". Every course link therefore
+ * addresses the row by its cuid, which is stable and ~25 characters.
+ */
+const START_PAYLOAD_MAX = 64;
+export function botStartLink(payload: string): string {
+  if (payload.length > START_PAYLOAD_MAX && process.env.NODE_ENV !== 'production') {
+    throw new Error(
+      `Telegram start payload is ${payload.length} chars (max ${START_PAYLOAD_MAX}): ${payload}`,
+    );
+  }
+  return `https://t.me/${BOT_USERNAME}?start=${encodeURIComponent(payload)}`;
+}
+
 /** Days a course announcement stays in the public channel before it is removed. */
 const CHANNEL_POST_TTL_DAYS = Math.min(
   Math.max(Number(process.env.TELEGRAM_CHANNEL_TTL_DAYS) || 6, 5),
@@ -577,6 +599,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     private readonly cloudinary: CloudinaryService,
     private readonly drafts: IngestDraftService,
     private readonly support: SupportService,
+    private readonly pipeline: PipelineService,
   ) {}
 
   private get token(): string {
@@ -2200,12 +2223,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * to pick gets a complete card instead of a wall of options.
    */
   private async sendRandomCourse(chatId: number, threadId?: number | null, editMessageId?: number, userId?: number) {
-    const base = { deletedAt: null, telegramFiles: { some: {} } } as const;
+    const base: Prisma.CourseWhereInput = { deletedAt: null, ...HAS_FILES_WHERE };
     // Surprise a reader with something they can actually open: free courses for
     // everyone, the whole library only when a plan is active. If nothing free is
     // linked yet, fall back to the full set rather than showing an empty screen.
     const premiumOk = await this.canDownloadPremium(chatId).catch(() => false);
-    let where: { deletedAt: null; telegramFiles: { some: Record<string, never> }; isPremium?: boolean } = base;
+    let where: Prisma.CourseWhereInput = base;
     let total = await this.prisma.course.count({ where });
     if (!premiumOk) {
       where = { ...base, isPremium: false };
@@ -2378,7 +2401,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             title: c.title,
             slug: c.slug,
             // Open the card, not the raw file: the card shows the banner first.
-            deepLink: `${deepLinkBase}view_${c.slug}`,
+            // Address by id — a long slug overflows Telegram's start payload.
+            deepLink: `${deepLinkBase}view_${c.id}`,
             typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
             level: c.level?.name ?? null,
             ratingAvg: c.ratingAvg,
@@ -2625,8 +2649,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             title: c.title,
             slug: c.slug,
             // title itself is a t.me deep-link when the file is ready — tap it
-            // anywhere to receive the file; no per-course buttons needed
-            deepLink: l ? `${deepLinkBase}${c.slug}` : null,
+            // anywhere to receive the file; no per-course buttons needed.
+            // By id: a long slug overflows Telegram's 64-char start payload.
+            deepLink: l ? `${deepLinkBase}${c.id}` : null,
             typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
             level: c.level?.name ?? null,
             ratingAvg: c.ratingAvg,
@@ -2709,7 +2734,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const files = await this.prisma.telegramCourseLink.findMany({
-      where: { courseId: course.id },
+      where: { courseId: course.id, ...HAS_BYTES_WHERE },
       orderBy: [{ moduleOrder: 'asc' }, { partIndex: 'asc' }],
     });
     const link = files[0] ?? null;
@@ -2826,7 +2851,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const course = await this.prisma.course.findUnique({
       where: { slug },
       include: {
-        telegramFiles: true,
+        telegramFiles: { where: HAS_BYTES_WHERE },
         tags: true,
         categories: { include: { category: true } },
         level: true,
@@ -2835,7 +2860,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     if (!course || course.deletedAt) return { posted: false, reason: 'Course not found' };
     if (course.telegramFiles.length === 0) {
-      return { posted: false, reason: 'No files are linked to this course yet' };
+      return { posted: false, reason: 'No deliverable files are linked to this course yet' };
     }
     const settled = new Set(['clean', 'cleaned', 'media-only']);
     const held = course.telegramFiles.filter((f) => !settled.has(f.scanStatus));
@@ -2868,11 +2893,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       appUrl: APP_URL,
     });
 
-    const bot = `https://t.me/${BOT_USERNAME}`;
     const kb: KbButton[][] = [
-      [{ text: '📥 Open in bot', url: `${bot}?start=view_${course.slug}`, style: 'primary' }],
+      [{ text: '📥 Open in bot', url: botStartLink(`view_${course.id}`), style: 'primary' }],
       [
-        { text: '⬇️ Download', url: `${bot}?start=dl_${course.slug}`, style: 'success' },
+        { text: '⬇️ Download', url: botStartLink(`dl_${course.id}`), style: 'success' },
         { text: '🌐 Catalogue', url: `${APP_URL}/browse` },
       ],
     ];
@@ -3150,7 +3174,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           {
             title: c.title,
             // Open the card, not the raw file: the banner comes first.
-            url: `${bot}?start=view_${c.slug}`,
+            url: botStartLink(`view_${c.id}`),
             meta,
             by: lecturerLine(c),
           },
@@ -3528,10 +3552,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     };
     const [channelRole, groupRole] = await Promise.all([role(channel), role(group)]);
     const settled = ['clean', 'cleaned', 'media-only'];
-    const settledWhere = {
+    const settledWhere: Prisma.CourseWhereInput = {
       deletedAt: null,
-      telegramFiles: { some: {}, none: { scanStatus: { notIn: settled } } },
-    } as const;
+      telegramFiles: {
+        some: HAS_BYTES_WHERE,
+        none: { AND: [HAS_BYTES_WHERE, { scanStatus: { notIn: settled } }] },
+      },
+    };
     const cutoff = new Date(Date.now() - CHANNEL_POST_TTL_DAYS * 24 * 60 * 60 * 1000);
     const [total, announced, live, dueToExpire, neverAnnounced, missingGroupCopy] = await Promise.all([
       this.prisma.course.count({ where: { deletedAt: null } }),
@@ -3596,10 +3623,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     index: { posted: boolean; updated?: boolean; reason?: string };
   }> {
     const settled = ['clean', 'cleaned', 'media-only'];
-    const settledWhere = {
+    const settledWhere: Prisma.CourseWhereInput = {
       deletedAt: null,
-      telegramFiles: { some: {}, none: { scanStatus: { notIn: settled } } },
-    } as const;
+      telegramFiles: {
+        some: HAS_BYTES_WHERE,
+        none: { AND: [HAS_BYTES_WHERE, { scanStatus: { notIn: settled } }] },
+      },
+    };
     // First fill the channel with courses that were never posted; only then
     // spend the remaining budget refreshing posts that may have changed. A
     // newest-first-only query would starve older courses forever.
@@ -4227,8 +4257,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // group by course — a multi-part course would otherwise render one
     // identical button per file
     const courses = await this.prisma.course.findMany({
-      where: { deletedAt: null, telegramFiles: { some: {} } },
-      select: { id: true, title: true, _count: { select: { telegramFiles: true } } },
+      where: { deletedAt: null, ...HAS_FILES_WHERE },
+      select: {
+        id: true,
+        title: true,
+        _count: { select: { telegramFiles: { where: HAS_BYTES_WHERE } } },
+      },
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
@@ -4324,8 +4358,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async startUnlinkWizard(chatId: number, userId: number, threadId?: number | null) {
     // group by course, else a 35-part course fills the picker with itself
     const courses = await this.prisma.course.findMany({
-      where: { deletedAt: null, telegramFiles: { some: {} } },
-      select: { id: true, title: true, _count: { select: { telegramFiles: true } } },
+      where: { deletedAt: null, ...HAS_FILES_WHERE },
+      select: {
+        id: true,
+        title: true,
+        _count: { select: { telegramFiles: { where: HAS_BYTES_WHERE } } },
+      },
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
@@ -5006,6 +5044,120 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Import the picture or attachment at a t.me message link into Cloudinary.
+   *
+   * The admin console lets an operator paste a Telegram link instead of
+   * uploading from disk. Bot API has no `getMessage`, so the message is
+   * forwarded to the operator's DM, read, and deleted again. Images go through
+   * the same QR-cleaning path as a direct upload; documents keep their bytes.
+   */
+  async importMediaFromMessageLink(
+    url: string,
+    viaChatId: number,
+  ): Promise<
+    | { ok: true; url: string; fileName: string | null; kind: string; bytes: number }
+    | { ok: false; code: 'unparsable' | 'unresolved' | 'unreachable' | 'nofile' | 'too-large'; detail?: string }
+  > {
+    const parsed = parseTelegramLink(url);
+    if (!parsed) return { ok: false, code: 'unparsable' };
+    try {
+      const chatRes = parsed.chatUsername
+        ? await this.api('getChat', { chat_id: `@${parsed.chatUsername}` })
+        : await this.api('getChat', { chat_id: parsed.chatId });
+      const chatJson = (await chatRes.json()) as {
+        ok: boolean;
+        result?: { id: number; username?: string };
+        description?: string;
+      };
+      if (!chatJson.ok || !chatJson.result) {
+        return { ok: false, code: 'unresolved', detail: chatJson.description ?? 'unknown chat' };
+      }
+
+      const fwdRes = await this.api('forwardMessage', {
+        chat_id: viaChatId,
+        from_chat_id: chatJson.result.id,
+        message_id: parsed.messageId,
+        disable_notification: true,
+      });
+      const msgJson = (await fwdRes.json()) as TelegramMessage;
+      if (!msgJson.ok || !msgJson.result) {
+        return { ok: false, code: 'unreachable', detail: msgJson.description ?? 'not found' };
+      }
+      const m = msgJson.result;
+      if (m.message_id) await this.deleteMessage(viaChatId, m.message_id);
+
+      const photo = m.photo && m.photo.length > 0 ? m.photo[m.photo.length - 1] : undefined;
+      const doc = m.document ?? m.video ?? m.audio;
+      const fileId = photo?.file_id ?? doc?.file_id;
+      if (!fileId) return { ok: false, code: 'nofile' };
+
+      // Bot API getFile only serves files up to 20 MB. Check the declared size
+      // first so a big video fails with a useful message instead of a 400.
+      const declared = (photo?.file_size ?? doc?.file_size ?? 0) / 1024 / 1024;
+      if (declared > 19.5) {
+        return { ok: false, code: 'too-large', detail: `${declared.toFixed(1)} MB (Telegram's bot download ceiling is 20 MB)` };
+      }
+
+      const fileRes = await this.api('getFile', { file_id: fileId });
+      const fileJson = (await fileRes.json()) as {
+        ok: boolean;
+        result?: { file_path?: string; file_size?: number };
+        description?: string;
+      };
+      if (!fileJson.ok || !fileJson.result?.file_path) {
+        return { ok: false, code: 'unreachable', detail: fileJson.description ?? 'no file path' };
+      }
+      const sizeMb = (fileJson.result.file_size ?? 0) / 1024 / 1024;
+      if (sizeMb > 19.5) {
+        return { ok: false, code: 'too-large', detail: `${sizeMb.toFixed(1)} MB (Telegram's bot download ceiling is 20 MB)` };
+      }
+
+      const bytesRes = await fetch(
+        `https://api.telegram.org/file/bot${this.token}/${fileJson.result.file_path}`,
+      );
+      if (!bytesRes.ok) {
+        return { ok: false, code: 'unreachable', detail: `download failed (${bytesRes.status})` };
+      }
+      const buffer = Buffer.from(new Uint8Array(await bytesRes.arrayBuffer()));
+      const mime =
+        doc?.mime_type ??
+        bytesRes.headers.get('content-type') ??
+        (photo ? 'image/jpeg' : 'application/octet-stream');
+      const fileName = doc?.file_name ?? null;
+
+      if (mime.startsWith('image/')) {
+        const upload = await this.cloudinary.uploadBuffer(buffer, mime, 'covers');
+        return { ok: true, url: upload.url, fileName, kind: 'image', bytes: buffer.length };
+      }
+      if (mime.startsWith('video/') || mime.startsWith('audio/')) {
+        const upload = await this.cloudinary.uploadFile(
+          buffer,
+          mime,
+          'syncourse/uploads',
+          'video',
+          fileName,
+        );
+        return { ok: true, url: upload.url, fileName, kind: mime.split('/')[0], bytes: buffer.length };
+      }
+      // Cloudinary's free raw bucket stops at 10 MB; Telegram's ceiling is 20.
+      if (sizeMb > 9.5) {
+        return { ok: false, code: 'too-large', detail: `${sizeMb.toFixed(1)} MB (document ceiling is 10 MB)` };
+      }
+      const upload = await this.cloudinary.uploadFile(
+        buffer,
+        mime,
+        'syncourse/documents',
+        'raw',
+        fileName,
+      );
+      return { ok: true, url: upload.url, fileName, kind: 'file', bytes: buffer.length };
+    } catch (err) {
+      this.logger.error(`import media failed: ${(err as Error).message}`);
+      return { ok: false, code: 'unreachable', detail: (err as Error).message };
+    }
+  }
+
   private async unlinkCourse(chatId: number, slug: string, threadId?: number | null) {
     if (!slug) return this.sendText(chatId, 'Usage: /unlink <course-slug>', threadId);
     const course = await this.prisma.course.findUnique({ where: { slug }, select: { id: true, title: true } });
@@ -5106,15 +5258,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const [courses, users, links, downloads, lessons, reviews] = await Promise.all([
       this.prisma.course.count({ where: { deletedAt: null } }),
       this.prisma.user.count(),
-      this.prisma.telegramCourseLink.count(),
+      this.prisma.telegramCourseLink.count({ where: HAS_BYTES_WHERE }),
       this.prisma.downloadEvent.count(),
       this.prisma.lesson.count(),
       this.prisma.review.count(),
     ]);
     // distinct courses — a 35-part import would otherwise fill this with one title
     const recentCourses = await this.prisma.course.findMany({
-      where: { deletedAt: null, telegramFiles: { some: {} } },
-      select: { title: true, slug: true, _count: { select: { telegramFiles: true } } },
+      where: { deletedAt: null, ...HAS_FILES_WHERE },
+      select: {
+        title: true,
+        slug: true,
+        _count: { select: { telegramFiles: { where: HAS_BYTES_WHERE } } },
+      },
       orderBy: { updatedAt: 'desc' },
       take: 5,
     });
@@ -6243,8 +6399,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /** Send the course file (or forward it) to a chat — premium caption + actions. */
   private async sendCourseFile(chatId: number, slug: string, threadId?: number | null) {
-    const course = await this.prisma.course.findUnique({
-      where: { slug },
+    // The channel's Download button carries the cuid (Telegram truncates long
+    // start payloads); older links may still carry a slug. Accept either.
+    const course = await this.prisma.course.findFirst({
+      where: { deletedAt: null, OR: [{ id: slug }, { slug }] },
       select: {
         id: true,
         title: true,
@@ -6646,6 +6804,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (course.isPremium && !(await this.canDownloadPremium(chatId))) {
       return this.denyPremiumDownload(chatId, course.title, threadId);
     }
+    // Final choke point for every callback (dlp/dlm/dlall). A 0 MB row is an
+    // empty upload: it must not be sent, and it must not pad the banner count.
+    files = files.filter(hasBytes);
+    if (files.length === 0) {
+      return this.sendText(chatId, 'That upload is empty, so there is nothing to send.', threadId);
+    }
     // The banner stays at the top of the chat while the files land below it.
     // Pickers pass `banner = false` because their own header is already visible.
     if (banner && files.length) {
@@ -6913,7 +7077,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     courseIds: string[],
   ): Promise<Map<string, { count: number; sizeMb: number; firstName: string | null }>> {
     const rows = await this.prisma.telegramCourseLink.findMany({
-      where: { courseId: { in: courseIds } },
+      where: { courseId: { in: courseIds }, ...HAS_BYTES_WHERE },
       select: { courseId: true, fileName: true, fileSizeMb: true, moduleOrder: true, partIndex: true },
       orderBy: [{ moduleOrder: 'asc' }, { partIndex: 'asc' }],
     });
@@ -7259,6 +7423,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       _count: { select: { lessons: true } },
     } as const;
     const firstToken = arg.split(/\s+/)[0] ?? '';
+    // 0) exact id. Telegram `/start` payloads are capped at 64 characters, so
+    //    every bot deep link carries the cuid (25 chars) rather than a slug
+    //    that can be longer than the whole payload once `view_`/`dl_` is added.
+    const byId = await this.prisma.course.findFirst({
+      where: { id: firstToken, deletedAt: null },
+      select,
+    });
+    if (byId) return byId;
     // 1) exact slug
     const bySlug = await this.prisma.course.findUnique({ where: { slug: firstToken }, select });
     if (bySlug) return bySlug;
@@ -7468,7 +7640,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             title: c.title,
             slug: c.slug,
             // Open the card, not the raw file: the banner and price come first.
-            deepLink: `${deepLinkBase}view_${c.slug}`,
+            deepLink: `${deepLinkBase}view_${c.id}`,
             typeLabel: TYPE_LABELS[c.contentType] ?? '📘 Course',
             level: c.level?.name ?? null,
             ratingAvg: c.ratingAvg,
@@ -7608,9 +7780,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       return { created: false };
     }
-    return this.prisma.telegramCourseLink
-      .create({ data: { ...input, partIndex: input.partIndex ?? (await this.nextPartIndex(input)) } })
-      .then(() => ({ created: true }));
+    const created = await this.prisma.telegramCourseLink.create({
+      data: { ...input, partIndex: input.partIndex ?? (await this.nextPartIndex(input)) },
+    });
+    // Newly linked file → vault + scan + channel post now, not at the next
+    // cron tick hours from now.
+    this.pipeline.kick('link');
+    return { created: true };
   }
 
   /**
@@ -7688,7 +7864,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   > {
     const files = withPartNumbers(
       await this.prisma.telegramCourseLink.findMany({
-        where: { courseId },
+        where: { courseId, ...HAS_BYTES_WHERE },
         orderBy: [{ moduleOrder: 'asc' }, { partIndex: 'asc' }, { createdAt: 'asc' }],
       }),
     );
@@ -8267,11 +8443,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   async status() {
     // one entry per course, not per file
     const linked = await this.prisma.course.findMany({
-      where: { deletedAt: null, telegramFiles: { some: {} } },
+      where: { deletedAt: null, ...HAS_FILES_WHERE },
       select: {
         title: true,
         slug: true,
         telegramFiles: {
+          where: HAS_BYTES_WHERE,
           select: { fileName: true, chatUsername: true, fileSizeMb: true },
           orderBy: [{ moduleOrder: 'asc' }, { partIndex: 'asc' }],
         },

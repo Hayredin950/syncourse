@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { get } from "@/lib/api";
 import type { OrganizationDetail } from "@/lib/types";
 import { compact } from "@/lib/format";
@@ -12,6 +12,7 @@ import { CoverImage } from "@/components/CoverImage";
 import { MobileHeader } from "@/components/Nav";
 import { ShareButton } from "@/components/ShareButton";
 import { SkEntityPage } from "@/components/Skeleton";
+import StaffEditLink from "@/components/StaffEditLink";
 import { TitleRow, TitleToolbar, type EntityCourse, type SortMode, type ViewMode } from "@/components/TitleList";
 
 /**
@@ -27,7 +28,11 @@ export default function PublisherPage({
   slug?: string;
 }) {
   const params = useParams<{ slug: string }>();
+  const pathname = usePathname();
   const slug = slugProp ?? params?.slug ?? "";
+  // This component serves both /organizations/<slug> and /publishers/<slug>;
+  // return the editor to the page they actually came from.
+  const publicPath = pathname || `/organizations/${slug}`;
   const [o, setO] = useState<OrganizationDetail | null>(null);
   const [error, setError] = useState(false);
   const [sort, setSort] = useState<SortMode>("top");
@@ -103,7 +108,13 @@ export default function PublisherPage({
             </p>
           </div>
         </div>
-        <ShareButton title={`${o.name} on Syncourse`} label="Share channel" />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <ShareButton title={`${o.name} on Syncourse`} label="Share channel" />
+          <StaffEditLink
+            href={`/admin/publishers?edit=${o.id}&from=${encodeURIComponent(publicPath)}`}
+            label="Edit in admin"
+          />
+        </div>
       </div>
 
       {o.description && (

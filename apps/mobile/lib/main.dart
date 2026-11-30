@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'features.dart';
 import 'models.dart';
 import 'screens/assistant_screen.dart';
 import 'screens/auth_screen.dart';
@@ -15,6 +16,7 @@ import 'screens/circles_screen.dart';
 import 'screens/course_detail_screen.dart';
 import 'screens/download_screen.dart';
 import 'screens/entity_screens.dart';
+import 'screens/features_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/lesson_screen.dart';
 import 'screens/legal_screen.dart';
@@ -61,10 +63,14 @@ class _SynCourseAppState extends State<SynCourseApp> {
   bool _legalChecked = false;
   bool _shellReady = false;
   bool _updatePrompted = false;
+  bool _featurePrompted = false;
 
   @override
   void initState() {
     super.initState();
+    // Load the server's feature answer immediately: the shell needs it to hide
+    // unfinished shelves even before a reader signs in.
+    unawaited(FeaturesController.instance.refresh());
     // Google's callback can only redirect to the API, which then bounces to
     // `syncourse://auth?token=…`. Catch that link, store the session and return
     // to the shell. Only Android and iOS have a registered handler today.
@@ -85,6 +91,10 @@ class _SynCourseAppState extends State<SynCourseApp> {
       final me = await Api.me();
       if (!mounted) return;
       setState(() => _user = me);
+      // The identity is known now, so staff previews and the reader's unseen
+      // release are part of the answer.
+      await FeaturesController.instance.refresh();
+      if (!mounted) return;
       // A brand-new account sees the welcome flow once. It is pushed after the
       // first frame so the navigator and the shell both exist.
       if (me.onboardedAt == null && !_onboardingShown) {
@@ -96,14 +106,18 @@ class _SynCourseAppState extends State<SynCourseApp> {
       } else {
         _shellReady = true;
         // The update prompt is the one that matters when both are due: show it
-        // first, then the legal nudge once the dialog is gone.
-        _maybePromptUpdate().whenComplete(_maybePromptLegal);
+        // first, then the legal nudge, then any feature release.
+        _maybePromptUpdate()
+            .whenComplete(_maybePromptLegal)
+            .whenComplete(_maybePromptFeatureRelease);
       }
     } catch (_) {
       if (mounted) setState(() => _user = null);
+      // Signed out still gets the public catalogue.
+      await FeaturesController.instance.refresh();
       // Signed out is still a shell worth updating.
       _shellReady = true;
-      _maybePromptUpdate();
+      _maybePromptUpdate().whenComplete(_maybePromptFeatureRelease);
     }
   }
 
@@ -121,6 +135,19 @@ class _SynCourseAppState extends State<SynCourseApp> {
     if (navContext == null) return;
     _updatePrompted = true;
     await showUpdateDialog(navContext);
+  }
+
+  /// One-time release notice per launch, like the web's dialog. The server
+  /// returns only releases this reader has not seen, so dismissing it is a
+  /// one-line write and a failure simply shows it again next launch.
+  Future<void> _maybePromptFeatureRelease() async {
+    if (_featurePrompted) return;
+    final release = FeaturesController.instance.release;
+    if (release == null) return;
+    final navContext = _navigator.currentContext;
+    if (navContext == null) return;
+    _featurePrompted = true;
+    await showFeatureReleaseDialog(navContext, release);
   }
 
   /// The web's `LegalConsent`, once per app run. A failure is silent: the
@@ -198,189 +225,197 @@ class _SynCourseAppState extends State<SynCourseApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Syncourse',
-      navigatorKey: _navigator,
-      scaffoldMessengerKey: _messenger,
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark,
-      initialRoute: '/',
-      builder: (context, child) {
-        if (MediaQuery.sizeOf(context).width < kDesktopBreakpoint ||
-            child == null) {
-          return child ?? const SizedBox.shrink();
-        }
-        // The web keeps its TopNav and footer around every route, so the
-        // desktop frame sits outside the Navigator rather than inside the home
-        // tab. Pushed pages therefore keep the same chrome.
-        // `Material` is not just a surface here: it also installs the
-        // DefaultTextStyle the chrome relies on. Without it, every Text in the
-        // top bar and footer falls back to Flutter's error style (yellow
-        // underline), and hovering an InkWell throws in Material.of because
-        // there is no ancestor to paint the ripple on.
-        return Material(
-          color: AppColors.bg,
-          // The web's `.site-shell`: one warm light source above the page so
-          // the near-black never reads as a flat void.
-          child: DecoratedBox(
-            decoration: const BoxDecoration(gradient: AppGradients.shell),
-            child: Column(
-              children: [
-                DesktopTopBar(
-                  tab: _tab,
-                  user: _user,
-                  onTab: _goTab,
-                  onCircles: () => _push('/circles'),
-                  onPremium: () => _push('/premium'),
-                  onSignIn: () {
-                    _push('/auth').then((_) => _loadMe());
-                  },
-                  onDownload: () => _push('/download'),
-                  onSearch: (q) => _push('/search', {'q': q}),
-                  onBrowseType: (type) => _push('/browse', {'type': type}),
-                  onResources: () => _push('/resources'),
-                  onEthiopian: () => _push('/ethiopian'),
-                  onBooks: () => _push('/books'),
-                  onNotifications: () => _push('/notifications'),
-                  onAdmin: () => _openWeb('https://syncourse.pages.dev/admin'),
-                ),
-                Expanded(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints:
-                          const BoxConstraints(maxWidth: kPageMaxWidth),
-                      child: child,
+    return FeatureScope(
+      controller: FeaturesController.instance,
+      child: MaterialApp(
+        title: 'Syncourse',
+        navigatorKey: _navigator,
+        scaffoldMessengerKey: _messenger,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.dark,
+        initialRoute: '/',
+        builder: (context, child) {
+          if (MediaQuery.sizeOf(context).width < kDesktopBreakpoint ||
+              child == null) {
+            return child ?? const SizedBox.shrink();
+          }
+          // The web keeps its TopNav and footer around every route, so the
+          // desktop frame sits outside the Navigator rather than inside the home
+          // tab. Pushed pages therefore keep the same chrome.
+          // `Material` is not just a surface here: it also installs the
+          // DefaultTextStyle the chrome relies on. Without it, every Text in the
+          // top bar and footer falls back to Flutter's error style (yellow
+          // underline), and hovering an InkWell throws in Material.of because
+          // there is no ancestor to paint the ripple on.
+          return Material(
+            color: AppColors.bg,
+            // The web's `.site-shell`: one warm light source above the page so
+            // the near-black never reads as a flat void.
+            child: DecoratedBox(
+              decoration: const BoxDecoration(gradient: AppGradients.shell),
+              child: Column(
+                children: [
+                  DesktopTopBar(
+                    tab: _tab,
+                    user: _user,
+                    onTab: _goTab,
+                    onCircles: () => _push('/circles'),
+                    onPremium: () => _push('/premium'),
+                    onSignIn: () {
+                      _push('/auth').then((_) => _loadMe());
+                    },
+                    onDownload: () => _push('/download'),
+                    onSearch: (q) => _push('/search', {'q': q}),
+                    onBrowseType: (type) => _push('/browse', {'type': type}),
+                    onResources: () => _push('/resources'),
+                    onEthiopian: () => _push('/ethiopian'),
+                    onBooks: () => _push('/books'),
+                    onNotifications: () => _push('/notifications'),
+                    onAdmin: () =>
+                        _openWeb('https://syncourse.pages.dev/admin'),
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints:
+                            const BoxConstraints(maxWidth: kPageMaxWidth),
+                        child: child,
+                      ),
                     ),
                   ),
-                ),
-                DesktopFooter(
-                  onDownload: () => _push('/download'),
-                  onOpenWeb: () => _openWeb('https://syncourse.pages.dev'),
-                  onLegal: (slug) => _push('/legal/$slug'),
-                ),
-              ],
+                  DesktopFooter(
+                    onDownload: () => _push('/download'),
+                    onOpenWeb: () => _openWeb('https://syncourse.pages.dev'),
+                    onLegal: (slug) => _push('/legal/$slug'),
+                  ),
+                ],
+              ),
             ),
-          ),
-        );
-      },
-      routes: {
-        '/': (_) => Shell(
-              key: _shell,
-              onTabChanged: (index) {
-                if (mounted) setState(() => _tab = index);
-                if (index == 5) _loadMe();
-              },
-            ),
-        '/auth': (_) => const AuthScreen(),
-        '/browse': (_) => const BrowseScreen(),
-        '/ask': (_) => const AssistantScreen(),
-        '/search': (_) => const SearchScreen(),
-        '/my-learning': (_) => const MyLearningScreen(),
-        '/offline': (_) => const OfflineScreen(),
-        '/certificates': (_) => const CertificatesScreen(),
-        '/lists': (_) => const ListsScreen(),
-        '/me': (_) => const ProfileScreen(),
-        '/premium': (_) => const PremiumScreen(),
-        '/circles': (_) => const CirclesScreen(),
-        '/paths': (_) => const PathsScreen(),
-        '/recommendations': (_) => const RecommendationsScreen(),
-        '/books': (_) => const BooksScreen(),
-        '/ethiopian': (_) => const EthiopianScreen(),
-        '/updates': (_) => const UpdatesScreen(),
-        '/lecturers': (_) => const LecturersScreen(),
-        '/organizations': (_) => const OrganizationsScreen(),
-        '/download': (_) => const DownloadScreen(),
-        '/notifications': (_) => const NotificationsScreen(),
-        '/support': (_) => const SupportScreen(),
-        '/onboarding': (_) => const OnboardingScreen(),
-      },
-      onGenerateRoute: (settings) {
-        final name = settings.name ?? '';
-        if (name.startsWith('/courses/')) {
-          final parts = name.split('/');
-          if (parts.length == 3) {
+          );
+        },
+        routes: {
+          '/': (_) => Shell(
+                key: _shell,
+                onTabChanged: (index) {
+                  if (mounted) setState(() => _tab = index);
+                  if (index == 5) _loadMe();
+                },
+              ),
+          '/auth': (_) => const AuthScreen(),
+          '/browse': (_) => const BrowseScreen(),
+          '/ask': (_) => const AssistantScreen(),
+          '/search': (_) => const SearchScreen(),
+          '/my-learning': (_) => const MyLearningScreen(),
+          '/offline': (_) => const OfflineScreen(),
+          '/certificates': (_) => const CertificatesScreen(),
+          '/lists': (_) => const ListsScreen(),
+          '/me': (_) => const ProfileScreen(),
+          '/premium': (_) => const PremiumScreen(),
+          '/circles': (_) => const CirclesScreen(),
+          '/paths': (_) => const PathsScreen(),
+          '/recommendations': (_) => const RecommendationsScreen(),
+          '/books': (_) =>
+              const FeatureGate(feature: 'books', child: BooksScreen()),
+          '/ethiopian': (_) =>
+              const FeatureGate(feature: 'ethiopian', child: EthiopianScreen()),
+          '/features-admin': (_) => const FeaturesScreen(),
+          '/updates': (_) => const UpdatesScreen(),
+          '/lecturers': (_) => const LecturersScreen(),
+          '/organizations': (_) => const OrganizationsScreen(),
+          '/download': (_) => const DownloadScreen(),
+          '/notifications': (_) => const NotificationsScreen(),
+          '/support': (_) => const SupportScreen(),
+          '/onboarding': (_) => const OnboardingScreen(),
+        },
+        onGenerateRoute: (settings) {
+          final name = settings.name ?? '';
+          if (name.startsWith('/courses/')) {
+            final parts = name.split('/');
+            if (parts.length == 3) {
+              return MaterialPageRoute(
+                builder: (_) => CourseDetailScreen(slug: parts[2]),
+                settings: settings,
+              );
+            }
+            if (parts.length == 5 && parts[3] == 'lessons') {
+              return MaterialPageRoute(
+                builder: (_) => LessonScreen(lessonId: parts[4]),
+                settings: settings,
+              );
+            }
+          }
+          if (name.startsWith('/lists/')) {
             return MaterialPageRoute(
-              builder: (_) => CourseDetailScreen(slug: parts[2]),
+              builder: (_) =>
+                  ListDetailScreen(listId: name.substring('/lists/'.length)),
               settings: settings,
             );
           }
-          if (parts.length == 5 && parts[3] == 'lessons') {
+          if (name == '/resources') {
+            final args = settings.arguments;
+            final map = args is Map ? args : const {};
             return MaterialPageRoute(
-              builder: (_) => LessonScreen(lessonId: parts[4]),
+              builder: (_) => ResourcesScreen(
+                initialType: map['type'] as String?,
+                initialCategory: map['category'] as String?,
+                initialCategoryName: map['categoryName'] as String?,
+                initialTag: map['tag'] as String?,
+              ),
               settings: settings,
             );
           }
-        }
-        if (name.startsWith('/lists/')) {
-          return MaterialPageRoute(
-            builder: (_) =>
-                ListDetailScreen(listId: name.substring('/lists/'.length)),
-            settings: settings,
-          );
-        }
-        if (name == '/resources') {
-          final args = settings.arguments;
-          final map = args is Map ? args : const {};
-          return MaterialPageRoute(
-            builder: (_) => ResourcesScreen(
-              initialType: map['type'] as String?,
-              initialCategory: map['category'] as String?,
-              initialCategoryName: map['categoryName'] as String?,
-              initialTag: map['tag'] as String?,
-            ),
-            settings: settings,
-          );
-        }
-        if (name.startsWith('/resources/')) {
-          return MaterialPageRoute(
-            builder: (_) => ResourceDetailScreen(
-                slug: name.substring('/resources/'.length)),
-            settings: settings,
-          );
-        }
-        if (name.startsWith('/paths/')) {
-          return MaterialPageRoute(
-            builder: (_) =>
-                PathDetailScreen(id: name.substring('/paths/'.length)),
-            settings: settings,
-          );
-        }
-        if (name.startsWith('/lecturers/')) {
-          return MaterialPageRoute(
-            builder: (_) => LecturerDetailScreen(
-                slug: name.substring('/lecturers/'.length)),
-            settings: settings,
-          );
-        }
-        if (name.startsWith('/publishers/')) {
-          return MaterialPageRoute(
-            builder: (_) => OrganizationDetailScreen(
-                slug: name.substring('/publishers/'.length)),
-            settings: settings,
-          );
-        }
-        if (name.startsWith('/organizations/')) {
-          return MaterialPageRoute(
-            builder: (_) => OrganizationDetailScreen(
-                slug: name.substring('/organizations/'.length)),
-            settings: settings,
-          );
-        }
-        if (name.startsWith('/u/')) {
-          return MaterialPageRoute(
-            builder: (_) =>
-                PublicProfileScreen(username: name.substring('/u/'.length)),
-            settings: settings,
-          );
-        }
-        if (name.startsWith('/legal/')) {
-          return MaterialPageRoute(
-            builder: (_) => LegalScreen(type: name.substring('/legal/'.length)),
-            settings: settings,
-          );
-        }
-        return null;
-      },
+          if (name.startsWith('/resources/')) {
+            return MaterialPageRoute(
+              builder: (_) => ResourceDetailScreen(
+                  slug: name.substring('/resources/'.length)),
+              settings: settings,
+            );
+          }
+          if (name.startsWith('/paths/')) {
+            return MaterialPageRoute(
+              builder: (_) =>
+                  PathDetailScreen(id: name.substring('/paths/'.length)),
+              settings: settings,
+            );
+          }
+          if (name.startsWith('/lecturers/')) {
+            return MaterialPageRoute(
+              builder: (_) => LecturerDetailScreen(
+                  slug: name.substring('/lecturers/'.length)),
+              settings: settings,
+            );
+          }
+          if (name.startsWith('/publishers/')) {
+            return MaterialPageRoute(
+              builder: (_) => OrganizationDetailScreen(
+                  slug: name.substring('/publishers/'.length)),
+              settings: settings,
+            );
+          }
+          if (name.startsWith('/organizations/')) {
+            return MaterialPageRoute(
+              builder: (_) => OrganizationDetailScreen(
+                  slug: name.substring('/organizations/'.length)),
+              settings: settings,
+            );
+          }
+          if (name.startsWith('/u/')) {
+            return MaterialPageRoute(
+              builder: (_) =>
+                  PublicProfileScreen(username: name.substring('/u/'.length)),
+              settings: settings,
+            );
+          }
+          if (name.startsWith('/legal/')) {
+            return MaterialPageRoute(
+              builder: (_) =>
+                  LegalScreen(type: name.substring('/legal/'.length)),
+              settings: settings,
+            );
+          }
+          return null;
+        },
+      ),
     );
   }
 }

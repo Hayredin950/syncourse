@@ -391,6 +391,12 @@ class SignUploadDto {
   kind: 'image' | 'video' | 'file';
 }
 
+class TelegramMediaDto {
+  /** A t.me message link whose photo/document should be mirrored. */
+  @IsString()
+  link: string;
+}
+
 class TelegramLinkDto {
   @IsString()
   url: string;
@@ -815,6 +821,15 @@ export class AdminController {
     return this.admin.signUpload(user.id, dto.kind);
   }
 
+  /**
+   * Staff-only. Mirror the media at a pasted t.me link into Cloudinary, so the
+   * upload field can accept a Telegram link instead of a local file.
+   */
+  @Post('uploads/telegram')
+  importTelegramMedia(@CurrentUser() user: AuthUser, @Body() dto: TelegramMediaDto) {
+    return this.admin.importTelegramMedia(user.id, dto.link);
+  }
+
   // -----------------------------------------------------------------
   // Telegram — the bot's file commands, from the console
   // -----------------------------------------------------------------
@@ -835,6 +850,15 @@ export class AdminController {
   @Post('telegram/guard/scan')
   guardScan(@CurrentUser() user: AuthUser, @Body() dto: GuardScanDto) {
     return this.admin.guardScan(user.id, dto);
+  }
+
+  /**
+   * Staff-only. Vault + scan, publish settled packs, and dispatch the large
+   * worker in one click. Use when a fresh upload must go live immediately.
+   */
+  @Post('pipeline/run')
+  runPipeline(@CurrentUser() user: AuthUser) {
+    return this.admin.runPipeline(user.id);
   }
 
   /** Staff-only. Apply an operator's choice on a row in the review list. */

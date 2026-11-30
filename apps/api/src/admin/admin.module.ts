@@ -5,11 +5,12 @@ import { AdminService } from './admin.service';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { TelegramModule } from '../telegram/telegram.module';
 import { SupportModule } from '../support/support.module';
+import { PipelineModule } from '../pipeline/pipeline.module';
 
 @Module({
   // Cloudinary signs browser-direct uploads; Telegram backs the file-linking
   // console, so the bot's commands and the web share one implementation.
-  imports: [CloudinaryModule, TelegramModule, SupportModule],
+  imports: [CloudinaryModule, TelegramModule, SupportModule, PipelineModule],
   controllers: [AdminController],
   providers: [AdminService, AdminAuditInterceptor],
   exports: [AdminService, AdminAuditInterceptor],

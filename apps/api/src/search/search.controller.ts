@@ -25,6 +25,7 @@ export class SearchController {
 
   @Get()
   doSearch(
+    @CurrentUser() user?: AuthUser,
     @Query('q') q?: string,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
@@ -34,6 +35,7 @@ export class SearchController {
       limit: limit !== undefined ? Number(limit) : undefined,
       offset: offset !== undefined ? Number(offset) : undefined,
       type,
+      userId: user?.id,
     });
   }
 

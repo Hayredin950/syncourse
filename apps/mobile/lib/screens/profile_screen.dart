@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../features.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../updater.dart';
@@ -853,6 +854,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _library(UserProfile p) {
     final stats = p.stats;
     final paths = (_stats?['pathProgress'] as List?) ?? const [];
+    // Feature gates are server-authoritative; this only hides the door. The
+    // routes behind it are gated too.
+    final features = FeatureScope.watch(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -946,6 +950,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onTap: () => Navigator.pushNamed(context, '/circles'),
           ),
         ]),
+        if (p.isStaff) ...[
+          const SectionHead(title: 'Staff'),
+          _PanelRows(children: [
+            _Row(
+              icon: Icons.rocket_launch_outlined,
+              title: 'Feature releases',
+              subtitle: 'Preview, release or pull back unfinished shelves',
+              onTap: () => Navigator.pushNamed(context, '/features-admin'),
+            ),
+            _Row(
+              icon: Icons.admin_panel_settings_outlined,
+              title: 'Admin console',
+              subtitle: 'Courses, files, payments and the full web console',
+              onTap: () => _open('$_webApp/admin'),
+            ),
+          ]),
+        ],
         const SectionHead(title: 'Explore'),
         _PanelRows(children: [
           _Row(
@@ -954,18 +975,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
             subtitle: 'A shelf built from what you save, rate and download',
             onTap: () => Navigator.pushNamed(context, '/recommendations'),
           ),
-          _Row(
-            icon: Icons.menu_book_outlined,
-            title: 'Books',
-            subtitle: 'Open-licensed and public-domain titles by shelf',
-            onTap: () => Navigator.pushNamed(context, '/books'),
-          ),
-          _Row(
-            icon: Icons.school_outlined,
-            title: 'Ethiopian study material',
-            subtitle: 'Notes, slides and exams grouped by year',
-            onTap: () => Navigator.pushNamed(context, '/ethiopian'),
-          ),
+          if (features.canSee('books'))
+            _Row(
+              icon: Icons.menu_book_outlined,
+              title: 'Books',
+              subtitle: 'Open-licensed and public-domain titles by shelf',
+              onTap: () => Navigator.pushNamed(context, '/books'),
+            ),
+          if (features.canSee('ethiopian'))
+            _Row(
+              icon: Icons.school_outlined,
+              title: 'Ethiopian study material',
+              subtitle: 'Notes, slides and exams grouped by year',
+              onTap: () => Navigator.pushNamed(context, '/ethiopian'),
+            ),
           _Row(
             icon: Icons.new_releases_outlined,
             title: "What's new",

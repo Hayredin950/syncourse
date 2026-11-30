@@ -28,6 +28,8 @@ export default function EditCoursePage() {
 
 function EditCourse() {
   const slug = useSearchParams().get("slug") ?? "";
+  const from = useSearchParams().get("from") ?? "";
+  const back = from.startsWith("/") ? from : `/courses/${slug}`;
   const [course, setCourse] = useState<AdminCourseDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,9 +45,14 @@ function EditCourse() {
 
   return (
     <div>
-      <Link href={`/admin/courses/detail?slug=${slug}`} className="admin-back">
-        <ArrowLeft size={13} /> Course
-      </Link>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+        <Link href={back} className="admin-back">
+          <ArrowLeft size={13} /> Back to course page
+        </Link>
+        <Link href={`/admin/courses/detail?slug=${slug}`} className="admin-back">
+          Course admin
+        </Link>
+      </div>
 
       <div className="admin-page-head">
         <div>

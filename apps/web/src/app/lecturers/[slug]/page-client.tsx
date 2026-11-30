@@ -11,6 +11,7 @@ import { CoverImage } from "@/components/CoverImage";
 import { MobileHeader } from "@/components/Nav";
 import { ShareButton } from "@/components/ShareButton";
 import { SkEntityPage } from "@/components/Skeleton";
+import StaffEditLink from "@/components/StaffEditLink";
 import { TitleRow, TitleToolbar, type EntityCourse, type SortMode, type ViewMode } from "@/components/TitleList";
 
 /**
@@ -103,7 +104,13 @@ export default function LecturerPage({ slug: slugProp }: { slug?: string } = {})
             </p>
           </div>
         </div>
-        <ShareButton title={`${l.name} on Syncourse`} label="Share lecturer" />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <ShareButton title={`${l.name} on Syncourse`} label="Share lecturer" />
+          <StaffEditLink
+            href={`/admin/lecturers?edit=${l.id}&from=${encodeURIComponent(`/lecturers/${l.slug}`)}`}
+            label="Edit in admin"
+          />
+        </div>
       </div>
 
       {l.bio && (

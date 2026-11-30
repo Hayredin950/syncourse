@@ -3,13 +3,32 @@ import { PrismaService } from '../prisma/prisma.service';
 import { signMediaUrl, fileNameFromUrl } from '../common/signed-url.util';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
 import { NotificationsService } from '../notifications/notifications.service';
+import { FeatureService } from '../features/features.service';
 
 @Injectable()
 export class ContentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly feature: FeatureService,
   ) {}
+
+  /**
+   * A lesson on a shelf that is not public must behave as if it does not exist:
+   * a guessable id is not an entitlement. Staff previewing an `admin` feature
+   * still pass; an `off` feature is invisible to everyone.
+   */
+  private async assertCourseVisible(courseId: string, userId?: string): Promise<void> {
+    const viewer = await this.feature.viewer(userId);
+    if (viewer.excludedCategoryIds.length === 0) return;
+    const rows = await this.prisma.courseCategory.findMany({
+      where: { courseId },
+      select: { categoryId: true },
+    });
+    if (!viewer.canSeeAnyCategory(rows.map((r) => r.categoryId))) {
+      throw new NotFoundException('Lesson not found');
+    }
+  }
 
   /** Active Premium, read from the plan row. Never trusted from the client. */
   private async isPremium(userId?: string): Promise<boolean> {
@@ -34,6 +53,7 @@ export class ContentService {
       },
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.assertCourseVisible(lesson.courseId, userId);
 
     // The player needs to know what follows without fetching the whole course.
     // Sections and lessons are ordered exactly as the course page renders them,
@@ -136,6 +156,7 @@ export class ContentService {
       include: { course: true },
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.assertCourseVisible(lesson.courseId, userId);
 
     const early = isEarlyAccess(lesson.course.publishedAt);
     if (early) {
@@ -167,6 +188,7 @@ export class ContentService {
       include: { course: true, attachments: true },
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.assertCourseVisible(lesson.courseId, userId);
 
     const early = isEarlyAccess(lesson.course.publishedAt);
     if (early) {
@@ -196,6 +218,7 @@ export class ContentService {
   async recordDownload(lessonId: string, userId: string | undefined, quality?: string, method = 'app') {
     const lesson = await this.prisma.lesson.findUnique({ where: { id: lessonId }, include: { course: true } });
     if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.assertCourseVisible(lesson.courseId, userId);
     await this.assertCanDownload(lesson, userId);
     const event = await this.prisma.downloadEvent.create({
       data: {
@@ -243,6 +266,7 @@ export class ContentService {
       include: { course: true, files: { orderBy: { isBest: 'desc' } } },
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.assertCourseVisible(lesson.courseId, userId);
     await this.assertCanDownload(lesson, userId);
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
@@ -304,6 +328,7 @@ export class ContentService {
       },
     });
     if (!course || course.deletedAt) throw new NotFoundException('Course not found');
+    await this.assertCourseVisible(course.id, userId);
 
     // Archive courses are delivered as Telegram files. There is no app-hosted
     // media to save, and silently returning an empty manifest made the download

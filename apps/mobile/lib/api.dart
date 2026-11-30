@@ -211,6 +211,31 @@ class Api {
   static Future<void> markNotificationsRead([String? id]) =>
       post(id == null ? '/notifications/read' : '/notifications/read/$id');
 
+  // --- feature gates ---
+  /// What this viewer may see, plus one unseen release notice. Public on the
+  /// server so signed-out visitors hide unfinished shelves too; the bearer
+  /// token, when present, adds staff previews and the release.
+  static Future<FeatureCatalog> features() async {
+    final d = await get('/features');
+    return FeatureCatalog.fromJson(Map<String, dynamic>.from(d as Map));
+  }
+
+  static Future<void> markFeatureReleaseSeen(String id) =>
+      post('/features/releases/${Uri.encodeComponent(id)}/seen', {});
+
+  /// Staff console: every registered feature, including admin-only ones.
+  static Future<List<FeatureRecord>> adminFeatures() async {
+    final d = await get('/admin/features');
+    return ((d as List?) ?? const [])
+        .map((e) => FeatureRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  /// Flip one feature between `admin`, `public` and `off`. The API enforces
+  /// that the caller is staff and records the change in the audit log.
+  static Future<void> setFeatureStage(String key, String stage) =>
+      patch('/admin/features/${Uri.encodeComponent(key)}', {'stage': stage});
+
   /// Public "What's new" feed.
   static Future<List<Map<String, dynamic>>> updates() async {
     final d = await get('/updates');

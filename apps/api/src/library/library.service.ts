@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { FeatureService } from '../features/features.service';
 
 /**
  * Saved, liked and downloaded courses for one reader.
@@ -11,19 +12,26 @@ import { PrismaService } from '../prisma/prisma.service';
  */
 @Injectable()
 export class LibraryService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly feature: FeatureService,
+  ) {}
 
   async myLibrary(userId: string) {
+    const viewer = await this.feature.viewer(userId);
+    const include = {
+      course: { include: { categories: { select: { categoryId: true } } } },
+    } as const;
     const [saved, liked, downloads] = await Promise.all([
       this.prisma.savedCourse.findMany({
         where: { userId },
         orderBy: { createdAt: 'desc' },
-        include: { course: true },
+        include,
       }),
       this.prisma.likedCourse.findMany({
         where: { userId },
         orderBy: { createdAt: 'desc' },
-        include: { course: true },
+        include,
       }),
       // One row per course, newest first: a reader who pulled all six parts of
       // a course has taken one course, not six.
@@ -32,23 +40,32 @@ export class LibraryService {
         orderBy: { createdAt: 'desc' },
         distinct: ['courseId'],
         take: 60,
-        include: { course: true },
+        include,
       }),
     ]);
 
-    const downloaded = downloads.map((d) => this.flat(d.course, { downloadedAt: d.createdAt }));
+    // A shelf pulled back to admin-only disappears from a reader's library too:
+    // keeping the card would tell them the content still exists.
+    const visible = <T extends { course: { categories: { categoryId: string }[] } }>(rows: T[]) =>
+      rows.filter((r) => viewer.canSeeAnyCategory(r.course.categories.map((c) => c.categoryId)));
+    const savedRows = visible(saved);
+    const likedRows = visible(liked);
+    const downloadRows = visible(downloads);
+
+    const downloaded = downloadRows.map((d) => this.flat(d.course, { downloadedAt: d.createdAt }));
 
     return {
-      saved: saved.map((s) => this.flat(s.course, { savedAt: s.createdAt })),
-      liked: liked.map((l) => this.flat(l.course, { likedAt: l.createdAt })),
+      saved: savedRows.map((s) => this.flat(s.course, { savedAt: s.createdAt })),
+      liked: likedRows.map((l) => this.flat(l.course, { likedAt: l.createdAt })),
       downloaded,
-      counts: { saved: saved.length, liked: liked.length, downloaded: downloaded.length },
+      counts: { saved: savedRows.length, liked: likedRows.length, downloaded: downloaded.length },
     };
   }
 
   async saveCourse(userId: string, courseIdOrSlug: string) {
     const course = await this.findCourse(courseIdOrSlug);
     if (!course) throw new NotFoundException('Course not found');
+    await this.assertVisible(course, userId);
     const courseId = course.id;
     const existing = await this.prisma.savedCourse.findUnique({
       where: { userId_courseId: { userId, courseId } },
@@ -70,6 +87,7 @@ export class LibraryService {
   async likeCourse(userId: string, courseIdOrSlug: string) {
     const course = await this.findCourse(courseIdOrSlug);
     if (!course) throw new NotFoundException('Course not found');
+    await this.assertVisible(course, userId);
     const courseId = course.id;
     const existing = await this.prisma.likedCourse.findUnique({
       where: { userId_courseId: { userId, courseId } },
@@ -86,6 +104,18 @@ export class LibraryService {
     return this.prisma.course.findFirst({
       where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }], deletedAt: null },
     });
+  }
+
+  private async assertVisible(course: { id: string }, userId: string) {
+    const viewer = await this.feature.viewer(userId);
+    if (viewer.excludedCategoryIds.length === 0) return;
+    const rows = await this.prisma.courseCategory.findMany({
+      where: { courseId: course.id },
+      select: { categoryId: true },
+    });
+    if (!viewer.canSeeAnyCategory(rows.map((r) => r.categoryId))) {
+      throw new NotFoundException('Course not found');
+    }
   }
 
   private flat(course: any, extra: Record<string, unknown> = {}) {

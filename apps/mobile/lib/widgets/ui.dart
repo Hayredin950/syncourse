@@ -754,6 +754,12 @@ class ResourceTile extends StatelessWidget {
                     top: 8,
                     child: _Badge(text: 'Premium', tone: AppColors.accent),
                   ),
+                if (resource.isNew)
+                  const Positioned(
+                    left: 8,
+                    bottom: 8,
+                    child: _NewBadge(),
+                  ),
               ],
             ),
             Expanded(

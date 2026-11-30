@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ResourcesService } from '../resources/resources.service';
+import { FeatureService, courseCategoryFilter, resourceCategoryFilter } from '../features/features.service';
 
 /**
  * One tab on the search page. `people` and `channels` are the catalogue's
@@ -68,11 +69,18 @@ export class SearchService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly resources: ResourcesService,
+    private readonly feature: FeatureService,
   ) {}
 
   async search(
     q: string,
-    opts: { limit?: number; offset?: number; recordTrending?: boolean; type?: string } = {},
+    opts: {
+      limit?: number;
+      offset?: number;
+      recordTrending?: boolean;
+      type?: string;
+      userId?: string;
+    } = {},
   ) {
     const query = (q || '').trim();
     // Never let a query string turn into NaN/negative paging values: Prisma
@@ -97,8 +105,10 @@ export class SearchService {
     ]);
 
     if (!query) {
-      return this.browse(limit, offset, trending.map((t) => t.query), type);
+      return this.browse(limit, offset, trending.map((t) => t.query), type, opts.userId);
     }
+
+    const viewer = await this.feature.viewer(opts.userId);
 
     const wantsAll = type === 'all';
     const wantsCourses = wantsAll || type === 'courses';
@@ -116,9 +126,11 @@ export class SearchService {
 
     const [coursePage, resourcePage, lecturers, organizations, peopleTotal, channelsTotal] =
       await Promise.all([
-        wantsCourses ? this.coursePage(query, limit, offset) : Promise.resolve({ courses: [], total: 0 }),
+        wantsCourses
+          ? this.coursePage(query, limit, offset, viewer.excludedCategoryIds)
+          : Promise.resolve({ courses: [], total: 0 }),
         wantsResources
-          ? this.resources.searchPage(query, wantsAll ? 8 : limit, wantsAll ? 0 : offset)
+          ? this.resources.searchPage(query, wantsAll ? 8 : limit, wantsAll ? 0 : offset, opts.userId)
           : Promise.resolve({ resources: [], total: 0 }),
         wantsPeople
           ? this.prisma.lecturer.findMany({
@@ -175,7 +187,10 @@ export class SearchService {
    * below is the safety net. Only courses are involved here, so the filtered
    * tab cannot be made empty by a failure in an unrelated section.
    */
-  private async coursePage(query: string, limit: number, offset: number) {
+  private async coursePage(query: string, limit: number, offset: number, excluded: string[] = []) {
+    const excludedSet = new Set(excluded);
+    const visible = (c: { categories: { categoryId: string }[] }) =>
+      c.categories.every((cc) => !excludedSet.has(cc.categoryId));
     const ranked = await this.rankedIds(query, limit, offset);
     if (ranked) {
       const rows = await this.prisma.course.findMany({
@@ -187,13 +202,18 @@ export class SearchService {
       const byId = new Map(rows.map((c) => [c.id, c]));
       const ordered = ranked.ids
         .map((id) => byId.get(id))
-        .filter((c): c is NonNullable<typeof c> => Boolean(c));
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
+        // The raw SQL ranks ids before we know the viewer; drop any hit that
+        // sits on an unreleased shelf so a search cannot reveal it.
+        .filter(visible);
       return { courses: ordered.map(summary), total: ranked.total };
     }
 
     const insensitive = { contains: query, mode: 'insensitive' as const };
+    const gated = courseCategoryFilter(excluded);
     const where: Prisma.CourseWhereInput = {
       deletedAt: null,
+      ...(gated ? { AND: [gated] } : {}),
       OR: [
         { title: insensitive },
         { description: insensitive },
@@ -491,23 +511,33 @@ export class SearchService {
   // Empty query + fallback
   // ---------------------------------------------------------------
 
-  private async browse(limit: number, offset: number, trending: string[], type: SearchType = 'all') {
+  private async browse(
+    limit: number,
+    offset: number,
+    trending: string[],
+    type: SearchType = 'all',
+    userId?: string,
+  ) {
+    const viewer = await this.feature.viewer(userId);
+    const gated = courseCategoryFilter(viewer.excludedCategoryIds);
     if (type !== 'all') {
+      const courseWhere: Prisma.CourseWhereInput = {
+        deletedAt: null,
+        ...(gated ? { AND: [gated] } : {}),
+      };
       const [courses, courseTotal, resources, lecturers, organizations] = await Promise.all([
         type === 'courses'
           ? this.prisma.course.findMany({
-              where: { deletedAt: null },
+              where: courseWhere,
               orderBy: [{ ratingAvg: 'desc' }, { downloadCount: 'desc' }],
               take: limit,
               skip: offset,
               include: courseInclude,
             })
           : Promise.resolve([]),
-        type === 'courses'
-          ? this.prisma.course.count({ where: { deletedAt: null } })
-          : Promise.resolve(0),
+        type === 'courses' ? this.prisma.course.count({ where: courseWhere }) : Promise.resolve(0),
         type === 'resources'
-          ? this.resources.list({ limit, offset }).then((r) => r.results)
+          ? this.resources.list({ limit, offset }, userId).then((r) => r.results)
           : Promise.resolve([]),
         type === 'people'
           ? this.prisma.lecturer.findMany({ take: limit, skip: offset, orderBy: { name: 'asc' } })
@@ -517,11 +547,14 @@ export class SearchService {
           : Promise.resolve([]),
       ]);
 
+      const resourceGated = resourceCategoryFilter(viewer.excludedCategoryIds);
       const total =
         type === 'courses'
           ? courseTotal
           : type === 'resources'
-            ? await this.prisma.resource.count({ where: { deletedAt: null } })
+            ? await this.prisma.resource.count({
+                where: { deletedAt: null, ...(resourceGated ? { AND: [resourceGated] } : {}) },
+              })
             : type === 'people'
               ? await this.prisma.lecturer.count()
               : await this.prisma.organization.count();
@@ -540,15 +573,19 @@ export class SearchService {
       };
     }
 
+    const courseWhere: Prisma.CourseWhereInput = {
+      deletedAt: null,
+      ...(gated ? { AND: [gated] } : {}),
+    };
     const [courses, total, lecturers, organizations] = await Promise.all([
       this.prisma.course.findMany({
-        where: { deletedAt: null },
+        where: courseWhere,
         orderBy: [{ ratingAvg: 'desc' }, { downloadCount: 'desc' }],
         take: limit,
         skip: offset,
         include: courseInclude,
       }),
-      this.prisma.course.count({ where: { deletedAt: null } }),
+      this.prisma.course.count({ where: courseWhere }),
       this.prisma.lecturer.findMany({ take: 6, orderBy: { name: 'asc' } }),
       this.prisma.organization.findMany({ take: 6, orderBy: { name: 'asc' } }),
     ]);
@@ -568,10 +605,19 @@ export class SearchService {
   }
 
   /** Pre-index behaviour, kept as a safety net. */
-  private async legacySearch(query: string, limit: number, offset: number, trending: string[]) {
+  private async legacySearch(
+    query: string,
+    limit: number,
+    offset: number,
+    trending: string[],
+    userId?: string,
+  ) {
+    const viewer = await this.feature.viewer(userId);
+    const gated = courseCategoryFilter(viewer.excludedCategoryIds);
     const insensitive = { contains: query, mode: 'insensitive' as const };
     const courseWhere: Prisma.CourseWhereInput = {
       deletedAt: null,
+      ...(gated ? { AND: [gated] } : {}),
       OR: [
         { title: insensitive },
         { description: insensitive },
@@ -592,7 +638,7 @@ export class SearchService {
       this.prisma.course.count({ where: courseWhere }),
       this.prisma.lecturer.findMany({ where: { name: insensitive }, take: 6 }),
       this.prisma.organization.findMany({ where: { name: insensitive }, take: 6 }),
-      this.resources.search(query, 8),
+      this.resources.search(query, 8, userId),
     ]);
 
     return {

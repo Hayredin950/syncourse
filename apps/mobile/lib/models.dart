@@ -770,6 +770,10 @@ class ResourceSummary {
   final String id, type, title, slug;
   final String? summary, coverUrl;
   final bool isPremium, isFeatured;
+
+  /// First week after publishing — drives the "New" card badge, matching the
+  /// course badge and the web resource card.
+  final bool isNew;
   final int readMinutes, viewCount, downloadCount, mediaCount;
   final String? publishedAt;
   final Map<String, dynamic>? category, organization, lecturer;
@@ -792,6 +796,7 @@ class ResourceSummary {
     this.coverUrl,
     this.isPremium = false,
     this.isFeatured = false,
+    this.isNew = false,
     this.readMinutes = 0,
     this.viewCount = 0,
     this.downloadCount = 0,
@@ -820,6 +825,7 @@ class ResourceSummary {
         coverUrl: j['coverUrl'] as String?,
         isPremium: j['isPremium'] as bool? ?? false,
         isFeatured: j['isFeatured'] as bool? ?? false,
+        isNew: j['isNew'] as bool? ?? false,
         readMinutes: (j['readMinutes'] as num?)?.toInt() ?? 0,
         viewCount: (j['viewCount'] as num?)?.toInt() ?? 0,
         downloadCount: (j['downloadCount'] as num?)?.toInt() ?? 0,
@@ -1347,4 +1353,73 @@ class CategoryNode {
             .map((e) =>
                 CategoryNode.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
+}
+
+/// One server-authoritative feature gate, as returned by `GET /features` and
+/// `GET /admin/features`.
+///
+/// `stage` is `admin` (staff preview only), `public` (released to everyone) or
+/// `off` (hidden from every client, including staff). The client hides what it
+/// may not show, but the API re-checks the same row on every gated request, so
+/// hiding is convenience, never the security boundary.
+class FeatureRecord {
+  final String key, label, description, stage;
+  final String? categorySlug, deepLink, releasedAt;
+  final bool announceOnRelease;
+  final int sortOrder;
+
+  /// Only present on the admin list.
+  final String? lastReleaseTitle, lastReleaseAt;
+
+  FeatureRecord.fromJson(Map<String, dynamic> j)
+      : key = j['key'] as String? ?? '',
+        label = j['label'] as String? ?? '',
+        description = j['description'] as String? ?? '',
+        stage = j['stage'] as String? ?? 'off',
+        categorySlug = j['categorySlug'] as String?,
+        deepLink = j['deepLink'] as String?,
+        releasedAt = j['releasedAt'] as String?,
+        announceOnRelease = j['announceOnRelease'] as bool? ?? false,
+        sortOrder = (j['sortOrder'] as num?)?.toInt() ?? 0,
+        lastReleaseTitle = (j['lastRelease'] as Map?)?['title'] as String?,
+        lastReleaseAt = (j['lastRelease'] as Map?)?['releasedAt'] as String?;
+}
+
+/// The one-time "this just went live" notice a reader has not dismissed yet.
+class FeatureRelease {
+  final String id, featureKey, title, body;
+  final String? deepLink, releasedAt;
+
+  FeatureRelease.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as String? ?? '',
+        featureKey = j['featureKey'] as String? ?? '',
+        title = j['title'] as String? ?? '',
+        body = j['body'] as String? ?? '',
+        deepLink = j['deepLink'] as String?,
+        releasedAt = j['releasedAt'] as String?;
+}
+
+/// `GET /features` — the viewer's visible catalogue plus an unseen release.
+class FeatureCatalog {
+  final bool isStaff;
+  final List<FeatureRecord> features;
+  final FeatureRelease? release;
+
+  FeatureCatalog.fromJson(Map<String, dynamic> j)
+      : isStaff = j['isStaff'] as bool? ?? false,
+        features = ((j['features'] as List?) ?? const [])
+            .map((e) =>
+                FeatureRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        release = j['release'] is Map
+            ? FeatureRelease.fromJson(
+                Map<String, dynamic>.from(j['release'] as Map))
+            : null;
+
+  FeatureCatalog._(this.isStaff, this.features, this.release);
+
+  /// Same catalogue, different release notice. Used to close the dialog
+  /// immediately while the "seen" write is still in flight.
+  FeatureCatalog withRelease(FeatureRelease? next) =>
+      FeatureCatalog._(isStaff, features, next);
 }

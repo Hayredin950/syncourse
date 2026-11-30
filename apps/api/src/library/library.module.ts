@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
 import { LibraryController } from './library.controller';
 import { LibraryService } from './library.service';
+import { FeaturesModule } from '../features/features.module';
 
 @Module({
+  imports: [FeaturesModule],
   controllers: [LibraryController],
   providers: [LibraryService],
 })

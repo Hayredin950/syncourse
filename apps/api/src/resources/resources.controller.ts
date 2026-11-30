@@ -20,6 +20,7 @@ export class ResourcesController {
   @Public()
   @Get()
   list(
+    @CurrentUser() user?: AuthUser,
     @Query('type') type?: string,
     @Query('group') group?: string,
     @Query('category') category?: string,
@@ -44,7 +45,7 @@ export class ResourcesController {
       year: year ? Number(year) : undefined,
       limit: limit ? Number(limit) : undefined,
       offset: offset ? Number(offset) : undefined,
-    });
+    }, user?.id);
   }
 
   @Public()

@@ -13,10 +13,13 @@
 import { PrismaClient } from '@prisma/client';
 import { SearchService } from '../src/search/search.service';
 import { ResourcesService } from '../src/resources/resources.service';
+import { FeatureService } from '../src/features/features.service';
 import { warmUp } from './lib/db-warmup';
 
 const prisma = new PrismaClient();
-const search = new SearchService(prisma as never, new ResourcesService(prisma as never));
+const feature = new FeatureService(prisma as never);
+const resources = new ResourcesService(prisma as never, feature);
+const search = new SearchService(prisma as never, resources, feature);
 
 interface Case {
   q: string;

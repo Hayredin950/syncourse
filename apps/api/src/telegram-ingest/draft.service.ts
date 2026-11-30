@@ -59,6 +59,7 @@ import {
 } from './draft-fields';
 import { slugify } from './telegram-feed.parser';
 import { TelegramMediaResolver } from './media-resolver.service';
+import { PipelineService } from '../pipeline/pipeline.service';
 
 /** A document or video posted in a forum topic. */
 export interface DraftIncomingFile {
@@ -136,6 +137,7 @@ export class IngestDraftService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly media: TelegramMediaResolver,
+    private readonly pipeline: PipelineService,
   ) {}
 
   // ---------------------------------------------------------------
@@ -1475,7 +1477,7 @@ export class IngestDraftService {
     const files = payload.files ?? [];
     if (files.length === 0) return 0;
 
-    return this.prisma.$transaction(async (tx) => {
+    const added = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.telegramCourseLink.findMany({
         where: { courseId },
         select: { fileMessageId: true, fileName: true, fileSizeMb: true, moduleTitle: true, moduleOrder: true, partIndex: true },
@@ -1523,6 +1525,12 @@ export class IngestDraftService {
       if (rows.length > 0) await tx.telegramCourseLink.createMany({ data: rows });
       return rows.length;
     }, { timeout: 30_000 });
+
+    // A pack is only useful once vaulted, scanned and posted, and GitHub's cron
+    // is too unreliable to notice a new upload. Kick the pipeline from the
+    // event that actually created the links (throttled inside PipelineService).
+    if (added > 0) this.pipeline.kick('draft-files');
+    return added;
   }
 
   /**

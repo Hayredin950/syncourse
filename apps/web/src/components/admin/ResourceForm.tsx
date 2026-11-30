@@ -366,6 +366,7 @@ export function ResourceForm({ initial }: { initial?: AdminResourceDetail }) {
   const filesRef = useRef<HTMLInputElement>(null);
   const [queue, setQueue] = useState<{ at: number; total: number; percent: number; name: string } | null>(null);
   const [queueError, setQueueError] = useState("");
+  const [dropActive, setDropActive] = useState(false);
 
   /**
    * Attach a whole selection at once — the reason this exists is that a post
@@ -591,7 +592,35 @@ export function ResourceForm({ initial }: { initial?: AdminResourceDetail }) {
             </span>
           </div>
 
-          <div className="admin-card">
+          <div
+            className="admin-card"
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              setDropActive(true);
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+              setDropActive(false);
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer.files.length) return;
+              e.preventDefault();
+              setDropActive(false);
+              void addFiles(Array.from(e.dataTransfer.files));
+            }}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files);
+              if (!files.length) return;
+              e.preventDefault();
+              void addFiles(files);
+            }}
+            style={
+              dropActive
+                ? { outline: "1px dashed var(--adm-accent, #c8a24a)", outlineOffset: 3 }
+                : undefined
+            }
+          >
             <div className="admin-panel__head">
               <h3>
                 <Paperclip size={13} />
@@ -620,8 +649,8 @@ export function ResourceForm({ initial }: { initial?: AdminResourceDetail }) {
             <p className="page-desc" style={{ marginTop: 2 }}>
               Whatever the original post carried, in the order it should appear. Images and video play inline on
               the site, PDFs open in a reader, and everything else becomes a download row — the kind is what
-              decides. Pick as many files as you like at once; each one becomes its own row with the kind and size
-              filled in.
+              decides. Pick as many files as you like at once, or drop them onto this card / paste them from the
+              clipboard; each one becomes its own row with the kind and size filled in.
             </p>
 
             <input

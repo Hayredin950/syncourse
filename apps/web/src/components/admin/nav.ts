@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   Megaphone,
+  Rocket,
   Scale,
   ScrollText,
   Send,
@@ -114,6 +115,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
   {
     label: "System",
     items: [
+      {
+        href: "/admin/features",
+        label: "Feature releases",
+        icon: Rocket,
+        keywords: "feature flags gate release admin preview public off ethiopian books unfinished",
+      },
       {
         href: "/admin/telegram",
         label: "Telegram bot",

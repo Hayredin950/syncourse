@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../features.dart';
 import '../models.dart';
 import '../recent_courses.dart';
 import '../theme.dart';
@@ -310,6 +311,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     builder: (context, snap) {
                       final data = snap.data;
                       if (data == null) return const SizedBox.shrink();
+                      final showStudyMaterial =
+                          FeatureScope.watch(context).canSee('ethiopian');
                       final year = (data['year'] as num?)?.toInt();
                       final courses = ((data['courses'] as List?) ?? [])
                           .map((e) => CourseSummary.fromJson(
@@ -334,7 +337,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               onSeeAll: () => Navigator.pushNamed(
                                   context, '/recommendations'),
                             ),
-                          if (resources.isNotEmpty)
+                          if (resources.isNotEmpty && showStudyMaterial)
                             _ResourceRail(
                               title: 'Study material for your year',
                               resources: resources,
@@ -2197,6 +2200,28 @@ class _ResourceSpotlight extends StatelessWidget {
                               fontSize: 9.5,
                               fontWeight: FontWeight.w800,
                               color: Color(0xFF161310),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (r.isNew)
+                      Positioned(
+                        left: 12,
+                        bottom: 12,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: AppColors.success,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Text(
+                            'NEW',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: .4,
+                              color: Color(0xFF10231A),
                             ),
                           ),
                         ),

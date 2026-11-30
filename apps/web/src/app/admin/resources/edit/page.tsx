@@ -29,6 +29,8 @@ export default function EditResourcePage() {
 
 function EditResource() {
   const slug = useSearchParams().get("slug") ?? "";
+  const from = useSearchParams().get("from") ?? "";
+  const back = from.startsWith("/") ? from : `/resources/${slug}`;
   const [resource, setResource] = useState<AdminResourceDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,9 +46,14 @@ function EditResource() {
 
   return (
     <div>
-      <Link href="/admin/resources" className="admin-back">
-        <ArrowLeft size={13} /> Resources
-      </Link>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+        <Link href={back} className="admin-back">
+          <ArrowLeft size={13} /> Back to resource page
+        </Link>
+        <Link href="/admin/resources" className="admin-back">
+          Resource admin
+        </Link>
+      </div>
 
       <div className="admin-page-head">
         <div>

@@ -16,6 +16,7 @@ import 'package:video_player/video_player.dart';
 import '../api.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../widgets/staff_edit.dart';
 import '../widgets/ui.dart';
 
 const _panelDecoration = BoxDecoration(
@@ -850,6 +851,12 @@ class _ResourceFeature extends StatelessWidget {
                     top: 10,
                     child: _Tag(text: 'Premium', tone: AppColors.accent),
                   ),
+                if (resource.isNew)
+                  const Positioned(
+                    left: 10,
+                    bottom: 10,
+                    child: _Tag(text: 'NEW', tone: AppColors.success),
+                  ),
               ],
             ),
             Padding(
@@ -1076,6 +1083,12 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen> {
           padding: const EdgeInsets.only(bottom: 40),
           children: [
             SyncourseHeader(showBack: true, title: s.typeLabel),
+            StaffEditLink(
+              href: adminEditHref(
+                '/admin/resources/edit?slug=${Uri.encodeQueryComponent(s.slug)}',
+                from: '/resources/${s.slug}',
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: _Hero(

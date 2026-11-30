@@ -9,6 +9,7 @@ import { MobileHeader } from "@/components/Nav";
 import { LoadError } from "@/components/LoadError";
 import { SkCards } from "@/components/Skeleton";
 import BackButton from "@/components/BackButton";
+import FeatureGate from "@/components/FeatureGate";
 
 /**
  * Book shelves.
@@ -19,6 +20,14 @@ import BackButton from "@/components/BackButton";
  * permission-granted titles are hosted; the rest link out.
  */
 export default function BooksPage() {
+  return (
+    <FeatureGate feature="books">
+      <BookShelves />
+    </FeatureGate>
+  );
+}
+
+function BookShelves() {
   const [tree, setTree] = useState<CategoryNode[] | null>(null);
   const [failed, setFailed] = useState(false);
 

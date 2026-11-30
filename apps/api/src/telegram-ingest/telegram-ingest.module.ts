@@ -6,6 +6,7 @@ import { FeedImporter } from './feed-importer';
 import { IngestDraftService } from './draft.service';
 import { TelegramMediaResolver } from './media-resolver.service';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
+import { PipelineModule } from '../pipeline/pipeline.module';
 
 /**
  * Telegram channel ingestion — scrapes https://t.me/s/<channel> (or consumes
@@ -18,7 +19,7 @@ import { CloudinaryModule } from '../cloudinary/cloudinary.module';
  * admin console alike.
  */
 @Module({
-  imports: [CloudinaryModule],
+  imports: [CloudinaryModule, PipelineModule],
   controllers: [TelegramIngestController],
   providers: [TelegramIngestService, TelegramPreviewClient, FeedImporter, IngestDraftService, TelegramMediaResolver],
   exports: [TelegramIngestService, FeedImporter, IngestDraftService],

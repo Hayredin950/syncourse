@@ -13,6 +13,7 @@ import { PrismaClient } from '@prisma/client';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { SearchService } from '../src/search/search.service';
 import { ResourcesService } from '../src/resources/resources.service';
+import { FeatureService } from '../src/features/features.service';
 import { RetrievalService, keywordsOf, snippetOf } from '../src/assistant/retrieval/retrieval.service';
 import { AssistantService, cleanHistory, retrievalQuery } from '../src/assistant/assistant.service';
 import { resolveLlm } from '../src/assistant/llm/llm.provider';
@@ -35,9 +36,10 @@ const prisma = new PrismaClient(
     : undefined,
 );
 const db = prisma as unknown as PrismaService;
-const search = new SearchService(db, new ResourcesService(db));
+const feature = new FeatureService(db);
+const search = new SearchService(db, new ResourcesService(db, feature), feature);
 const retrieval = new RetrievalService(db, search);
-const assistant = new AssistantService(db, retrieval);
+const assistant = new AssistantService(db, retrieval, feature);
 
 let passed = 0;
 let failed = 0;

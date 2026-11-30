@@ -741,7 +741,14 @@ async function uploadCleaned(
     if (direct) return direct;
   }
 
-  const entity = await entityFor(client, vault);
+  // The vault is a forum with "Restrict saving content" on, so a message
+  // *inside* it cannot be forwarded — not even by the bot that sent it. That
+  // made every cleaned archive over 49 MB fail with "message has protected
+  // content and can't be forwarded". Stage the upload in an unprotected
+  // operator DM instead, then forward that copy into the vault; the forward is
+  // what mints the Bot API file_id deliveries use.
+  const staging = adminIds().find((id) => id !== vault) ?? vault;
+  const entity = await entityFor(client, staging);
   const sent = await withRetry(
     'upload',
     () =>
@@ -760,17 +767,27 @@ async function uploadCleaned(
     2,
   );
 
-  const direct = await botForward(vault, sent.id);
+  const direct = await botForward(staging, sent.id, vault);
   if (direct) {
     await dropUnprotected(client, entity, sent.id);
     return direct;
   }
 
-  // Some chats refuse a forward to themselves; an operator DM is the next best
-  // home. The file_id is valid from any chat, so delivery does not care.
+  // Older vaults without protected content allow a same-chat forward; keep
+  // that path working when no operator DM is configured.
+  if (staging !== vault) {
+    const viaVault = await botForward(vault, sent.id);
+    if (viaVault) {
+      await dropUnprotected(client, entity, sent.id);
+      return viaVault;
+    }
+  }
+
+  // Some chats refuse a forward to themselves; another operator DM is the next
+  // best home. The file_id is valid from any chat, so delivery does not care.
   for (const admin of adminIds()) {
-    if (admin === vault) continue;
-    const ref = await botForward(vault, sent.id, admin);
+    if (admin === vault || admin === staging) continue;
+    const ref = await botForward(staging, sent.id, admin);
     if (ref) {
       await dropUnprotected(client, entity, sent.id);
       return ref;
@@ -1554,6 +1571,43 @@ async function processLink(
     );
 
     if (report.status === 'clean') {
+      // `clean` is a verdict, not a location. A pack that is already clean can
+      // still be sitting outside the vault — legacy rows, or a >49 MB cleaned
+      // copy the old code had to stage in the admin DM because the protected
+      // vault refuses a forwarded message. Move it into the vault now, so
+      // "no findings" never means "left behind".
+      const notInVault = vault != null && Number(link.vaultChatId ?? 0n) !== vault;
+      if (notInVault) {
+        const cleanMb = (await stat(dest)).size / 1024 / 1024;
+        if (cleanMb > HARD_MAX_MB) {
+          const parts = await uploadSplitPack(
+            uploadClient,
+            vault,
+            dest,
+            name,
+            link,
+            report.findings,
+            args.partMb,
+          );
+          if (parts) {
+            console.log(`✓ ${label}: clean copy moved to vault as ${parts} part(s)`);
+            return 'cleaned';
+          }
+          await record(link.id, 'failed', report.findings);
+          console.warn(`  clean copy could not be uploaded; queued to retry`);
+          return 'failed';
+        }
+        const ref = await uploadCleaned(uploadClient, vault, dest, name);
+        if (ref) {
+          await record(link.id, 'clean', [], ref);
+          await dropOldVaultCopy(client, link);
+          console.log(`✓ ${label}: clean copy moved to vault`);
+          return 'clean';
+        }
+        await record(link.id, 'failed', report.findings);
+        console.warn(`  clean copy could not be uploaded; queued to retry`);
+        return 'failed';
+      }
       await record(link.id, 'clean', []);
       return 'clean';
     }

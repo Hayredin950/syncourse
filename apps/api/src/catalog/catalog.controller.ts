@@ -96,8 +96,8 @@ export class CatalogController {
   }
 
   @Get('learning-paths')
-  learningPaths() {
-    return this.catalog.learningPaths();
+  learningPaths(@CurrentUser() user?: AuthUser) {
+    return this.catalog.learningPaths(user?.id);
   }
 
   @Get('learning-paths/:id')

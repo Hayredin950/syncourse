@@ -28,6 +28,7 @@ import { useAuth } from "@/lib/auth";
 import { openAssistant } from "@/lib/assistantDock";
 import { rememberCourse } from "@/lib/recentCourses";
 import { StarPicker } from "@/components/StarRating";
+import StaffEditLink from "@/components/StaffEditLink";
 import { formatDuration, formatSec, compact, formatDate, plural, isOpaqueFileName, mediaTitle } from "@/lib/format";
 import { hueFromString, CourseCard } from "@/components/CourseCard";
 import { CoverImage } from "@/components/CoverImage";
@@ -612,6 +613,10 @@ export function CourseDetailView({ slug }: { slug: string }) {
         </div>
         {user?.isStaff && (
           <div className="detail-admin">
+            <StaffEditLink
+              href={`/admin/courses/edit?slug=${course.slug}&from=${encodeURIComponent(`/courses/${course.slug}`)}`}
+              label="Edit in admin"
+            />
             <button className="btn ghost" onClick={() => coverInputRef.current?.click()} disabled={coverBusy}>
               {coverBusy ? "Uploading…" : "✎ Edit cover"}
             </button>

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./phono.css";
 import { AuthProvider } from "@/lib/auth";
+import { FeaturesProvider } from "@/lib/features";
 import Shell from "@/components/Shell";
 
 export const metadata: Metadata = {
@@ -62,7 +63,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <AuthProvider>
-          <Shell>{children}</Shell>
+          <FeaturesProvider>
+            <Shell>{children}</Shell>
+          </FeaturesProvider>
         </AuthProvider>
       </body>
     </html>

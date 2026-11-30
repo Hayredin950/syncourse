@@ -45,6 +45,67 @@ model Category {
   @@index([parentId, sortOrder])
 }
 
+/// A releasable product surface (a shelf, a page, a whole feature).
+///
+/// `stage` is the single switch the API consults before it returns gated
+/// content. The default is `admin`, so a newly registered feature is invisible
+/// to readers until an admin explicitly releases it. `off` is the emergency
+/// stop: it hides the feature from everyone, staff included, while the rest of
+/// the site stays up.
+model Feature {
+  /// Stable machine key, e.g. `ethiopian`, `books`, `circles`.
+  key               String   @id
+  label             String
+  description       String   @default("")
+  /// admin | public | off
+  stage             String   @default("admin")
+  /// Category root this feature owns. Null for route-only features.
+  categorySlug      String?
+  /// Route or deep link shown in the release notice.
+  deepLink          String?
+  /// When the feature last went public. Null until the first release.
+  releasedAt        DateTime?
+  /// Write a one-time release announcement the next time this goes public.
+  announceOnRelease Boolean  @default(true)
+  sortOrder         Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  releases FeatureRelease[]
+
+  @@index([stage])
+  @@index([categorySlug])
+}
+
+/// One public release of a feature. A feature can be released, pulled back and
+/// released again; each cycle is a new row so every reader sees the notice once
+/// per release, not once per feature lifetime.
+model FeatureRelease {
+  id         String   @id @default(cuid())
+  featureKey String
+  feature    Feature  @relation(fields: [featureKey], references: [key], onDelete: Cascade)
+  title      String
+  body       String
+  deepLink   String?
+  releasedAt DateTime @default(now())
+
+  seen FeatureReleaseSeen[]
+
+  @@index([featureKey, releasedAt])
+}
+
+/// Per-reader acknowledgement of a release notice. A reader who dismissed the
+/// dialog is not shown it again for that release.
+model FeatureReleaseSeen {
+  releaseId String
+  userId    String
+  seenAt    DateTime @default(now())
+  release   FeatureRelease @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@id([releaseId, userId])
+  @@index([userId])
+}
+
 model Lecturer {
   id          String   @id @default(cuid())
   name        String

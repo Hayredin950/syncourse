@@ -25,6 +25,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { useFeatures } from "@/lib/features";
 import { get } from "@/lib/api";
 import { Wordmark } from "@/components/Wordmark";
 import { APP_WEB_URL } from "@/lib/apps";
@@ -57,6 +58,7 @@ const CATS = [
    behind their own Suspense boundary: the rest of the bar still server-renders,
    and the fallback is the same row with no selection rather than a gap. */
 function CatLinks({ pathname, type }: { pathname: string; type: string }) {
+  const { canSee } = useFeatures();
   const catOn = (key: string) => {
     // "All Courses" covers the browse page at large; mini-courses and
     // resources are the two narrower shelves, and roadmaps live inside
@@ -70,7 +72,7 @@ function CatLinks({ pathname, type }: { pathname: string; type: string }) {
   };
   return (
     <div className="nav-cats no-scrollbar" aria-label="Catalogue types">
-      {CATS.map((c) => {
+      {CATS.filter((c) => canSee(c.key) || c.key === "all" || c.key === "mini" || c.key === "resources").map((c) => {
         const on = catOn(c.key);
         return (
           <Link
@@ -558,6 +560,7 @@ export function BottomNav() {
 /* ---------- Footer ---------- */
 export function Footer() {
   const pathname = usePathname();
+  const { canSee } = useFeatures();
   if (pathname.startsWith("/auth")) return null;
   return (
     <footer className="footer desktop-only">
@@ -594,9 +597,13 @@ export function Footer() {
             Shortcuts
           </button>
         </div>
-        <div style={{ marginTop: 6 }}>
-          <Link href="/ethiopian">Ethiopian study material</Link> · <Link href="/books">Books</Link>
-        </div>
+        {(canSee("ethiopian") || canSee("books")) && (
+          <div style={{ marginTop: 6 }}>
+            {canSee("ethiopian") && <Link href="/ethiopian">Ethiopian study material</Link>}
+            {canSee("ethiopian") && canSee("books") && " · "}
+            {canSee("books") && <Link href="/books">Books</Link>}
+          </div>
+        )}
       </div>
     </footer>
   );

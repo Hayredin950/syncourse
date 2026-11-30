@@ -8,6 +8,7 @@ import AssistantDock from "@/components/AssistantDock";
 import LegalConsent from "@/components/LegalConsent";
 import TelegramConnectPrompt from "@/components/TelegramConnectPrompt";
 import Onboarding from "@/components/Onboarding";
+import FeatureReleaseDialog from "@/components/FeatureReleaseDialog";
 
 export default function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -118,6 +119,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       {!isAdmin && !isAssistant && !isAuth && <AssistantDock />}
       {!isAdmin && !isAuth && <TelegramConnectPrompt />}
       {!isAdmin && !isAuth && <Onboarding />}
+      {!isAdmin && !isAuth && <FeatureReleaseDialog />}
       <Modal
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}

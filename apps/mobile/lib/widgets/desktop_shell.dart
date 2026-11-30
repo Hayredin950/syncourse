@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../features.dart';
 import '../models.dart';
 import '../theme.dart';
 
@@ -46,6 +47,7 @@ class DesktopTopBar extends StatelessWidget {
     // starts squeezing the search box.
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 1180;
+    final features = FeatureScope.watch(context);
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -145,16 +147,18 @@ class DesktopTopBar extends StatelessWidget {
                 icon: LucideIcons.fileText,
                 onTap: onResources,
               ),
-              _CategoryLink(
-                label: 'Ethiopian',
-                icon: LucideIcons.graduationCap,
-                onTap: onEthiopian,
-              ),
-              _CategoryLink(
-                label: 'Books',
-                icon: LucideIcons.bookOpen,
-                onTap: onBooks,
-              ),
+              if (features.canSee('ethiopian'))
+                _CategoryLink(
+                  label: 'Ethiopian',
+                  icon: LucideIcons.graduationCap,
+                  onTap: onEthiopian,
+                ),
+              if (features.canSee('books'))
+                _CategoryLink(
+                  label: 'Books',
+                  icon: LucideIcons.bookOpen,
+                  onTap: onBooks,
+                ),
               const Spacer(),
               TextButton.icon(
                 onPressed: onDownload,

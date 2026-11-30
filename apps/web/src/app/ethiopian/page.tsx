@@ -9,6 +9,7 @@ import { MobileHeader } from "@/components/Nav";
 import { LoadError } from "@/components/LoadError";
 import { SkCards } from "@/components/Skeleton";
 import BackButton from "@/components/BackButton";
+import FeatureGate from "@/components/FeatureGate";
 
 /**
  * Ethiopian study material.
@@ -20,6 +21,14 @@ import BackButton from "@/components/BackButton";
  * and the same Premium gate as everything else.
  */
 export default function EthiopianPage() {
+  return (
+    <FeatureGate feature="ethiopian">
+      <EthiopianShelf />
+    </FeatureGate>
+  );
+}
+
+function EthiopianShelf() {
   const [tree, setTree] = useState<CategoryNode[] | null>(null);
   const [failed, setFailed] = useState(false);
 

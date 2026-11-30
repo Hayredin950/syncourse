@@ -17,13 +17,15 @@ import { CatalogService } from '../src/catalog/catalog.service';
 import { RecommendationsService } from '../src/recommendations/recommendations.service';
 import { SearchService } from '../src/search/search.service';
 import { ResourcesService } from '../src/resources/resources.service';
+import { FeatureService } from '../src/features/features.service';
 import { warmUp } from './lib/db-warmup';
 
 const prisma = new PrismaClient();
-const catalog = new CatalogService(prisma as never);
-const resources = new ResourcesService(prisma as never);
+const feature = new FeatureService(prisma as never);
+const catalog = new CatalogService(prisma as never, feature);
+const resources = new ResourcesService(prisma as never, feature);
 const recommendations = new RecommendationsService(prisma as never, catalog, resources);
-const search = new SearchService(prisma as never, resources);
+const search = new SearchService(prisma as never, resources, feature);
 
 const STAMP = new Date().toISOString().replace(/[:.]/g, '-');
 const TEST_EMAIL = `recommend-check-${STAMP}@example.invalid`;

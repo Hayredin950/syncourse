@@ -1,0 +1,105 @@
+import { Injectable, Logger } from '@nestjs/common';
+
+/**
+ * The "something changed" trigger for the content pipeline.
+ *
+ * GitHub's `schedule` is best-effort and, on a low-traffic private repo, it can
+ * fire hours late — which meant a newly uploaded course sat with `pending`
+ * files until the next lucky cron. Every ingest path now calls `kick()` instead:
+ * the API immediately asks its own guard endpoint to vault + scan the new
+ * files, and (when a token is configured) dispatches the MTProto worker for the
+ * archives the Bot API cannot download.
+ *
+ * The self-call is deliberate: it is a fresh serverless invocation, so the
+ * upload request returns without waiting for a 159 MB download. Both calls are
+ * idempotent, so a duplicate kick only costs a no-op.
+ */
+@Injectable()
+export class PipelineService {
+  private readonly logger = new Logger(PipelineService.name);
+  /** Debounce bursts (a draft with 30 files calls this 30 times). */
+  private lastKick = 0;
+  private lastLarge = 0;
+
+  private get apiBase(): string {
+    return (
+      process.env.API_PUBLIC_URL ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      'https://syncourse-api.vercel.app'
+    ).replace(/\/$/, '');
+  }
+
+  private get scanSecret(): string {
+    return (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
+  }
+
+  /**
+   * Vault + scan the next small batch. Safe to call from any request: it is
+   * fire-and-forget and throttled to one call per 30 seconds per instance.
+   */
+  kick(reason = 'ingest'): void {
+    const now = Date.now();
+    if (now - this.lastKick < 30_000) return;
+    const secret = this.scanSecret;
+    if (!secret) {
+      this.logger.warn(`pipeline kick (${reason}) skipped: TELEGRAM_SCAN_SECRET is not set`);
+      return;
+    }
+    this.lastKick = now;
+    void fetch(`${this.apiBase}/api/telegram/guard/scan/cron`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-scan-secret': secret },
+      body: JSON.stringify({ limit: 2, clean: true }),
+    })
+      .then((res) => {
+        if (!res.ok) {
+          this.logger.warn(`pipeline kick (${reason}) returned ${res.status}`);
+        }
+      })
+      .catch((err) => this.logger.warn(`pipeline kick (${reason}) failed: ${(err as Error).message}`));
+
+    // The large worker lives on GitHub Actions because it needs MTProto and a
+    // six-hour wall clock. Without a dispatch token the scheduled fallback
+    // still runs, just less promptly.
+    this.dispatchLargeGuard(reason);
+  }
+
+  /**
+   * Ask GitHub Actions to run `content-guard-large` now.
+   *
+   * Requires `GITHUB_DISPATCH_TOKEN` (a fine-grained PAT with Actions: write on
+   * this repository) and optionally `GITHUB_REPO`. Returns false when the token
+   * is absent so callers can fall back to the schedule without logging an error
+   * on every upload.
+   */
+  dispatchLargeGuard(reason = 'ingest'): boolean {
+    const token = (process.env.GITHUB_DISPATCH_TOKEN ?? '').trim();
+    if (!token) return false;
+    const now = Date.now();
+    if (now - this.lastLarge < 5 * 60_000) return true;
+    this.lastLarge = now;
+    const repo = (process.env.GITHUB_REPO ?? 'Hayredin950/syncourse').trim();
+    void fetch(
+      `https://api.github.com/repos/${repo}/actions/workflows/content-guard-large.yml/dispatches`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/vnd.github+json',
+          'content-type': 'application/json',
+          'user-agent': 'syncourse-api',
+        },
+        body: JSON.stringify({ ref: process.env.GITHUB_DISPATCH_REF ?? 'main' }),
+      },
+    )
+      .then((res) => {
+        if (!res.ok && res.status !== 204) {
+          this.logger.warn(`large-guard dispatch (${reason}) returned ${res.status}`);
+        }
+      })
+      .catch((err) =>
+        this.logger.warn(`large-guard dispatch (${reason}) failed: ${(err as Error).message}`),
+      );
+    return true;
+  }
+}

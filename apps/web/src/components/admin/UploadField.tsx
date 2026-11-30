@@ -1,7 +1,8 @@
 "use client";
 
 import { useId, useRef, useState, type ReactNode } from "react";
-import { Upload, X } from "lucide-react";
+import { Download, Upload, X } from "lucide-react";
+import { post } from "@/lib/api";
 import { ACCEPT, humanSize, uploadFile, type UploadKind } from "@/lib/upload";
 
 /**
@@ -48,8 +49,29 @@ export default function UploadField({
   const [percent, setPercent] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [done, setDone] = useState<string>("");
+  const [dragOver, setDragOver] = useState(false);
+  const [fetching, setFetching] = useState(false);
 
-  const busy = percent !== null;
+  const busy = percent !== null || fetching;
+  const telegramLink = /^(https?:\/\/)?(t|telegram)\.me\//i.test(value.trim());
+
+  const importFromTelegram = async () => {
+    setError("");
+    setDone("");
+    setFetching(true);
+    try {
+      const res = await post<{ url: string; fileName: string | null; bytes: number }>(
+        "/admin/uploads/telegram",
+        { link: value.trim() },
+      );
+      onChange(res.url);
+      setDone(`${res.fileName ?? "Telegram media"} · ${humanSize(res.bytes)}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not import that Telegram link");
+    } finally {
+      setFetching(false);
+    }
+  };
 
   const pick = async (file: File) => {
     setError("");
@@ -68,7 +90,39 @@ export default function UploadField({
   };
 
   return (
-    <div className={wide ? "admin-field admin-field--wide" : "admin-field"}>
+    <div
+      className={wide ? "admin-field admin-field--wide" : "admin-field"}
+      onDragOver={(e) => {
+        // Only claim a drag that actually carries files; a dragged link or
+        // text should still be pasteable into the input.
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setDragOver(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragOver(false);
+        void pick(e.dataTransfer.files[0]);
+      }}
+      onPaste={(e) => {
+        // A screenshot on the clipboard arrives as a File, not text. Leave a
+        // plain URL paste alone so it still lands in the input.
+        const file = Array.from(e.clipboardData.files)[0];
+        if (!file) return;
+        e.preventDefault();
+        void pick(file);
+      }}
+      style={
+        dragOver
+          ? { outline: "1px dashed var(--adm-accent, #c8a24a)", outlineOffset: 3, borderRadius: 8 }
+          : undefined
+      }
+    >
       <label className="admin-label" htmlFor={inputId}>
         {label}
       </label>
@@ -80,6 +134,19 @@ export default function UploadField({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
         />
+        {telegramLink && value && (
+          <button
+            type="button"
+            className="admin-btn admin-btn--ghost admin-btn--sm"
+            style={{ flexShrink: 0 }}
+            onClick={() => void importFromTelegram()}
+            disabled={busy}
+            title="Fetch this Telegram message and upload its media to Cloudinary"
+          >
+            {fetching ? "Fetching…" : <Download size={12} />}
+            {fetching ? "" : "Fetch"}
+          </button>
+        )}
         <button
           type="button"
           className="admin-btn admin-btn--ghost admin-btn--sm"
@@ -87,8 +154,8 @@ export default function UploadField({
           onClick={() => fileRef.current?.click()}
           disabled={busy}
         >
-          {busy ? `${percent}%` : <Upload size={12} />}
-          {busy ? "" : "Upload"}
+          {percent !== null ? `${percent}%` : <Upload size={12} />}
+          {percent !== null ? "" : "Upload"}
         </button>
         {value && !busy && (
           <button
@@ -128,9 +195,11 @@ export default function UploadField({
         <span className="admin-field__hint" style={{ color: "var(--adm-good)" }}>
           Uploaded {done}
         </span>
-      ) : hint ? (
-        <span className="admin-field__hint">{hint}</span>
-      ) : null}
+      ) : (
+        <span className="admin-field__hint">
+          {hint ?? "Drop a file here, paste one from the clipboard, or paste a t.me link and press Fetch."}
+        </span>
+      )}
 
       <input
         ref={fileRef}

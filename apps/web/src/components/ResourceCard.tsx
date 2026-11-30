@@ -102,6 +102,7 @@ export function ResourceCard({ resource: r }: { resource: ResourceSummary }) {
         <span className="res-card__type">
           <Glyph size={11} /> {meta.label}
         </span>
+        {r.isNew && <span className="res-card__new">New</span>}
         {r.isPremium && <span className="res-card__premium">Premium</span>}
       </span>
       <span className="res-card__body">

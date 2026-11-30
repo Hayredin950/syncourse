@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { FeatureService, resourceCategoryFilter } from '../features/features.service';
 import { parseManifest } from '../telegram/content-guard';
 
 /**
@@ -36,6 +37,9 @@ export type ResourceType = (typeof RESOURCE_TYPES)[number];
 
 /** Types that belong to the Ethiopian study shelves. */
 export const STUDY_TYPES = ['notes', 'lecture-notes', 'slides', 'test', 'mid', 'exam'] as const;
+
+/** "New" is a short welcome, matching the course badge (one week). */
+const NEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * The library is three different things wearing one URL. A reader looking for a
@@ -117,7 +121,10 @@ export function estimateReadMinutes(bodyMd: string): number {
 
 @Injectable()
 export class ResourcesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly feature: FeatureService,
+  ) {}
 
   /** Card shape — everything a grid tile needs, and no body. */
   private summary(r: ResourceWith) {
@@ -134,6 +141,8 @@ export class ResourcesService {
       viewCount: r.viewCount,
       downloadCount: r.downloadCount,
       publishedAt: r.publishedAt,
+      /** True for the first week after publishing — drives the card badge. */
+      isNew: Date.now() - r.publishedAt.getTime() < NEW_WINDOW_MS,
       // Book shelf + study material metadata. Null for the older types, so a
       // card only renders the line it actually has.
       bookAuthor: r.bookAuthor,
@@ -193,8 +202,8 @@ export class ResourcesService {
    * for "MIT books" or "n8n roadmap" was told nothing matched while the
    * resource sat in the library. The same query now returns cards from both.
    */
-  async search(q: string, limit = 8) {
-    return (await this.searchPage(q, limit, 0)).resources;
+  async search(q: string, limit = 8, userId?: string) {
+    return (await this.searchPage(q, limit, 0, userId)).resources;
   }
 
   /**
@@ -204,12 +213,15 @@ export class ResourcesService {
    * it needs a real count and a real offset rather than the fixed eight rows a
    * mixed result page can afford.
    */
-  async searchPage(q: string, limit = 8, offset = 0) {
+  async searchPage(q: string, limit = 8, offset = 0, userId?: string) {
     const query = q.trim();
     if (query.length < 2) return { resources: [], total: 0 };
     const insensitive = { contains: query, mode: 'insensitive' as const };
+    const viewer = await this.feature.viewer(userId);
+    const gated = resourceCategoryFilter(viewer.excludedCategoryIds);
     const where: Prisma.ResourceWhereInput = {
       deletedAt: null,
+      ...(gated ? { AND: [gated] } : {}),
       OR: [
         { title: insensitive },
         { summary: insensitive },
@@ -242,10 +254,13 @@ export class ResourcesService {
    * university/department/year plus their study-type tags. Same shape as the
    * library, so a shelf tile and a library tile cannot drift apart.
    */
-  async shelf(slugs: string[], tags: string[], limit = 8) {
+  async shelf(slugs: string[], tags: string[], limit = 8, userId?: string) {
     if (slugs.length === 0 && tags.length === 0) return [];
+    const viewer = await this.feature.viewer(userId);
+    const gated = resourceCategoryFilter(viewer.excludedCategoryIds);
     const where: Prisma.ResourceWhereInput = {
       deletedAt: null,
+      ...(gated ? { AND: [gated] } : {}),
       OR: [
         ...(slugs.length ? [{ category: { slug: { in: slugs } } }] : []),
         ...(tags.length ? [{ tags: { some: { tag: { in: tags } } } }] : []),
@@ -272,8 +287,11 @@ export class ResourcesService {
     year?: number;
     limit?: number;
     offset?: number;
-  }) {
+  }, userId?: string) {
     const where: Prisma.ResourceWhereInput = { deletedAt: null };
+    const viewer = await this.feature.viewer(userId);
+    const gated = resourceCategoryFilter(viewer.excludedCategoryIds);
+    if (gated) where.AND = [gated];
     const typesInGroup = groupTypes(filters.group);
     if (filters.type && RESOURCE_TYPES.includes(filters.type as ResourceType)) where.type = filters.type;
     else if (typesInGroup) where.type = { in: [...typesInGroup] };
@@ -323,11 +341,13 @@ export class ResourcesService {
 
     const catIds = catGroups.map((c) => c.categoryId).filter((id): id is string => !!id);
     const catRows = catIds.length
-      ? await this.prisma.category.findMany({
-          where: { id: { in: catIds } },
-          select: { id: true, name: true, slug: true, icon: true },
-          orderBy: { name: 'asc' },
-        })
+      ? (
+          await this.prisma.category.findMany({
+            where: { id: { in: catIds } },
+            select: { id: true, name: true, slug: true, icon: true },
+            orderBy: { name: 'asc' },
+          })
+        ).filter((c) => viewer.canSeeCategory(c.id))
       : [];
     const catCount = new Map(catGroups.map((c) => [c.categoryId, c._count]));
 
@@ -348,6 +368,9 @@ export class ResourcesService {
   async detailBySlug(slug: string, userId?: string, countView = true) {
     const row = await this.prisma.resource.findUnique({ where: { slug }, include: resourceInclude });
     if (!row || row.deletedAt) throw new NotFoundException('Resource not found');
+    // A direct link must not open a resource on an unreleased shelf.
+    const viewer = await this.feature.viewer(userId);
+    if (!viewer.canSeeCategory(row.categoryId)) throw new NotFoundException('Resource not found');
 
     // Premium resources are public to list but not to read: the body and every
     // attachment need an active plan. Previously the full body and all raw
@@ -368,10 +391,12 @@ export class ResourcesService {
         .catch(() => undefined);
     }
 
+    const relatedFilter = resourceCategoryFilter(viewer.excludedCategoryIds);
     const related = await this.prisma.resource.findMany({
       where: {
         deletedAt: null,
         id: { not: row.id },
+        ...(relatedFilter ? { AND: [relatedFilter] } : {}),
         OR: [
           row.categoryId ? { categoryId: row.categoryId } : {},
           { type: row.type },

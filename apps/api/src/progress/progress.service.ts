@@ -4,6 +4,7 @@ import { PDFDocument, PDFFont, StandardFonts, rgb } from 'pdf-lib';
 import { PrismaService } from '../prisma/prisma.service';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
 import { pdfText } from '../common/pdf-text';
+import { HAS_BYTES_WHERE } from '../common/file-rules';
 
 const APP_URL = () => (process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev').replace(/\/+$/, '');
 
@@ -60,7 +61,7 @@ export class ProgressService {
         isPremium: true,
         publishedAt: true,
         sections: { select: { lessons: { select: { id: true, isPreview: true } } } },
-        telegramFiles: { select: { id: true } },
+        telegramFiles: { where: HAS_BYTES_WHERE, select: { id: true } },
       },
     });
     if (!course) throw new NotFoundException('Course not found');
@@ -143,6 +144,7 @@ export class ProgressService {
           },
         },
         telegramFiles: {
+          where: HAS_BYTES_WHERE,
           orderBy: [{ moduleOrder: 'asc' }, { partIndex: 'asc' }],
           select: {
             id: true,
@@ -277,7 +279,7 @@ export class ProgressService {
         slug: true,
         title: true,
         sections: { select: { lessons: { select: { id: true } } } },
-        telegramFiles: { select: { id: true } },
+        telegramFiles: { where: HAS_BYTES_WHERE, select: { id: true } },
       },
     });
     if (!course) throw new NotFoundException('Course not found');

@@ -7,6 +7,8 @@ import { parseManifest } from '../telegram/content-guard';
 import { combineRating } from '../reviews/rating';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
 import { filterVisibleCategories } from './category-visibility';
+import { FeatureService, courseCategoryFilter } from '../features/features.service';
+import { HAS_BYTES_WHERE } from '../common/file-rules';
 
 type CourseWith = Prisma.CourseGetPayload<{
   include: {
@@ -26,7 +28,11 @@ type HomeSnapshot = {
   latest: CourseWith[];
   topRated: CourseWith[];
   featuredPaths: Prisma.LearningPathGetPayload<{
-    include: { courses: { include: { course: true } } };
+    include: {
+      courses: {
+        include: { course: { include: { categories: { select: { categoryId: true } } } } };
+      };
+    };
   }>[];
   lecturers: Prisma.LecturerGetPayload<{
     include: { _count: { select: { courseLinks: true } } };
@@ -75,7 +81,10 @@ export class CatalogService {
    */
   private homeCache: { at: number; data: HomeSnapshot } | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly feature: FeatureService,
+  ) {}
 
   // ---------------------------------------------------------------
   // Home rails — mirrors the reference: Trending (Day/Week/Month),
@@ -91,25 +100,37 @@ export class CatalogService {
     // the shared snapshot and leak to the next anonymous reader.
     const categories = await this.categories(userId);
 
+    // A feature that is not public excludes its whole category subtree on the
+    // server. Filter the cached rails per viewer so an admin previewing an
+    // unreleased shelf is the only one who sees its cards.
+    const viewer = await this.feature.viewer(userId);
+    const visible = <T extends { categories: { categoryId: string }[] }>(list: T[]) =>
+      list.filter((c) => viewer.canSeeAnyCategory(c.categories.map((cc) => cc.categoryId)));
+    const trendingVisible = visible(trending);
+    const latestVisible = visible(latest);
+    const topRatedVisible = visible(topRated);
+
     // Saved is a per-viewer fact; browser cards start in the right state when
     // this list carries it. Trending is the widest set (latest/topRated are
     // subsets in practice), but resolve over all three to be safe.
-    const saved = await this.savedSet(userId, [...trending, ...latest, ...topRated]);
+    const saved = await this.savedSet(userId, [...trendingVisible, ...latestVisible, ...topRatedVisible]);
 
     return {
-      trending: trending.map((c) => ({ ...this.summary(c, saved), rank: trending.indexOf(c) + 1 })),
-      latest: latest.map((c) => ({ ...this.summary(c, saved), isNew: this.isNew(c.publishedAt, now) })),
-      topRated: topRated.map((c) => this.summary(c, saved)),
+      trending: trendingVisible.map((c) => ({ ...this.summary(c, saved), rank: trendingVisible.indexOf(c) + 1 })),
+      latest: latestVisible.map((c) => ({ ...this.summary(c, saved), isNew: this.isNew(c.publishedAt, now) })),
+      topRated: topRatedVisible.map((c) => this.summary(c, saved)),
       bestOf: organizations.slice(0, 6).map((org) => ({
         id: org.id,
         name: org.name,
         slug: org.slug,
         logoUrl: org.logoUrl,
         courseCount: org._count.courses,
-        courses: trending.filter((c) => c.organizationId === org.id).slice(0, 8).map((c) => this.summary(c, saved)),
+        courses: trendingVisible.filter((c) => c.organizationId === org.id).slice(0, 8).map((c) => this.summary(c, saved)),
       })),
       featuredPaths: featuredPaths.map((p) => {
-        const sorted = [...p.courses].sort((a, b) => a.order - b.order);
+        const sorted = [...p.courses]
+          .filter((pc) => viewer.canSeeAnyCategory(pc.course.categories.map((cc) => cc.categoryId)))
+          .sort((a, b) => a.order - b.order);
         return {
           id: p.id,
           title: p.title,
@@ -182,7 +203,11 @@ export class CatalogService {
         this.prisma.learningPath.findMany({
           orderBy: { sortOrder: 'asc' },
           take: 10,
-          include: { courses: { include: { course: true } } },
+          include: {
+            courses: {
+              include: { course: { include: { categories: { select: { categoryId: true } } } } },
+            },
+          },
         }),
         this.prisma.lecturer.findMany({
           orderBy: { name: 'asc' },
@@ -202,14 +227,15 @@ export class CatalogService {
   }
 
   async categories(userId?: string) {
-    const [cats, staff] = await Promise.all([
+    const [cats, viewer] = await Promise.all([
       this.prisma.category.findMany({
         orderBy: { sortOrder: 'asc' },
         include: { courses: true },
       }),
-      this.isStaff(userId),
+      this.feature.viewer(userId),
     ]);
-    return filterVisibleCategories(cats, staff)
+    return filterVisibleCategories(cats, viewer.isStaff)
+      .filter((c) => viewer.canSeeCategory(c.id))
       .filter((c) => c.courses.length > 0)
       .map((c) => ({
         id: c.id,
@@ -230,7 +256,7 @@ export class CatalogService {
    * a shelf that is empty in both, so no branch leads nowhere.
    */
   async categoryTree(userId?: string) {
-    const [cats, staff] = await Promise.all([
+    const [cats, viewer] = await Promise.all([
       this.prisma.category.findMany({
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
         select: {
@@ -244,9 +270,11 @@ export class CatalogService {
           _count: { select: { courses: true, resources: true } },
         },
       }),
-      this.isStaff(userId),
+      this.feature.viewer(userId),
     ]);
-    const rows: CategoryTreeNode[] = filterVisibleCategories(cats, staff).map((c) => ({
+    const rows: CategoryTreeNode[] = filterVisibleCategories(cats, viewer.isStaff)
+      .filter((c) => viewer.canSeeCategory(c.id))
+      .map((c) => ({
       id: c.id,
       name: c.name,
       slug: c.slug,
@@ -278,15 +306,12 @@ export class CatalogService {
   async categoryCourses(slug: string, userId?: string) {
     const cat = await this.prisma.category.findUnique({ where: { slug } });
     if (!cat) throw new NotFoundException('Category not found');
-    // A hidden shelf is not a public page, even when someone guesses its slug.
-    // Staff can still open it to preview what they are authoring.
-    if (!(await this.isStaff(userId))) {
-      const rows = await this.prisma.category.findMany({
-        select: { id: true, parentId: true, visible: true },
-      });
-      if (!filterVisibleCategories(rows, false).some((row) => row.id === cat.id)) {
-        throw new NotFoundException('Category not found');
-      }
+    // A hidden shelf — or one whose feature is not public — is not a public
+    // page, even when someone guesses its slug. Staff can still open it to
+    // preview what they are authoring; an `off` feature is hidden from them too.
+    const viewer = await this.feature.viewer(userId);
+    if (!viewer.canSeeCategory(cat.id)) {
+      throw new NotFoundException('Category not found');
     }
     const courses = await this.prisma.course.findMany({
       where: { deletedAt: null, categories: { some: { categoryId: cat.id } } },
@@ -316,6 +341,11 @@ export class CatalogService {
     offset?: number;
   }, userId?: string) {
     const where: Prisma.CourseWhereInput = { deletedAt: null };
+    // Feature gate applied in the query itself, not by hiding cards afterwards:
+    // a gated shelf's courses never leave the database for a reader.
+    const viewer = await this.feature.viewer(userId);
+    const gated = courseCategoryFilter(viewer.excludedCategoryIds);
+    if (gated) where.AND = [gated];
     if (filters.category) {
       where.categories = { some: { category: { slug: filters.category } } };
     }
@@ -406,6 +436,9 @@ export class CatalogService {
         ...courseInclude,
         sections: { orderBy: { orderIndex: 'asc' }, include: { lessons: { orderBy: { orderIndex: 'asc' } } } },
         telegramFiles: {
+          // A 0 MB row is an empty upload and must not appear on the page (or in
+          // its file count) as a downloadable pack.
+          where: HAS_BYTES_WHERE,
           // createdAt breaks ties: rows that predate per-module numbering share
           // partIndex 1, and without it their order — and so the repaired part
           // numbers — would differ between the site and the bot.
@@ -414,6 +447,12 @@ export class CatalogService {
       },    });
 
     if (!course || course.deletedAt) throw new NotFoundException('Course not found');
+    // Direct slug access is the leak that a UI-only gate cannot stop: check the
+    // course's shelves before returning anything.
+    const viewer = await this.feature.viewer(userId);
+    if (!viewer.canSeeAnyCategory(course.categories.map((cc) => cc.categoryId))) {
+      throw new NotFoundException('Course not found');
+    }
 
     const [ratings, reviewRows, reviewTotal, downloadStats, myUpvotes, reviewRatings, likeCount, mine] = await Promise.all([
       this.prisma.rating.aggregate({ where: { courseId: course.id }, _count: true, _sum: { stars: true } }),
@@ -592,8 +631,14 @@ export class CatalogService {
   async lecturerDetail(slug: string, userId?: string) {
     const lecturer = await this.prisma.lecturer.findUnique({ where: { slug } });
     if (!lecturer) throw new NotFoundException('Lecturer not found');
+    const viewer = await this.feature.viewer(userId);
+    const gated = courseCategoryFilter(viewer.excludedCategoryIds);
     const courses = await this.prisma.course.findMany({
-      where: { deletedAt: null, lecturers: { some: { lecturerId: lecturer.id } } },
+      where: {
+        deletedAt: null,
+        lecturers: { some: { lecturerId: lecturer.id } },
+        ...(gated ? { AND: [gated] } : {}),
+      },
       orderBy: { ratingAvg: 'desc' },
       include: courseInclude,
     });
@@ -633,8 +678,10 @@ export class CatalogService {
   async organizationDetail(slug: string, userId?: string) {
     const org = await this.prisma.organization.findUnique({ where: { slug } });
     if (!org) throw new NotFoundException('Organization not found');
+    const viewer = await this.feature.viewer(userId);
+    const gated = courseCategoryFilter(viewer.excludedCategoryIds);
     const courses = await this.prisma.course.findMany({
-      where: { deletedAt: null, organizationId: org.id },
+      where: { deletedAt: null, organizationId: org.id, ...(gated ? { AND: [gated] } : {}) },
       orderBy: { publishedAt: 'desc' },
       include: courseInclude,
     });
@@ -646,25 +693,35 @@ export class CatalogService {
     return this.prisma.level.findMany({ orderBy: { name: 'asc' } });
   }
 
-  async learningPaths() {
+  async learningPaths(userId?: string) {
+    const viewer = await this.feature.viewer(userId);
     const paths = await this.prisma.learningPath.findMany({
       orderBy: { sortOrder: 'asc' },
-      include: { courses: { include: { course: true } } },
+      include: {
+        courses: {
+          include: { course: { include: { categories: { select: { categoryId: true } } } } },
+        },
+      },
     });
-    return paths.map((p) => ({
-      id: p.id,
-      title: p.title,
-      description: p.description,
-      coverUrl: p.coverUrl,
-      courseCount: p.courses.length,
-      ratingAvg: p.courses.length
-        ? +(p.courses.reduce((s, pc) => s + pc.course.ratingAvg, 0) / p.courses.length).toFixed(1)
-        : 0,
-      totalVotes: p.courses.reduce((s, pc) => s + pc.course.ratingCount, 0),
-      courses: p.courses
-        .sort((a, b) => a.order - b.order)
-        .map((pc) => ({ id: pc.course.id, title: pc.course.title, slug: pc.course.slug, order: pc.order })),
-    }));
+    return paths.map((p) => {
+      const courses = p.courses.filter((pc) =>
+        viewer.canSeeAnyCategory(pc.course.categories.map((cc) => cc.categoryId)),
+      );
+      return {
+        id: p.id,
+        title: p.title,
+        description: p.description,
+        coverUrl: p.coverUrl,
+        courseCount: courses.length,
+        ratingAvg: courses.length
+          ? +(courses.reduce((s, pc) => s + pc.course.ratingAvg, 0) / courses.length).toFixed(1)
+          : 0,
+        totalVotes: courses.reduce((s, pc) => s + pc.course.ratingCount, 0),
+        courses: courses
+          .sort((a, b) => a.order - b.order)
+          .map((pc) => ({ id: pc.course.id, title: pc.course.title, slug: pc.course.slug, order: pc.order })),
+      };
+    });
   }
 
   /** One learning path with full course summaries (franchise-style detail page). */
@@ -674,7 +731,10 @@ export class CatalogService {
       include: { courses: { include: { course: { include: courseInclude } } } },
     });
     if (!p) throw new NotFoundException('Learning path not found');
-    const ordered = [...p.courses].sort((a, b) => a.order - b.order);
+    const viewer = await this.feature.viewer(userId);
+    const ordered = [...p.courses]
+      .filter((pc) => viewer.canSeeAnyCategory(pc.course.categories.map((cc) => cc.categoryId)))
+      .sort((a, b) => a.order - b.order);
     const saved = await this.savedSet(userId, ordered.map((pc) => pc.course));
 
     // One query for the whole path, then count per course. A path is small, and
@@ -794,9 +854,11 @@ export class CatalogService {
       include: courseInclude,
     });
     const byId = new Map(rows.map((c) => [c.id, c]));
+    const viewer = await this.feature.viewer(userId);
     const ordered = ids
       .map((id) => byId.get(id))
-      .filter((c): c is CourseWith => Boolean(c));
+      .filter((c): c is CourseWith => Boolean(c))
+      .filter((c) => viewer.canSeeAnyCategory(c.categories.map((cc) => cc.categoryId)));
     const saved = await this.savedSet(userId, ordered);
     return ordered.map((c) => this.summary(c, saved));
   }

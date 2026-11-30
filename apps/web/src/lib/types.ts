@@ -715,6 +715,8 @@ export interface ResourceSummary {
   viewCount: number;
   downloadCount: number;
   publishedAt: string;
+  /** First week after publishing — drives the "New" card badge. */
+  isNew?: boolean;
   category: { name: string; slug: string; icon: string } | null;
   organization: { name: string; slug: string } | null;
   lecturer: { name: string; slug: string } | null;

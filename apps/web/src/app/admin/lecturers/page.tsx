@@ -1,8 +1,9 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Plus, Search, Users, X } from "lucide-react";
+import { ArrowLeft, Plus, Search, Users, X } from "lucide-react";
 import { del, get, post, patch } from "@/lib/api";
 import type { AdminLecturerRow } from "@/lib/types";
 import { useAdminToast } from "@/components/admin/AdminToast";
@@ -25,6 +26,10 @@ function AdminLecturers() {
   const toast = useAdminToast();
   // ?new=1 comes from the ⌘K palette's "New lecturer" command.
   const wantsNew = useSearchParams().get("new") === "1";
+  // ?edit=<id>&from=<public path> comes from the staff shortcut on a profile.
+  const editId = useSearchParams().get("edit");
+  const from = useSearchParams().get("from") ?? "";
+  const back = from.startsWith("/") ? from : "/lecturers";
   const [rows, setRows] = useState<AdminLecturerRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -49,6 +54,13 @@ function AdminLecturers() {
     if (wantsNew) open(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantsNew]);
+
+  useEffect(() => {
+    if (!editId || rows.length === 0) return;
+    const row = rows.find((l) => l.id === editId);
+    if (row) open(row);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editId, rows]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -123,6 +135,11 @@ function AdminLecturers() {
 
   return (
     <div>
+      {from.startsWith("/") && (
+        <Link href={back} className="admin-back">
+          <ArrowLeft size={13} /> Back to lecturer page
+        </Link>
+      )}
       <div className="admin-page-head">
         <div>
           <h1>Lecturers</h1>

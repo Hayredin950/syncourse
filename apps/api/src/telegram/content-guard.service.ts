@@ -777,11 +777,24 @@ export class ContentGuardService {
       return { status, findings: [] };
     }
 
+    // A real zero-byte upload is not content. Record it as `no-file` so it is
+    // never counted, published, or offered as a download.
+    if (downloaded.buf.length === 0) {
+      await this.recordCourse(link.id, { status: 'no-file', findings: [] });
+      return { status: 'no-file', findings: [] };
+    }
+
     const report: GuardReport = analyzeContent(
       link.fileName ?? 'course.zip',
       downloaded.buf,
       { allowed: this.allowed() },
     );
+
+    // An archive that opens but holds no files is an empty pack, not a course.
+    if (report.manifest && report.manifest.entryCount === 0) {
+      await this.recordCourse(link.id, { status: 'no-file', findings: [] });
+      return { status: 'no-file', findings: [] };
+    }
 
     // A review action from the console carries the exact entries to remove,
     // even when the filename rules would not have caught them.
@@ -941,9 +954,22 @@ export class ContentGuardService {
       return { status, findings: [] };
     }
 
+    // A real zero-byte upload is not content. Record it as `no-file` so it is
+    // never counted, published, or offered as a download.
+    if (downloaded.buf.length === 0) {
+      await this.recordResource(media.id, { status: 'no-file', findings: [] });
+      return { status: 'no-file', findings: [] };
+    }
+
     const report = analyzeContent(media.fileName ?? 'resource', downloaded.buf, {
       allowed: this.allowed(),
     });
+
+    // An archive that opens but holds no files is an empty pack, not content.
+    if (report.manifest && report.manifest.entryCount === 0) {
+      await this.recordResource(media.id, { status: 'no-file', findings: [] });
+      return { status: 'no-file', findings: [] };
+    }
 
     const extra = this.parseEntries(media.scanRemoveEntries);
     const removable = [...new Set([...report.removable, ...extra])];

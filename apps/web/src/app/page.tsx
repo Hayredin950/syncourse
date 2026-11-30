@@ -29,6 +29,7 @@ import { Menu } from "@/components/Menu";
 import { SearchableMenu } from "@/components/SearchableMenu";
 import { Sk, SkCard } from "@/components/Skeleton";
 import { useAuth } from "@/lib/auth";
+import { useFeatures } from "@/lib/features";
 import { formatDuration, plural } from "@/lib/format";
 import { cloudinaryUrl } from "@/lib/cloudinary";
 import { clearRecentCourses, readRecentCourses, type RecentCourse } from "@/lib/recentCourses";
@@ -37,6 +38,7 @@ import { tabKeyDown } from "@/lib/tabKeys";
 const TREND_TABS = ["popular", "top", "newest"] as const;
 
 export default function HomePage() {
+  const { canSee } = useFeatures();
   const [home, setHome] = useState<HomeData | null>(null);
   const [library, setLibrary] = useState<LibraryData | null>(null);
   const [forYou, setForYou] = useState<{ source: string; courses: CourseSummary[] } | null>(null);
@@ -559,7 +561,7 @@ export default function HomePage() {
           ))}
         </Rail>
       )}
-      {forYear && forYear.resources.length > 0 && (
+      {forYear && forYear.resources.length > 0 && canSee("ethiopian") && (
         <Rail title="Study material for your year" href="/ethiopian">
           {forYear.resources.slice(0, 12).map((r) => (
             <ResourceCard key={r.id} resource={r} />

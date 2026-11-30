@@ -32,6 +32,7 @@ import { ArchivePreview } from "@/components/ArchivePreview";
 import { useToast } from "@/lib/useToast";
 import { useFocusTrap } from "@/lib/useFocusTrap";
 import { Toast } from "@/components/Toast";
+import StaffEditLink from "@/components/StaffEditLink";
 
 /** The host, for a link whose stored name is a storage key or missing entirely. */
 function hostOf(url: string | null): string {
@@ -349,6 +350,10 @@ export function ResourceDetailView({ slug }: { slug: string }) {
             <button type="button" className="btn ghost" onClick={onShare}>
               <Share2 size={14} /> Share
             </button>
+            <StaffEditLink
+              href={`/admin/resources/edit?slug=${r.slug}&from=${encodeURIComponent(`/resources/${r.slug}`)}`}
+              label="Edit in admin"
+            />
           </div>
         </div>
       </header>

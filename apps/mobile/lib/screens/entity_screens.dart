@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../widgets/staff_edit.dart';
 import '../widgets/ui.dart';
 
 /// `/lecturers` — the instructor index.
@@ -333,6 +334,13 @@ class _LecturerDetailScreenState extends State<LecturerDetailScreen> {
           padding: const EdgeInsets.only(bottom: 40),
           children: [
             SyncourseHeader(showBack: true, title: 'Lecturer'),
+            if (data['id'] != null)
+              StaffEditLink(
+                href: adminEditHref(
+                  '/admin/lecturers?edit=${Uri.encodeQueryComponent('${data['id']}')}',
+                  from: '/lecturers/${widget.slug}',
+                ),
+              ),
             _ProfileHead(
               kicker: 'LECTURER',
               name: name,
@@ -402,6 +410,13 @@ class _OrganizationDetailScreenState extends State<OrganizationDetailScreen> {
           padding: const EdgeInsets.only(bottom: 40),
           children: [
             SyncourseHeader(showBack: true, title: name),
+            if (data['id'] != null)
+              StaffEditLink(
+                href: adminEditHref(
+                  '/admin/publishers?edit=${Uri.encodeQueryComponent('${data['id']}')}',
+                  from: '/organizations/${widget.slug}',
+                ),
+              ),
             _ProfileHead(
               kicker: 'PUBLISHER',
               name: name,

@@ -10,8 +10,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CloudinaryService, type UploadKind } from '../cloudinary/cloudinary.service';
 import { parseChatRef, TelegramService } from '../telegram/telegram.service';
 import { ContentGuardService } from '../telegram/content-guard.service';
+import { PipelineService } from '../pipeline/pipeline.service';
 import { SupportService, type SupportSettingsInput } from '../support/support.service';
 import { PLANS, premiumExpiresAt } from '../payments/plans';
+import { HAS_BYTES_WHERE } from '../common/file-rules';
 import { bumpVersion, legalTitle } from '../legal/legal.constants';
 import { matchRows } from '../common/match-rows';
 
@@ -192,6 +194,7 @@ export class AdminService {
     private readonly telegram: TelegramService,
     private readonly guard: ContentGuardService,
     private readonly support: SupportService,
+    private readonly pipeline: PipelineService,
   ) {}
 
   /**
@@ -226,7 +229,7 @@ export class AdminService {
         level: true,
         lecturers: { include: { lecturer: true }, orderBy: { orderIndex: 'asc' } },
         organization: true,
-        _count: { select: { sections: true, telegramFiles: true } },
+        _count: { select: { sections: true, telegramFiles: { where: HAS_BYTES_WHERE } } },
       },
     });
     return courses.map((c) => ({
@@ -2341,6 +2344,37 @@ export class AdminService {
     }
   }
 
+  /**
+   * Import the picture/file at a pasted t.me link into Cloudinary.
+   *
+   * The console's upload fields accept a Telegram message link as an
+   * alternative to choosing a file from disk. The bot reads the message by
+   * forwarding it to the operator's DM, then the bytes go through the same
+   * Cloudinary path (and QR cleaning) as a direct upload.
+   */
+  async importTelegramMedia(userId: string, link: string) {
+    await this.assertStaff(userId);
+    const trimmed = link.trim();
+    if (!trimmed) throw new BadRequestException('Paste a Telegram message link first.');
+    const { chatId } = await this.operatorChat(userId);
+    const res = await this.telegram.importMediaFromMessageLink(trimmed, chatId);
+    if (!res.ok) {
+      const messages: Record<typeof res.code, (detail?: string) => string> = {
+        unparsable: () =>
+          'That does not look like a t.me message link. In Telegram: open the post → ⋯ → Copy Link.',
+        unresolved: (d) => `Could not find that chat: ${d ?? 'unknown'}. Check the @username.`,
+        unreachable: (d) =>
+          `The bot cannot read that message (${d ?? 'not found'}). Add @syncourse_bot to the chat ` +
+          '(admin if it is a channel), or upload the file from this machine instead.',
+        nofile: () => 'That message has no photo, video, audio or document attached.',
+        'too-large': (d) =>
+          `That file is too large to import through the bot${d ? ` (${d})` : ''}. Upload it from this machine instead.`,
+      };
+      throw new BadRequestException(messages[res.code](res.detail));
+    }
+    return { url: res.url, fileName: res.fileName, kind: res.kind, bytes: res.bytes };
+  }
+
   // ---------------------------------------------------------------
   // Telegram bridge — the bot's file commands, driven from the console
   // ---------------------------------------------------------------
@@ -2405,6 +2439,21 @@ export class AdminService {
   async guardScan(userId: string, body: { limit?: number; clean?: boolean }) {
     await this.assertStaff(userId);
     return this.guard.run({ limit: body.limit, clean: body.clean });
+  }
+
+  /**
+   * Staff-only. Run the whole content pipeline once for the current backlog:
+   * vault + scan the next small files, then publish every settled pack to the
+   * channel, then ask the GitHub worker to pick up archives above the Bot API
+   * ceiling. The scheduled workflows still run; this is the manual lever when
+   * an upload should be live now.
+   */
+  async runPipeline(userId: string) {
+    await this.assertStaff(userId);
+    const guard = await this.guard.run({ limit: 2, clean: true });
+    const channel = await this.telegram.publishPendingChannelPosts(10);
+    const largeDispatched = this.pipeline.dispatchLargeGuard('admin-run');
+    return { guard, channel, largeDispatched };
   }
 
   /** Apply remove / keep / replace on a row in the review list. */

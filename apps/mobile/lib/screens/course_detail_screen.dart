@@ -6,6 +6,7 @@ import '../api.dart';
 import '../models.dart';
 import '../offline.dart';
 import '../theme.dart';
+import '../widgets/staff_edit.dart';
 import '../widgets/ui.dart';
 
 const _webApp = 'https://syncourse.pages.dev';
@@ -331,7 +332,9 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
       return;
     }
     if (!hasLessons) {
-      await _openUrl(_botLink('dl_${c.slug}'));
+      // Telegram caps start payloads, and the latest slug overflows it. The bot
+      // accepts the cuid, so send that and every course stays reachable.
+      await _openUrl(_botLink('dl_${c.id}'));
       return;
     }
     if (!await _requireAuth()) return;
@@ -716,6 +719,12 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
             padding: const EdgeInsets.only(bottom: 40),
             children: [
               const SyncourseHeader(title: 'Course', showBack: true),
+              StaffEditLink(
+                href: adminEditHref(
+                  '/admin/courses/edit?slug=${Uri.encodeQueryComponent(c.slug)}',
+                  from: '/courses/${c.slug}',
+                ),
+              ),
               _Hero(
                 course: c,
                 firstLesson: first,
@@ -803,7 +812,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                           onPressed: () {
                             _toast(
                                 'Opening Telegram — the bot will send everything');
-                            _openUrl(_botLink('dl_${c.slug}'));
+                            _openUrl(_botLink('dl_${c.id}'));
                           },
                           icon: const Icon(Icons.download, size: 14),
                           label: const Text('Download all'),
@@ -1205,8 +1214,8 @@ class _DownloadSheet extends StatelessWidget {
 
   Widget _telegramRow(BuildContext context) {
     return InkWell(
-      onTap: () => onOpenBot('dl_${course.slug}',
-          'Opening Telegram — the bot will send everything'),
+      onTap: () => onOpenBot(
+          'dl_${course.id}', 'Opening Telegram — the bot will send everything'),
       borderRadius: BorderRadius.circular(14),
       child: Container(
         padding: const EdgeInsets.all(13),

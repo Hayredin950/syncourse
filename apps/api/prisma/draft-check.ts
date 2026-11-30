@@ -22,7 +22,7 @@ const drafts = new IngestDraftService(prisma as never, {
   resolveMany: async (images: Array<{ fileId: string }>) => images.map(() => null),
   resolveRoles: async () => ({}),
   resolveFile: async () => null,
-} as never);
+} as never, { kick: () => undefined } as never);
 
 // The parser strips a leading non-alphanumeric run (that is how it drops a
 // 🔰 emoji), so the marker must not start with punctuation.

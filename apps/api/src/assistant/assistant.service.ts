@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { FeatureService } from '../features/features.service';
 import { completeWithFallback, resolveLlm } from './llm/llm.provider';
 import {
   PRODUCT_FACTS,
@@ -10,6 +11,7 @@ import {
   type SystemStats,
 } from './product';
 import { RetrievalService, keywordsOf, snippetOf, type Retrieval, type RetrievedCourse } from './retrieval/retrieval.service';
+import { HAS_BYTES_WHERE } from '../common/file-rules';
 
 export interface AssistantCitation {
   /** 1-based, matching `[n]` in the answer. */
@@ -246,6 +248,7 @@ export class AssistantService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly retrieval: RetrievalService,
+    private readonly feature: FeatureService,
   ) {}
 
   /** Read on every request: flipping the kill switch needs no restart. */
@@ -518,11 +521,13 @@ export class AssistantService {
         ratingAvg: true,
         ratingCount: true,
         level: { select: { name: true } },
+        categories: { select: { categoryId: true } },
         sections: {
           orderBy: { orderIndex: 'asc' },
           select: { title: true, orderIndex: true },
         },
         telegramFiles: {
+          where: HAS_BYTES_WHERE,
           orderBy: [{ moduleOrder: 'asc' }, { partIndex: 'asc' }],
           select: {
             fileName: true,
@@ -535,6 +540,9 @@ export class AssistantService {
       },
     });
     if (!course || course.deletedAt) return null;
+    // The assistant must not describe a course on a shelf that is not public.
+    const viewer = await this.feature.viewer(opts.userId);
+    if (!viewer.canSeeAnyCategory(course.categories.map((c) => c.categoryId))) return null;
 
     const wantsPrereq = /prerequisite/i.test(question);
     const level = course.level?.name ?? 'All Levels';
@@ -670,8 +678,13 @@ export class AssistantService {
       const [links, media] = await Promise.all([
         this.prisma.telegramCourseLink.findMany({
           where: {
-            OR: nameFilter,
-            ...(opts.courseSlug ? { course: { slug: opts.courseSlug } } : {}),
+            // `AND` keeps the name search intact while also excluding empty rows
+            // (a second top-level `OR` would silently replace the first).
+            AND: [
+              { OR: nameFilter },
+              HAS_BYTES_WHERE,
+              ...(opts.courseSlug ? [{ course: { slug: opts.courseSlug } }] : []),
+            ],
           },
           select: {
             id: true,

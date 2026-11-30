@@ -30,6 +30,8 @@ import { ProgressModule } from './progress/progress.module';
 import { SupportModule } from './support/support.module';
 import { UpdatesModule } from './updates/updates.module';
 import { PromotionsModule } from './promotions/promotions.module';
+import { FeaturesModule } from './features/features.module';
+import { PipelineModule } from './pipeline/pipeline.module';
 
 @Module({
   imports: [
@@ -61,6 +63,8 @@ import { PromotionsModule } from './promotions/promotions.module';
     SupportModule,
     UpdatesModule,
     PromotionsModule,
+    FeaturesModule,
+    PipelineModule,
   ],
   controllers: [AppController],
   providers: [

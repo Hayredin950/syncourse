@@ -150,6 +150,7 @@ function Spotlight({ resource: r }: { resource: ResourceSummary }) {
         <span className="home-res__kicker">
           <Glyph size={11} /> {meta.label}
         </span>
+        {r.isNew && <span className="res-card__new">New</span>}
         {r.isPremium && <span className="res-card__premium">Premium</span>}
       </span>
       <span className="home-res__leadbody">
