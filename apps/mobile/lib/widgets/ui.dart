@@ -377,11 +377,15 @@ class _CoursePosterState extends State<CoursePoster> {
                         ),
                       ),
                       if (course.isPremium) const _PremiumRibbon(),
+                      // The Premium ribbon owns the top-left corner, so a
+                      // premium card badges from the free bottom-right instead.
                       if (course.isNew)
-                        const Positioned(
-                          left: 8,
-                          top: 8,
-                          child: _NewBadge(),
+                        Positioned(
+                          left: course.isPremium ? null : 8,
+                          top: course.isPremium ? null : 8,
+                          right: course.isPremium ? 8 : null,
+                          bottom: course.isPremium ? 8 : null,
+                          child: const _NewBadge(),
                         ),
                       if (widget.showRank &&
                           (widget.rankOverride ?? course.rank) != null)

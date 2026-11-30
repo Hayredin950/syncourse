@@ -863,7 +863,7 @@ p { text-wrap: pretty; }
    unreachable. Held back to half opacity: it is a stand-in, not content. */
 .cover__ph { position: absolute; inset: 0; z-index: 0; display: grid; place-items: center; font-size: 32px; line-height: 1; opacity: .5; }
 /* rounded pills over the image only — never overlap the title below */
-.cover .cover-badge { position: absolute; z-index: 2; font-family: var(--app-font-mono); font-size: 10px; font-weight: 700; padding: 4px 10px; border-radius: var(--r-full); letter-spacing: .04em; box-shadow: var(--e-1); }
+.cover .cover-badge { position: absolute; z-index: 2; display: inline-flex; align-items: center; font-family: var(--app-font-mono); font-size: 10px; font-weight: 700; padding: 4px 10px; border-radius: var(--r-full); letter-spacing: .04em; box-shadow: var(--e-1); }
 .cover .cover-badge.added { top: auto; bottom: 10px; left: 10px; background: var(--success-ink); color: #10231a; }
 .cover .cover-badge.premium { bottom: 10px; left: 10px; background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
 .cover .cover-badge.rank { background: rgba(0,0,0,.65); color: #fff; font-size: 13px; padding: 2px 9px; border-radius: var(--r-full); }
