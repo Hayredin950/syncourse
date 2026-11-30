@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { isNewContent } from '../common/new-content';
 import { FeatureService, resourceCategoryFilter } from '../features/features.service';
 import { parseManifest } from '../telegram/content-guard';
 
@@ -38,8 +39,6 @@ export type ResourceType = (typeof RESOURCE_TYPES)[number];
 /** Types that belong to the Ethiopian study shelves. */
 export const STUDY_TYPES = ['notes', 'lecture-notes', 'slides', 'test', 'mid', 'exam'] as const;
 
-/** "New" is a short welcome, matching the course badge (one week). */
-const NEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * The library is three different things wearing one URL. A reader looking for a
@@ -142,7 +141,7 @@ export class ResourcesService {
       downloadCount: r.downloadCount,
       publishedAt: r.publishedAt,
       /** True for the first week after publishing — drives the card badge. */
-      isNew: Date.now() - r.publishedAt.getTime() < NEW_WINDOW_MS,
+      isNew: isNewContent(r.publishedAt),
       // Book shelf + study material metadata. Null for the older types, so a
       // card only renders the line it actually has.
       bookAuthor: r.bookAuthor,

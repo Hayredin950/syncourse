@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Link2,
   Megaphone,
+  Play,
   RefreshCw,
   ScanLine,
   Send,
@@ -44,6 +45,40 @@ export default function AdminTelegramPage() {
   const [scanResult, setScanResult] = useState("");
   const [guard, setGuard] = useState<AdminGuardSummary | null>(null);
   const [guardNote, setGuardNote] = useState("");
+  const [pipelineRunning, setPipelineRunning] = useState(false);
+
+  /**
+   * Run the whole content pipeline once instead of waiting for the schedules:
+   * vault + scan a small batch, publish every settled pack to the channel, and
+   * ask the GitHub worker to pick up the archives the Bot API cannot download.
+   * Safe to press twice — every step is idempotent.
+   */
+  const runPipeline = async () => {
+    setPipelineRunning(true);
+    try {
+      const r = await post<{
+        guard: { scanned: number; vaulted: number; flagged: number; cleaned: number };
+        channel: { checked: number; posted: number; updated: number; skipped: number; failed: number };
+        largeDispatched: boolean;
+      }>("/admin/pipeline/run");
+      const parts = [
+        `${r.guard.vaulted} vaulted`,
+        `${r.guard.cleaned} cleaned`,
+        `${r.guard.flagged} flagged`,
+        `channel: ${r.channel.posted} posted, ${r.channel.updated} updated`,
+      ];
+      if (r.largeDispatched) parts.push("large worker dispatched");
+      toast.success(`Pipeline ran — ${parts.join(" · ")}`);
+      setGuardNote(parts.join(" · "));
+      const next = await get<AdminGuardSummary>("/admin/telegram/guard");
+      setGuard(next);
+      load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not run the pipeline");
+    } finally {
+      setPipelineRunning(false);
+    }
+  };
 
   const postChannelGuide = async () => {
     setPostingGuide(true);
@@ -157,6 +192,14 @@ export default function AdminTelegramPage() {
           <button
             type="button"
             className="admin-btn admin-btn--primary"
+            onClick={() => void runPipeline()}
+            disabled={pipelineRunning}
+          >
+            <Play size={13} /> {pipelineRunning ? "Running…" : "Run pipeline"}
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn--ghost"
             onClick={() => void postChannelGuide()}
             disabled={postingGuide}
           >

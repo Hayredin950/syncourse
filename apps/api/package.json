@@ -47,7 +47,8 @@
     "test:admin-audit": "tsx --test src/admin/admin-audit.interceptor.test.ts",
     "test:catalog": "tsx --test src/catalog/category-visibility.test.ts",
     "test:qr": "tsx --test src/cloudinary/image-sanitizer.test.ts",
-    "test:file-rules": "tsx --test src/common/file-rules.test.ts"
+    "test:file-rules": "tsx --test src/common/file-rules.test.ts",
+    "test:new-content": "tsx --test src/common/new-content.test.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

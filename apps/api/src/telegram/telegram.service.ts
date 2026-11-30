@@ -11,6 +11,7 @@ import { withPartNumbers } from './part-numbering';
 import { isUnsupportedArchive, parseManifest, type ArchiveManifest } from './content-guard';
 import { PipelineService } from '../pipeline/pipeline.service';
 import { HAS_BYTES_WHERE, HAS_FILES_WHERE, hasBytes, mbFromBytes } from '../common/file-rules';
+import { isNewContent } from '../common/new-content';
 import {
   botHeader,
   catalogRowHtml,
@@ -2768,7 +2769,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       premiumActive: premiumAccess,
       appUrl: APP_URL,
       inside: this.manifestSummary(files) || null,
-      isNew: Date.now() - course.publishedAt.getTime() < 7 * 24 * 60 * 60 * 1000,
+      isNew: isNewContent(course.publishedAt),
     });
     const shareUrl =
       `https://t.me/share/url?url=${encodeURIComponent(`${APP_URL}/courses/${course.slug}`)}` +

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Course, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { isNewContent } from '../common/new-content';
 import { legalTitle } from '../legal/legal.constants';
 import { withPartNumbers } from '../telegram/part-numbering';
 import { parseManifest } from '../telegram/content-guard';
@@ -882,7 +883,7 @@ export class CatalogService {
    * enough to stay meaningful.
    */
   private isNew(publishedAt: Date, now: Date = new Date()) {
-    return now.getTime() - publishedAt.getTime() < 7 * 24 * 60 * 60 * 1000;
+    return isNewContent(publishedAt, now);
   }
 
   private summary(c: CourseWith, saved?: Set<string>) {
