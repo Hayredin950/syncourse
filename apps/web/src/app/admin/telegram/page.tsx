@@ -506,8 +506,9 @@ export default function AdminTelegramPage() {
                   <div style={{ marginTop: 16 }}>
                     <h4 style={{ margin: "0 0 4px" }}>Needs review</h4>
                     <p className="admin-field__hint" style={{ marginTop: 0 }}>
-                      Cleaned packs stay deliverable. These are the ads that survived the automatic strip —
-                      remove the named file, accept it, or hold the pack for a replacement.
+                      Cleaned packs stay deliverable. These are the ads that survived the automatic strip, or
+                      archives the guard cannot open — remove the named file, accept it, or hold the pack for a
+                      replacement.
                     </p>
                     {guard.review.slice(0, 12).map((row) => (
                       <div key={`review-${row.kind}-${row.id}`} className="admin-row">
@@ -536,18 +537,24 @@ export default function AdminTelegramPage() {
                         </div>
                         <div className="admin-row__actions">
                           <div className="admin-inline">
+                            {row.status !== "unsupported" && (
+                              <ConfirmButton
+                                label="Remove ad file"
+                                question="Remove the named entry from the archive? If it is a real lesson file, that content will be deleted. The original vault copy is kept."
+                                confirmLabel="Remove it"
+                                className="admin-btn admin-btn--ghost admin-btn--sm"
+                                busy={busy === `review-${row.kind}-${row.id}-remove`}
+                                disabled={Boolean(busy)}
+                                onConfirm={() => applyReview(row, "remove")}
+                              />
+                            )}
                             <ConfirmButton
-                              label="Remove ad file"
-                              question="Remove the named entry from the archive? If it is a real lesson file, that content will be deleted. The original vault copy is kept."
-                              confirmLabel="Remove it"
-                              className="admin-btn admin-btn--ghost admin-btn--sm"
-                              busy={busy === `review-${row.kind}-${row.id}-remove`}
-                              disabled={Boolean(busy)}
-                              onConfirm={() => applyReview(row, "remove")}
-                            />
-                            <ConfirmButton
-                              label="Keep as-is"
-                              question="Deliver this pack with the leftover ad?"
+                              label={row.status === "unsupported" ? "Approve original" : "Keep as-is"}
+                              question={
+                                row.status === "unsupported"
+                                  ? "The guard cannot open this archive, so it could not be checked for ads. Deliver the original to readers anyway?"
+                                  : "Deliver this pack with the leftover ad?"
+                              }
                               confirmLabel="Keep and deliver"
                               className="admin-btn admin-btn--ghost admin-btn--sm"
                               confirmClassName="admin-btn admin-btn--primary admin-btn--sm"

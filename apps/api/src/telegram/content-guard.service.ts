@@ -1210,7 +1210,7 @@ export class ContentGuardService {
           _count: { _all: true },
         }),
         this.prisma.telegramCourseLink.findMany({
-          where: { scanStatus: { in: ['flagged', 'cleaned'] } },
+          where: { scanStatus: { in: ['flagged', 'cleaned', 'unsupported'] } },
           orderBy: { scannedAt: 'desc' },
           take: 40,
           select: {
@@ -1226,7 +1226,7 @@ export class ContentGuardService {
           },
         }),
         this.prisma.resourceMedia.findMany({
-          where: { scanStatus: { in: ['flagged', 'cleaned'] } },
+          where: { scanStatus: { in: ['flagged', 'cleaned', 'unsupported'] } },
           orderBy: { scannedAt: 'desc' },
           take: 40,
           select: {
@@ -1311,7 +1311,7 @@ export class ContentGuardService {
     const review = rows.filter(
       (row) =>
         row.action !== 'replace' &&
-        (row.reviewNeeded || row.status === 'flagged'),
+        (row.reviewNeeded || row.status === 'flagged' || row.status === 'unsupported'),
     );
 
     return {
@@ -1377,9 +1377,13 @@ export class ContentGuardService {
         await this.prisma.telegramCourseLink.update({
           where: { id },
           data: {
-            // A flagged row has no cleaned copy; `kept` means "deliver the
-            // original after review". A cleaned row stays `cleaned`.
-            scanStatus: row.scanStatus === 'flagged' ? 'kept' : row.scanStatus,
+            // A flagged or unopenable row has no cleaned copy; `kept` means
+            // "deliver the original after review". A cleaned row stays
+            // `cleaned`, because its stripped copy is already the better one.
+            scanStatus:
+              row.scanStatus === 'flagged' || row.scanStatus === 'unsupported'
+                ? 'kept'
+                : row.scanStatus,
             reviewNeeded: false,
             scanRemoveEntries: null,
             scanReviewAction: 'kept',

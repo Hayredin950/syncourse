@@ -2864,7 +2864,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (course.telegramFiles.length === 0) {
       return { posted: false, reason: 'No deliverable files are linked to this course yet' };
     }
-    const settled = new Set(['clean', 'cleaned', 'media-only']);
+    const settled = new Set(['clean', 'cleaned', 'media-only', 'kept']);
+    // `kept` is an explicit operator decision to deliver the original after a
+    // review; without it here, "Keep as-is" released the bot download but the
+    // channel still refused the pack forever.
     const held = course.telegramFiles.filter((f) => !settled.has(f.scanStatus));
     if (held.length) {
       return {
@@ -3553,7 +3556,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
     };
     const [channelRole, groupRole] = await Promise.all([role(channel), role(group)]);
-    const settled = ['clean', 'cleaned', 'media-only'];
+    const settled = ['clean', 'cleaned', 'media-only', 'kept'];
     const settledWhere: Prisma.CourseWhereInput = {
       deletedAt: null,
       telegramFiles: {
@@ -3624,7 +3627,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     deleted: { checked: number; removed: number; kept: number };
     index: { posted: boolean; updated?: boolean; reason?: string };
   }> {
-    const settled = ['clean', 'cleaned', 'media-only'];
+    const settled = ['clean', 'cleaned', 'media-only', 'kept'];
     const settledWhere: Prisma.CourseWhereInput = {
       deletedAt: null,
       telegramFiles: {
