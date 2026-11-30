@@ -1199,53 +1199,101 @@ export class ContentGuardService {
   }
 
   async summary(): Promise<GuardSummary> {
-    const [courseCounts, resourceCounts, links, media, courseCovered, mediaCovered, linkTotal, mediaTotal] =
-      await Promise.all([
-        this.prisma.telegramCourseLink.groupBy({
-          by: ['scanStatus'],
-          _count: { _all: true },
-        }),
-        this.prisma.resourceMedia.groupBy({
-          by: ['scanStatus'],
-          _count: { _all: true },
-        }),
-        this.prisma.telegramCourseLink.findMany({
-          where: { scanStatus: { in: ['flagged', 'cleaned', 'unsupported'] } },
-          orderBy: { scannedAt: 'desc' },
-          take: 40,
-          select: {
-            id: true,
-            courseId: true,
-            fileName: true,
-            scanStatus: true,
-            scanFindings: true,
-            scannedAt: true,
-            reviewNeeded: true,
-            scanReviewAction: true,
-            scanRemoveEntries: true,
-          },
-        }),
-        this.prisma.resourceMedia.findMany({
-          where: { scanStatus: { in: ['flagged', 'cleaned', 'unsupported'] } },
-          orderBy: { scannedAt: 'desc' },
-          take: 40,
-          select: {
-            id: true,
-            resourceId: true,
-            fileName: true,
-            scanStatus: true,
-            scanFindings: true,
-            scannedAt: true,
-            reviewNeeded: true,
-            scanReviewAction: true,
-            scanRemoveEntries: true,
-          },
-        }),
-        this.prisma.telegramCourseLink.count({ where: { vaultFileId: { not: null } } }),
-        this.prisma.resourceMedia.count({ where: { vaultFileId: { not: null } } }),
-        this.prisma.telegramCourseLink.count(),
-        this.prisma.resourceMedia.count(),
-      ]);
+    const [
+      courseCounts,
+      resourceCounts,
+      links,
+      unsupportedLinks,
+      media,
+      unsupportedMedia,
+      courseCovered,
+      mediaCovered,
+      linkTotal,
+      mediaTotal,
+    ] = await Promise.all([
+      this.prisma.telegramCourseLink.groupBy({
+        by: ['scanStatus'],
+        _count: { _all: true },
+      }),
+      this.prisma.resourceMedia.groupBy({
+        by: ['scanStatus'],
+        _count: { _all: true },
+      }),
+      this.prisma.telegramCourseLink.findMany({
+        where: { scanStatus: { in: ['flagged', 'cleaned'] } },
+        orderBy: { scannedAt: 'desc' },
+        take: 40,
+        select: {
+          id: true,
+          courseId: true,
+          fileName: true,
+          scanStatus: true,
+          scanFindings: true,
+          scannedAt: true,
+          reviewNeeded: true,
+          scanReviewAction: true,
+          scanRemoveEntries: true,
+        },
+      }),
+      // An unopenable archive is old news by `scannedAt` and would fall out of
+      // the 40-row window behind newer cleaned packs. It still needs a person,
+      // so keep it in its own small list and merge it below.
+      this.prisma.telegramCourseLink.findMany({
+        where: { scanStatus: 'unsupported' },
+        orderBy: { scannedAt: 'desc' },
+        take: 20,
+        select: {
+          id: true,
+          courseId: true,
+          fileName: true,
+          scanStatus: true,
+          scanFindings: true,
+          scannedAt: true,
+          reviewNeeded: true,
+          scanReviewAction: true,
+          scanRemoveEntries: true,
+        },
+      }),
+      this.prisma.resourceMedia.findMany({
+        where: { scanStatus: { in: ['flagged', 'cleaned'] } },
+        orderBy: { scannedAt: 'desc' },
+        take: 40,
+        select: {
+          id: true,
+          resourceId: true,
+          fileName: true,
+          scanStatus: true,
+          scanFindings: true,
+          scannedAt: true,
+          reviewNeeded: true,
+          scanReviewAction: true,
+          scanRemoveEntries: true,
+        },
+      }),
+      this.prisma.resourceMedia.findMany({
+        where: { scanStatus: 'unsupported' },
+        orderBy: { scannedAt: 'desc' },
+        take: 20,
+        select: {
+          id: true,
+          resourceId: true,
+          fileName: true,
+          scanStatus: true,
+          scanFindings: true,
+          scannedAt: true,
+          reviewNeeded: true,
+          scanReviewAction: true,
+          scanRemoveEntries: true,
+        },
+      }),
+      this.prisma.telegramCourseLink.count({ where: { vaultFileId: { not: null } } }),
+      this.prisma.resourceMedia.count({ where: { vaultFileId: { not: null } } }),
+      this.prisma.telegramCourseLink.count(),
+      this.prisma.resourceMedia.count(),
+    ]);
+
+    links.unshift(...unsupportedLinks);
+    media.unshift(...unsupportedMedia);
 
     const courses = Object.fromEntries(
       courseCounts.map((row) => [row.scanStatus, row._count._all]),
