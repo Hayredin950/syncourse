@@ -23,6 +23,7 @@ void main() {
   _patchIosSpeechUsage();
   _patchMacosSpeechUsage();
   _patchWindowsTitle();
+  _patchWindowsCoroutineShim();
   _patchLinuxTitles();
   _patchMacosDisplayName();
 }
@@ -251,6 +252,36 @@ void _patchWindowsTitle() {
     main.writeAsStringSync(patched);
     stdout.writeln('Renamed the Windows window title.');
   }
+}
+
+/// C++/WinRT still routes `co_await` through `<experimental/coroutine>`, which
+/// MSVC 14.5x (Visual Studio 2026) turns into a hard error under `/await`
+/// unless the deprecation is silenced. `flutter_local_notifications_windows`
+/// pulls those headers, and without this define the whole Windows job fails —
+/// which also blocks publishing the release for every other platform.
+///
+/// A directory-level definition is inherited by the plugin subdirectories that
+/// Flutter adds later in this file, so the plugin itself stays untouched.
+void _patchWindowsCoroutineShim() {
+  final cmake = File('windows/CMakeLists.txt');
+  if (!cmake.existsSync()) return;
+  const define =
+      'add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)';
+  var text = cmake.readAsStringSync();
+  if (text.contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS')) {
+    return;
+  }
+  final projectLine =
+      RegExp(r'^project\(.*\)$', multiLine: true).firstMatch(text);
+  if (projectLine != null) {
+    final at = projectLine.end;
+    text =
+        '${text.substring(0, at)}\n\n# Silences MSVC 2026 /await deprecation in C++/WinRT.\n$define${text.substring(at)}';
+  } else {
+    text = '$define\n\n$text';
+  }
+  cmake.writeAsStringSync(text);
+  stdout.writeln('Silenced the MSVC /await deprecation warning for Windows.');
 }
 
 void _patchLinuxTitles() {
