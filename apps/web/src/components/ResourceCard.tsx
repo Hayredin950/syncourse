@@ -102,7 +102,28 @@ export function ResourceCard({ resource: r }: { resource: ResourceSummary }) {
         <span className="res-card__type">
           <Glyph size={11} /> {meta.label}
         </span>
-        {r.isNew && <span className="res-card__new">New</span>}
+        {r.isNew && (
+          <span
+            className="res-card__new"
+            style={{
+              position: "absolute",
+              top: "auto",
+              bottom: 9,
+              left: 9,
+              zIndex: 2,
+              padding: "4px 9px",
+              borderRadius: 999,
+              background: "var(--success-ink, #7fca9b)",
+              color: "#10231a",
+              fontSize: 10,
+              fontWeight: 800,
+              letterSpacing: ".04em",
+              textTransform: "uppercase",
+            }}
+          >
+            New
+          </span>
+        )}
         {r.isPremium && <span className="res-card__premium">Premium</span>}
       </span>
       <span className="res-card__body">

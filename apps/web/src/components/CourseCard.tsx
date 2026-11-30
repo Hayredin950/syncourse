@@ -75,11 +75,34 @@ export function CoverArt({
               </div>
             </div>
           )}
+          {/* Styled inline on purpose: the shared stylesheet is served as an
+              immutable, year-long cache and its chunk name is stable across
+              builds, so a reader with the old CSS would never see this pill.
+              The top-left corner is the most visible spot; on Premium cards
+              the ribbon owns that corner, so they badge from bottom-right. */}
           {course.isNew && (
             <span
               className="cover-badge added"
               title="Published in the last 7 days"
-              style={course.isPremium ? { top: "auto", bottom: 10, left: "auto", right: 10 } : undefined}
+              style={{
+                position: "absolute",
+                zIndex: 12,
+                display: "inline-flex",
+                alignItems: "center",
+                padding: "4px 10px",
+                borderRadius: 999,
+                background: "var(--success-ink, #7fca9b)",
+                color: "#10231a",
+                fontFamily: "var(--app-font-mono, monospace)",
+                fontSize: 10,
+                fontWeight: 800,
+                letterSpacing: ".06em",
+                textTransform: "uppercase",
+                boxShadow: "0 2px 10px rgba(0,0,0,.35)",
+                ...(course.isPremium
+                  ? { top: "auto", bottom: 10, left: "auto", right: 10 }
+                  : { top: 8, bottom: "auto", left: 8, right: "auto" }),
+              }}
             >
               New
             </span>
@@ -183,7 +206,9 @@ export function CourseCard({
             }}
           />
         )}
-        {!course.isPremium && (
+        {/* The reel mark and the New pill both want the top-left corner. The
+            badge wins for its week; the mark returns afterwards. */}
+        {!course.isPremium && !course.isNew && (
           <span className="poster-mark" aria-hidden>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
               <circle cx="12" cy="12" r="9" />
