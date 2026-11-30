@@ -36,7 +36,11 @@ String _date(String? iso) {
 /// `/certificates` — your earned records, plus the public serial lookup. A
 /// certificate only ever means every lesson or module was marked complete.
 class CertificatesScreen extends StatefulWidget {
-  const CertificatesScreen({super.key});
+  const CertificatesScreen({super.key, this.initialSerial});
+
+  /// A Me → Subscription row links straight to one record, the same way the
+  /// web's `/certificates/{serial}` does.
+  final String? initialSerial;
 
   @override
   State<CertificatesScreen> createState() => _CertificatesScreenState();
@@ -57,6 +61,11 @@ class _CertificatesScreenState extends State<CertificatesScreen> {
   void initState() {
     super.initState();
     _load();
+    final serial = widget.initialSerial?.trim();
+    if (serial != null && serial.isNotEmpty) {
+      _serial.text = serial.toUpperCase();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _verify(serial));
+    }
   }
 
   @override

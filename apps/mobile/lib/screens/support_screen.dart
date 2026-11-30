@@ -60,7 +60,8 @@ class _SupportScreenState extends State<SupportScreen> {
     });
     // The contact card is public; the thread is not. Ask for both, but only the
     // thread decides whether this is a signed-out screen.
-    final settings = await Api.supportSettings().catchError((_) => <String, dynamic>{});
+    final settings =
+        await Api.supportSettings().catchError((_) => <String, dynamic>{});
     if (!mounted) return;
     setState(() => _settings = Map<String, dynamic>.from(settings));
     try {
@@ -87,7 +88,8 @@ class _SupportScreenState extends State<SupportScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Could not reach support. Check your connection and try again.';
+        _error =
+            'Could not reach support. Check your connection and try again.';
       });
     }
   }
@@ -127,7 +129,8 @@ class _SupportScreenState extends State<SupportScreen> {
       if (_openId == null) {
         await Api.post('/support/tickets', {'message': body});
         _composer.clear();
-        setState(() => _notice = 'Sent. The team will reply here and in your bell.');
+        setState(
+            () => _notice = 'Sent. The team will reply here and in your bell.');
         await _load();
       } else {
         await Api.post('/support/tickets/$_openId/messages', {'message': body});
@@ -232,7 +235,8 @@ class _SupportScreenState extends State<SupportScreen> {
         if ((_settings['note'] as String?)?.trim().isNotEmpty == true) ...[
           const SizedBox(height: 18),
           Text('${_settings['note']}',
-              style: const TextStyle(fontSize: 12, height: 1.5, color: AppColors.dim)),
+              style: const TextStyle(
+                  fontSize: 12, height: 1.5, color: AppColors.dim)),
         ],
       ],
     );
@@ -243,7 +247,8 @@ class _SupportScreenState extends State<SupportScreen> {
       return const StatusView(
         icon: Icons.forum_outlined,
         title: 'No conversations yet',
-        message: 'Send a message below. Billing, a broken file, an account question — '
+        message:
+            'Send a message below. Billing, a broken file, an account question — '
             'the same thread answers all of it.',
       );
     }
@@ -295,8 +300,8 @@ class _SupportScreenState extends State<SupportScreen> {
                   Row(
                     children: [
                       Container(
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
                         decoration: BoxDecoration(
                           color: answered
                               ? AppColors.accent.withValues(alpha: 0.16)
@@ -304,7 +309,11 @@ class _SupportScreenState extends State<SupportScreen> {
                           borderRadius: BorderRadius.circular(5),
                         ),
                         child: Text(
-                          answered ? 'Answered' : status == 'closed' ? 'Closed' : 'Open',
+                          answered
+                              ? 'Answered'
+                              : status == 'closed'
+                                  ? 'Closed'
+                                  : 'Open',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -373,7 +382,9 @@ class _SupportScreenState extends State<SupportScreen> {
                   constraints: BoxConstraints(
                       maxWidth: MediaQuery.sizeOf(context).width * 0.82),
                   decoration: BoxDecoration(
-                    color: mine ? AppColors.accent.withValues(alpha: 0.14) : AppColors.surface,
+                    color: mine
+                        ? AppColors.accent.withValues(alpha: 0.14)
+                        : AppColors.surface,
                     borderRadius: BorderRadius.circular(13),
                     border: Border.all(color: AppColors.hairline),
                   ),
@@ -387,8 +398,8 @@ class _SupportScreenState extends State<SupportScreen> {
                       const SizedBox(height: 5),
                       Text(
                         '${mine ? 'You' : 'Support'} · ${_when('${m['createdAt']}')}',
-                        style: const TextStyle(
-                            fontSize: 10, color: AppColors.dim),
+                        style:
+                            const TextStyle(fontSize: 10, color: AppColors.dim),
                       ),
                     ],
                   ),
@@ -419,7 +430,8 @@ class _SupportScreenState extends State<SupportScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(_notice!,
-                  style: const TextStyle(fontSize: 11.5, color: AppColors.ink3)),
+                  style:
+                      const TextStyle(fontSize: 11.5, color: AppColors.ink3)),
             ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,

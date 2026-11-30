@@ -228,7 +228,8 @@ class Api {
 
   /// Count a promotion impression or tap. Both are best-effort.
   static Future<void> promotionView(String id) => post('/promotions/$id/view');
-  static Future<void> promotionClick(String id) => post('/promotions/$id/click');
+  static Future<void> promotionClick(String id) =>
+      post('/promotions/$id/click');
 
   /// Link state for this account. Poll this; it never mints a token.
   static Future<Map<String, dynamic>> telegramLink() async {
@@ -402,7 +403,9 @@ class Api {
   // --- resources ---
   static Future<ResourceList> resources({
     String? type,
+    String? group,
     String? category,
+    String? tag,
     String? query,
     String sort = 'newest',
     int limit = 40,
@@ -413,6 +416,8 @@ class Api {
       'limit=$limit',
       if (offset > 0) 'offset=$offset',
       if (type != null && type.isNotEmpty) 'type=$type',
+      if (group != null && group.isNotEmpty) 'group=$group',
+      if (tag != null && tag.isNotEmpty) 'tag=${Uri.encodeQueryComponent(tag)}',
       if (category != null && category.isNotEmpty)
         'category=${Uri.encodeQueryComponent(category)}',
       if (query != null && query.isNotEmpty)
@@ -429,6 +434,11 @@ class Api {
 
   static Future<void> resourceDownload(String slug) =>
       post('/resources/$slug/download');
+
+  /// Count a lesson download (the web's `recordDownload`). Non-fatal on the
+  /// caller's side: analytics must never block a file the reader already has.
+  static Future<void> lessonDownload(String lessonId, String quality) =>
+      post('/lessons/$lessonId/download', {'quality': quality});
 
   static Future<CourseDetail> courseDetail(String slug) async {
     final d = await get('/courses/$slug');
@@ -700,7 +710,8 @@ class Api {
   static Future<void> leaveCircle(String id) => post('/circles/$id/leave');
 
   static Future<Map<String, dynamic>> createCirclePost(
-      String circleId, String body, {String? courseId}) async {
+      String circleId, String body,
+      {String? courseId}) async {
     final d = await post('/circles/$circleId/posts', {
       'body': body,
       if (courseId != null && courseId.isNotEmpty) 'courseId': courseId,

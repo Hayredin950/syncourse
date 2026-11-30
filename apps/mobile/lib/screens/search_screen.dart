@@ -41,8 +41,7 @@ class _SearchScreenState extends State<SearchScreen> {
     super.initState();
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
-      if (_scroll.position.pixels >=
-          _scroll.position.maxScrollExtent - 420) {
+      if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 420) {
         _loadMore();
       }
     });
@@ -133,8 +132,7 @@ class _SearchScreenState extends State<SearchScreen> {
           final words = result.recognizedWords.trim();
           if (!mounted || words.isEmpty) return;
           _controller.text = words;
-          _controller.selection =
-              TextSelection.collapsed(offset: words.length);
+          _controller.selection = TextSelection.collapsed(offset: words.length);
           setState(() {});
           if (result.finalResult) {
             setState(() => _listening = false);
@@ -451,9 +449,11 @@ class _SearchScreenState extends State<SearchScreen> {
     } else if (_sort == 'downloads') {
       courses.sort((a, b) => b.downloadCount.compareTo(a.downloadCount));
     } else if (_sort == 'a-z') {
-      courses.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      courses.sort(
+          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     } else if (_sort == 'newest') {
-      courses.sort((a, b) => (b.publishedAt ?? '').compareTo(a.publishedAt ?? ''));
+      courses
+          .sort((a, b) => (b.publishedAt ?? '').compareTo(a.publishedAt ?? ''));
     }
     return ListView(
       controller: _scroll,
@@ -472,9 +472,11 @@ class _SearchScreenState extends State<SearchScreen> {
                   dropdownColor: AppColors.surfaceRaised,
                   style: const TextStyle(fontSize: 12, color: AppColors.ink2),
                   items: const [
-                    DropdownMenuItem(value: 'relevance', child: Text('Best match')),
+                    DropdownMenuItem(
+                        value: 'relevance', child: Text('Best match')),
                     DropdownMenuItem(value: 'rating', child: Text('Top rated')),
-                    DropdownMenuItem(value: 'downloads', child: Text('Most downloaded')),
+                    DropdownMenuItem(
+                        value: 'downloads', child: Text('Most downloaded')),
                     DropdownMenuItem(value: 'newest', child: Text('Newest')),
                     DropdownMenuItem(value: 'a-z', child: Text('A–Z')),
                   ],

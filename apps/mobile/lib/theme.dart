@@ -67,17 +67,23 @@ class AppShadows {
   ];
   static const e2 = [
     BoxShadow(
-        color: Color(0xCC000000), blurRadius: 24, offset: Offset(0, 10),
+        color: Color(0xCC000000),
+        blurRadius: 24,
+        offset: Offset(0, 10),
         spreadRadius: -14),
   ];
   static const e3 = [
     BoxShadow(
-        color: Color(0xD9000000), blurRadius: 42, offset: Offset(0, 18),
+        color: Color(0xD9000000),
+        blurRadius: 42,
+        offset: Offset(0, 18),
         spreadRadius: -18),
   ];
   static const e4 = [
     BoxShadow(
-        color: Color(0xE6000000), blurRadius: 70, offset: Offset(0, 28),
+        color: Color(0xE6000000),
+        blurRadius: 70,
+        offset: Offset(0, 28),
         spreadRadius: -22),
   ];
 
@@ -215,10 +221,10 @@ ThemeData buildTheme() {
     bodyLarge: body(15, height: 1.55),
     bodyMedium: body(13.5, height: 1.5),
     bodySmall: body(12, height: 1.45, color: AppColors.dim),
-    labelLarge: body(13, weight: FontWeight.w600, height: 1.2,
-        color: AppColors.text),
-    labelMedium: body(11.5, weight: FontWeight.w600, height: 1.2,
-        color: AppColors.ink4),
+    labelLarge:
+        body(13, weight: FontWeight.w600, height: 1.2, color: AppColors.text),
+    labelMedium:
+        body(11.5, weight: FontWeight.w600, height: 1.2, color: AppColors.ink4),
     labelSmall: mono(10, tracking: .7, color: AppColors.dim),
   );
 
@@ -322,7 +328,9 @@ ThemeData buildTheme() {
         disabledBackgroundColor: AppColors.surfaceHover,
         disabledForegroundColor: AppColors.ink5,
         elevation: 0,
-        textStyle: body(13, weight: FontWeight.w700, height: 1.1,
+        textStyle: body(13,
+            weight: FontWeight.w700,
+            height: 1.1,
             color: const Color(0xFF161310)),
         shape: pill(AppRadius.full),
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
@@ -333,8 +341,8 @@ ThemeData buildTheme() {
       style: OutlinedButton.styleFrom(
         foregroundColor: AppColors.text,
         side: const BorderSide(color: AppColors.hairlineStrong),
-        textStyle: body(13, weight: FontWeight.w600, height: 1.1,
-            color: AppColors.text),
+        textStyle: body(13,
+            weight: FontWeight.w600, height: 1.1, color: AppColors.text),
         shape: pill(AppRadius.full),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
         minimumSize: const Size(0, 42),

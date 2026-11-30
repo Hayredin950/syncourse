@@ -378,8 +378,7 @@ class _EthiopianScreenState extends State<EthiopianScreen> {
                                 onTap: () => _open(branch),
                                 child: const Text('See all',
                                     style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: AppColors.dim)),
+                                        fontSize: 11.5, color: AppColors.dim)),
                               ),
                             ],
                           ),

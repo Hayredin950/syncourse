@@ -326,6 +326,7 @@ class _SynCourseAppState extends State<SynCourseApp> {
               initialType: map['type'] as String?,
               initialCategory: map['category'] as String?,
               initialCategoryName: map['categoryName'] as String?,
+              initialTag: map['tag'] as String?,
             ),
             settings: settings,
           );

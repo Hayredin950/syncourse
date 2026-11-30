@@ -66,7 +66,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final link = row['deepLink'] as String?;
     setState(() {
       if (row['read'] != true) _unread = (_unread - 1).clamp(0, 999);
-      _rows = _rows.map((r) => r['id'] == id ? {...r, 'read': true} : r).toList();
+      _rows =
+          _rows.map((r) => r['id'] == id ? {...r, 'read': true} : r).toList();
     });
     if (id != null) {
       try {
@@ -78,9 +79,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       // `/support?ticket=<id>` is one screen with an argument, not a route
       // name; splitting keeps a deep link from landing on a 404.
       final parts = link.split('?');
-      final args = parts.length > 1
-          ? Uri.splitQueryString(parts[1])['ticket']
-          : null;
+      final args =
+          parts.length > 1 ? Uri.splitQueryString(parts[1])['ticket'] : null;
       Navigator.pushNamed(context, parts.first, arguments: args);
     }
   }
@@ -153,7 +153,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             onTap: () => _open(row),
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              color: read ? Colors.transparent : AppColors.accent.withValues(alpha: 0.06),
+              color: read
+                  ? Colors.transparent
+                  : AppColors.accent.withValues(alpha: 0.06),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -179,7 +181,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                 '${row['title'] ?? ''}',
                                 style: TextStyle(
                                   fontSize: 13.5,
-                                  fontWeight: read ? FontWeight.w500 : FontWeight.w800,
+                                  fontWeight:
+                                      read ? FontWeight.w500 : FontWeight.w800,
                                   color: AppColors.ink1,
                                 ),
                               ),
@@ -193,7 +196,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         Text(
                           '${row['body'] ?? ''}',
                           style: const TextStyle(
-                              fontSize: 12, height: 1.45, color: AppColors.ink3),
+                              fontSize: 12,
+                              height: 1.45,
+                              color: AppColors.ink3),
                         ),
                       ],
                     ),

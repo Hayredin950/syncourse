@@ -585,6 +585,93 @@ class UserProfile {
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
 
+  UserProfile._({
+    required this.id,
+    required this.name,
+    required this.username,
+    required this.email,
+    required this.avatarUrl,
+    required this.gender,
+    required this.planType,
+    required this.planExpiresAt,
+    required this.telegramUsername,
+    required this.telegramLinked,
+    required this.memberSince,
+    required this.onboardedAt,
+    required this.interests,
+    required this.yearOfStudy,
+    required this.department,
+    required this.university,
+    required this.stats,
+    required this.isStaff,
+    required this.isVerified,
+    required this.hasGoogle,
+    required this.hasGithub,
+    required this.hasPassword,
+    required this.pendingPayment,
+    required this.settings,
+    required this.privacy,
+    required this.sessions,
+  });
+
+  /// A local copy for optimistic UI: a settings switch must flip immediately,
+  /// not wait for a full `/users/me` round-trip that blanks the page.
+  UserProfile copyWith({
+    String? name,
+    String? username,
+    String? email,
+    String? avatarUrl,
+    String? gender,
+    String? planType,
+    String? planExpiresAt,
+    String? telegramUsername,
+    bool? telegramLinked,
+    DateTime? memberSince,
+    DateTime? onboardedAt,
+    List<String>? interests,
+    int? yearOfStudy,
+    String? department,
+    String? university,
+    Map<String, int>? stats,
+    bool? isStaff,
+    bool? isVerified,
+    bool? hasGoogle,
+    bool? hasGithub,
+    bool? hasPassword,
+    Map<String, dynamic>? pendingPayment,
+    Map<String, dynamic>? settings,
+    Map<String, dynamic>? privacy,
+    List<Map<String, dynamic>>? sessions,
+  }) =>
+      UserProfile._(
+        id: id,
+        name: name ?? this.name,
+        username: username ?? this.username,
+        email: email ?? this.email,
+        avatarUrl: avatarUrl ?? this.avatarUrl,
+        gender: gender ?? this.gender,
+        planType: planType ?? this.planType,
+        planExpiresAt: planExpiresAt ?? this.planExpiresAt,
+        telegramUsername: telegramUsername ?? this.telegramUsername,
+        telegramLinked: telegramLinked ?? this.telegramLinked,
+        memberSince: memberSince ?? this.memberSince,
+        onboardedAt: onboardedAt ?? this.onboardedAt,
+        interests: interests ?? this.interests,
+        yearOfStudy: yearOfStudy ?? this.yearOfStudy,
+        department: department ?? this.department,
+        university: university ?? this.university,
+        stats: stats ?? this.stats,
+        isStaff: isStaff ?? this.isStaff,
+        isVerified: isVerified ?? this.isVerified,
+        hasGoogle: hasGoogle ?? this.hasGoogle,
+        hasGithub: hasGithub ?? this.hasGithub,
+        hasPassword: hasPassword ?? this.hasPassword,
+        pendingPayment: pendingPayment ?? this.pendingPayment,
+        settings: settings ?? this.settings,
+        privacy: privacy ?? this.privacy,
+        sessions: sessions ?? this.sessions,
+      );
+
   bool get isPremium => planType == 'premium';
 }
 
@@ -688,6 +775,14 @@ class ResourceSummary {
   final Map<String, dynamic>? category, organization, lecturer;
   final List<String> tags, mediaKinds;
 
+  /// Book shelf metadata — null unless `type == 'book'`.
+  final String? bookAuthor, bookIsbn, bookEdition, bookPublisher;
+  final int? bookYear;
+
+  /// Study material metadata (notes, slides, tests, mids, exams).
+  final int? yearOfStudy;
+  final String? courseCode;
+
   ResourceSummary({
     required this.id,
     required this.type,
@@ -707,6 +802,13 @@ class ResourceSummary {
     this.lecturer,
     this.tags = const [],
     this.mediaKinds = const [],
+    this.bookAuthor,
+    this.bookIsbn,
+    this.bookEdition,
+    this.bookPublisher,
+    this.bookYear,
+    this.yearOfStudy,
+    this.courseCode,
   });
 
   factory ResourceSummary.fromJson(Map<String, dynamic> j) => ResourceSummary(
@@ -728,6 +830,13 @@ class ResourceSummary {
         lecturer: j['lecturer'] as Map<String, dynamic>?,
         tags: ((j['tags'] as List?) ?? []).cast<String>(),
         mediaKinds: ((j['mediaKinds'] as List?) ?? []).cast<String>(),
+        bookAuthor: j['bookAuthor'] as String?,
+        bookIsbn: j['bookIsbn'] as String?,
+        bookEdition: j['bookEdition'] as String?,
+        bookPublisher: j['bookPublisher'] as String?,
+        bookYear: (j['bookYear'] as num?)?.toInt(),
+        yearOfStudy: (j['yearOfStudy'] as num?)?.toInt(),
+        courseCode: j['courseCode'] as String?,
       );
 
   String get typeLabel {
@@ -737,9 +846,52 @@ class ResourceSummary {
       case 'roadmap':
         return 'Roadmap';
       case 'note':
-        return 'Note';
+        return 'Useful note';
+      case 'book':
+        return 'Book';
+      case 'notes':
+        return 'Notes';
+      case 'lecture-notes':
+        return 'Lecture notes';
+      case 'slides':
+        return 'Slides';
+      case 'test':
+        return 'Test';
+      case 'mid':
+        return 'Mid exam';
+      case 'exam':
+        return 'Final exam';
       default:
         return 'Resource';
+    }
+  }
+
+  /// The plural used on the index tabs and counts, matching `RESOURCE_TYPE_META`
+  /// on the web.
+  String get typePlural {
+    switch (type) {
+      case 'cheat-sheet':
+        return 'Cheat-sheets';
+      case 'roadmap':
+        return 'Roadmaps';
+      case 'note':
+        return 'Useful notes';
+      case 'book':
+        return 'Books';
+      case 'notes':
+        return 'Notes';
+      case 'lecture-notes':
+        return 'Lecture notes';
+      case 'slides':
+        return 'Slides';
+      case 'test':
+        return 'Tests';
+      case 'mid':
+        return 'Mid exams';
+      case 'exam':
+        return 'Final exams';
+      default:
+        return 'Resources';
     }
   }
 

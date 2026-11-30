@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../models.dart';
@@ -41,6 +42,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
   String _query = '';
   bool _grid = true;
   bool _initialised = false;
+  Map<String, int> _counts = const {};
+  final _totalNotifier = ValueNotifier<int>(0);
+  Timer? _filterDebounce;
 
   int get _activeFilters => [
         _category,
@@ -56,10 +60,17 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   void initState() {
     super.initState();
+    // Grid or list is a preference, not a per-visit decision — the web keeps it
+    // in localStorage, so the phone keeps it in shared preferences.
+    SharedPreferences.getInstance().then((prefs) {
+      final saved = prefs.getString('syncourse.browse.view');
+      if (mounted && (saved == 'grid' || saved == 'list')) {
+        setState(() => _grid = saved == 'grid');
+      }
+    });
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
-      if (_scroll.position.pixels >=
-          _scroll.position.maxScrollExtent - 420) {
+      if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 420) {
         _loadMore();
       }
     });
@@ -117,8 +128,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
       setState(() {
         _results = page.results;
         _total = page.total;
+        if (page.counts.isNotEmpty) _counts = page.counts;
         _loading = false;
       });
+      _totalNotifier.value = page.total;
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -157,6 +170,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
         _total = more.total;
         _moreBusy = false;
       });
+      _totalNotifier.value = more.total;
     } catch (_) {
       if (mounted) setState(() => _moreBusy = false);
     }
@@ -173,19 +187,24 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _filterDebounce?.cancel();
+    _totalNotifier.dispose();
     _scroll.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
+  /// The web applies a filter the moment its chip is tapped, so the result
+  /// total behind the sheet moves as you narrow. Keep that behaviour: the sheet
+  /// writes the real filter and schedules one reload, and the footer reads the
+  /// server's live total instead of guessing what the draft would return.
+  void _pickFilter(VoidCallback change) {
+    setState(change);
+    _filterDebounce?.cancel();
+    _filterDebounce = Timer(const Duration(milliseconds: 220), _load);
+  }
+
   Future<void> _openFilters() async {
-    var type = _type;
-    var category = _category;
-    var sort = _sort;
-    var level = _level;
-    var lecturer = _lecturer;
-    var minRating = _minRating;
-    var premium = _premium;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
@@ -196,9 +215,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setSheet) {
-            final active = [category, level, lecturer, minRating, type, premium]
-                .where((v) => v.isNotEmpty)
-                .length;
+            void pick(VoidCallback change) {
+              setSheet(change);
+              _pickFilter(change);
+            }
+
+            final active = _activeFilters;
             return SafeArea(
               child: ConstrainedBox(
                 constraints: BoxConstraints(
@@ -230,17 +252,15 @@ class _BrowseScreenState extends State<BrowseScreen> {
                           TextButton(
                             onPressed: active == 0
                                 ? null
-                                : () {
-                                    setSheet(() {
-                                      type = '';
-                                      category = '';
-                                      sort = 'newest';
-                                      level = '';
-                                      lecturer = '';
-                                      minRating = '';
-                                      premium = '';
-                                    });
-                                  },
+                                : () => pick(() {
+                                      _type = '';
+                                      _category = '';
+                                      _sort = 'newest';
+                                      _level = '';
+                                      _lecturer = '';
+                                      _minRating = '';
+                                      _premium = '';
+                                    }),
                             child: Text(active > 0
                                 ? 'Clear all ($active)'
                                 : 'Clear all'),
@@ -255,20 +275,20 @@ class _BrowseScreenState extends State<BrowseScreen> {
                         children: [
                           _SheetChip(
                             label: 'All',
-                            active: premium.isEmpty,
-                            onTap: () => setSheet(() => premium = ''),
+                            active: _premium.isEmpty,
+                            onTap: () => pick(() => _premium = ''),
                           ),
                           _SheetChip(
                             label: 'Premium',
-                            active: premium == 'premium',
-                            onTap: () => setSheet(() => premium =
-                                premium == 'premium' ? '' : 'premium'),
+                            active: _premium == 'premium',
+                            onTap: () => pick(() => _premium =
+                                _premium == 'premium' ? '' : 'premium'),
                           ),
                           _SheetChip(
                             label: 'Free',
-                            active: premium == 'free',
-                            onTap: () => setSheet(() =>
-                                premium = premium == 'free' ? '' : 'free'),
+                            active: _premium == 'free',
+                            onTap: () => pick(() =>
+                                _premium = _premium == 'free' ? '' : 'free'),
                           ),
                         ],
                       ),
@@ -289,8 +309,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
                           ])
                             _SheetChip(
                               label: s.label,
-                              active: sort == s.value,
-                              onTap: () => setSheet(() => sort = s.value),
+                              active: _sort == s.value,
+                              onTap: () => pick(() => _sort = s.value),
                             ),
                         ],
                       ),
@@ -302,18 +322,18 @@ class _BrowseScreenState extends State<BrowseScreen> {
                         children: [
                           _SheetChip(
                             label: 'All',
-                            active: type.isEmpty,
-                            onTap: () => setSheet(() => type = ''),
+                            active: _type.isEmpty,
+                            onTap: () => pick(() => _type = ''),
                           ),
                           _SheetChip(
                             label: 'Courses',
-                            active: type == 'course',
-                            onTap: () => setSheet(() => type = 'course'),
+                            active: _type == 'course',
+                            onTap: () => pick(() => _type = 'course'),
                           ),
                           _SheetChip(
                             label: 'Mini-courses',
-                            active: type == 'mini-course',
-                            onTap: () => setSheet(() => type = 'mini-course'),
+                            active: _type == 'mini-course',
+                            onTap: () => pick(() => _type = 'mini-course'),
                           ),
                         ],
                       ),
@@ -325,8 +345,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
                         children: [
                           _SheetChip(
                             label: 'All levels',
-                            active: level.isEmpty,
-                            onTap: () => setSheet(() => level = ''),
+                            active: _level.isEmpty,
+                            onTap: () => pick(() => _level = ''),
                           ),
                           for (final l in const [
                             'Beginner',
@@ -335,8 +355,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
                           ])
                             _SheetChip(
                               label: l,
-                              active: level == l,
-                              onTap: () => setSheet(() => level = l),
+                              active: _level == l,
+                              onTap: () => pick(() => _level = l),
                             ),
                         ],
                       ),
@@ -351,15 +371,14 @@ class _BrowseScreenState extends State<BrowseScreen> {
                             children: [
                               _SheetChip(
                                 label: 'All topics',
-                                active: category.isEmpty,
-                                onTap: () => setSheet(() => category = ''),
+                                active: _category.isEmpty,
+                                onTap: () => pick(() => _category = ''),
                               ),
                               for (final c in _categories)
                                 _SheetChip(
                                   label: c.name,
-                                  active: category == c.slug,
-                                  onTap: () =>
-                                      setSheet(() => category = c.slug),
+                                  active: _category == c.slug,
+                                  onTap: () => pick(() => _category = c.slug),
                                 ),
                             ],
                           ),
@@ -377,15 +396,14 @@ class _BrowseScreenState extends State<BrowseScreen> {
                               children: [
                                 _SheetChip(
                                   label: 'All instructors',
-                                  active: lecturer.isEmpty,
-                                  onTap: () => setSheet(() => lecturer = ''),
+                                  active: _lecturer.isEmpty,
+                                  onTap: () => pick(() => _lecturer = ''),
                                 ),
                                 for (final l in _lecturers)
                                   _SheetChip(
                                     label: l.name,
-                                    active: lecturer == l.slug,
-                                    onTap: () =>
-                                        setSheet(() => lecturer = l.slug),
+                                    active: _lecturer == l.slug,
+                                    onTap: () => pick(() => _lecturer = l.slug),
                                   ),
                               ],
                             ),
@@ -400,26 +418,28 @@ class _BrowseScreenState extends State<BrowseScreen> {
                         children: [
                           _SheetChip(
                             label: 'Any',
-                            active: minRating.isEmpty,
-                            onTap: () => setSheet(() => minRating = ''),
+                            active: _minRating.isEmpty,
+                            onTap: () => pick(() => _minRating = ''),
                           ),
                           for (final r in const ['4', '4.5', '4.8'])
                             _SheetChip(
                               label: '$r★+',
-                              active: minRating == r,
-                              onTap: () => setSheet(
-                                  () => minRating = minRating == r ? '' : r),
+                              active: _minRating == r,
+                              onTap: () => pick(
+                                  () => _minRating = _minRating == r ? '' : r),
                             ),
                         ],
                       ),
                       const SizedBox(height: 22),
                       SizedBox(
                         width: double.infinity,
-                        child: FilledButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: Text(_loading
-                              ? 'Showing…'
-                              : 'Show $_total result${_total == 1 ? '' : 's'}'),
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _totalNotifier,
+                          builder: (_, total, __) => FilledButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: Text(
+                                'Show $total result${total == 1 ? '' : 's'}'),
+                          ),
                         ),
                       ),
                     ],
@@ -431,16 +451,6 @@ class _BrowseScreenState extends State<BrowseScreen> {
         );
       },
     );
-    setState(() {
-      _type = type;
-      _category = category;
-      _sort = sort;
-      _level = level;
-      _lecturer = lecturer;
-      _minRating = minRating;
-      _premium = premium;
-    });
-    _load();
   }
 
   @override
@@ -473,7 +483,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
           children: [
             SyncourseHeader(
                 title: 'Browse', showBack: Navigator.canPop(context)),
-            _BrowseTabs(
+            BrowseTabs(
+              active: 'courses',
               onCourses: () {},
               onResources: () => Navigator.pushNamed(context, '/resources'),
             ),
@@ -532,10 +543,26 @@ class _BrowseScreenState extends State<BrowseScreen> {
             ),
             const SizedBox(height: 4),
             PillTabs(
-              items: const [
-                (value: '', label: 'All'),
-                (value: 'course', label: 'Courses'),
-                (value: 'mini-course', label: 'Mini-courses'),
+              items: [
+                (
+                  value: '',
+                  label: _counts['all'] != null && _counts['all']! > 0
+                      ? 'All ${_counts['all']}'
+                      : 'All'
+                ),
+                (
+                  value: 'course',
+                  label: _counts['course'] != null && _counts['course']! > 0
+                      ? 'Courses ${_counts['course']}'
+                      : 'Courses'
+                ),
+                (
+                  value: 'mini-course',
+                  label: _counts['mini-course'] != null &&
+                          _counts['mini-course']! > 0
+                      ? 'Mini-courses ${_counts['mini-course']}'
+                      : 'Mini-courses'
+                ),
               ],
               value: _type,
               onChanged: (v) {
@@ -590,10 +617,18 @@ class _BrowseScreenState extends State<BrowseScreen> {
                       ),
                     ),
                   GestureDetector(
-                    onTap: () => setState(() => _grid = !_grid),
+                    onTap: () {
+                      setState(() => _grid = !_grid);
+                      SharedPreferences.getInstance().then((prefs) {
+                        prefs.setString(
+                            'syncourse.browse.view', _grid ? 'grid' : 'list');
+                      });
+                    },
                     child: _Pill(
-                      label: _grid ? 'Grid' : 'List',
-                      icon: Icons.view_module_outlined,
+                      label: _grid ? 'List view' : 'Grid view',
+                      icon: _grid
+                          ? Icons.view_list_outlined
+                          : Icons.view_module_outlined,
                       active: false,
                     ),
                   ),
@@ -694,75 +729,6 @@ class _BrowseScreenState extends State<BrowseScreen> {
           ),
         ),
       );
-}
-
-class _BrowseTabs extends StatelessWidget {
-  const _BrowseTabs({required this.onCourses, required this.onResources});
-  final VoidCallback onCourses, onResources;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceSunk,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: GestureDetector(
-              onTap: onCourses,
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.menu_book_outlined,
-                        size: 14, color: AppColors.accent),
-                    SizedBox(width: 6),
-                    Text('Courses',
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.ink1)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: GestureDetector(
-              onTap: onResources,
-              child: const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.description_outlined,
-                        size: 14, color: AppColors.dim),
-                    SizedBox(width: 6),
-                    Text('Resources',
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.dim)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _Pill extends StatelessWidget {

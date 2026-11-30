@@ -6,12 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../updater.dart';
+import 'certificates_screen.dart';
 import '../widgets/ui.dart';
 import '../widgets/update_notice.dart';
 
@@ -39,6 +41,22 @@ String _date(String? iso) {
   return '${d.day} ${_months[d.month - 1]} ${d.year}';
 }
 
+/// Grouped money, matching the web's `toLocaleString()`.
+String _money(dynamic value) {
+  final n = value is num ? value : num.tryParse('$value');
+  if (n == null) return '$value';
+  final whole =
+      n == n.roundToDouble() ? n.toStringAsFixed(0) : n.toStringAsFixed(2);
+  final parts = whole.split('.');
+  final digits = parts[0];
+  final buf = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buf.write(',');
+    buf.write(digits[i]);
+  }
+  return parts.length > 1 ? '${buf.toString()}.${parts[1]}' : buf.toString();
+}
+
 /// The Me surface, mirroring `apps/web/src/app/me/page.tsx`: the profile card,
 /// the stat grid, then Library, Stats, Subscription and Settings tabs.
 class ProfileScreen extends StatefulWidget {
@@ -62,7 +80,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
   List<Map<String, dynamic>>? _certs;
   List<Map<String, dynamic>>? _receipts;
   Map<String, dynamic>? _perks;
+  PlanStatus? _planStatus;
   String? _supportEmail;
+
+  static const _planLabel = <String, String>{
+    '1m': '1 Month',
+    '3m': '3 Months',
+    '6m': '6 Months',
+  };
+
+  PlanQuote? get _upgradeQuote {
+    for (final q in _planStatus?.quotes ?? const <PlanQuote>[]) {
+      if (q.upgrade) return q;
+    }
+    return null;
+  }
 
   @override
   void initState() {
@@ -95,9 +127,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     try {
       final p = await Api.me();
+      final planStatus = await Api.planStatus();
       if (!mounted) return;
       setState(() {
         _profile = p;
+        _planStatus = planStatus;
         _loading = false;
       });
     } catch (e) {
@@ -166,6 +200,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (mounted) setState(() => _perks = null);
       });
     }
+    Api.planStatus().then((data) {
+      if (mounted && data != null) setState(() => _planStatus = data);
+    }).catchError((_) {});
   }
 
   Future<void> _signIn() async {
@@ -198,8 +235,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final p = _profile;
     if (p == null) return;
     final url = '$_webApp/u/${p.username}';
-    await Clipboard.setData(ClipboardData(text: url));
-    _toast('Profile link copied');
+    try {
+      await SharePlus.instance.share(
+        ShareParams(title: '${p.name} on Syncourse', uri: Uri.parse(url)),
+      );
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: url));
+      _toast('Profile link copied');
+    }
   }
 
   Future<void> _editProfile() async {
@@ -245,14 +288,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 16),
               const _FieldLabel('Display name'),
               TextField(
-                  controller: name, textInputAction: TextInputAction.next),
+                controller: name,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) => setSheet(() {}),
+              ),
               const SizedBox(height: 12),
               const _FieldLabel('Username'),
               TextField(
                 controller: username,
+                onChanged: (_) => setSheet(() {}),
                 inputFormatters: [
                   FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9_@]')),
                 ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Your page: $_webApp/u/${username.text.replaceAll('@', '')}',
+                style: const TextStyle(fontSize: 10.5, color: AppColors.dim),
               ),
               const SizedBox(height: 12),
               const _FieldLabel('Profile image URL'),
@@ -262,52 +314,85 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 decoration:
                     const InputDecoration(hintText: 'https://… (optional)'),
               ),
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: uploadingAvatar
-                      ? null
-                      : () async {
-                          final picker = ImagePicker();
-                          final file = await picker.pickImage(
-                            source: ImageSource.gallery,
-                            maxWidth: 512,
-                            maxHeight: 512,
-                            imageQuality: 85,
-                          );
-                          if (file == null) return;
-                          setSheet(() => uploadingAvatar = true);
-                          try {
-                            final bytes = await file.readAsBytes();
-                            final ext = file.name.split('.').last.toLowerCase();
-                            final mime = ext == 'png'
-                                ? 'image/png'
-                                : ext == 'webp'
-                                    ? 'image/webp'
-                                    : 'image/jpeg';
-                            final dataUrl =
-                                'data:$mime;base64,${base64Encode(bytes)}';
-                            final url = await Api.uploadImage(dataUrl);
-                            if (context.mounted) {
-                              avatar.text = url;
-                              setSheet(() {});
-                            }
-                          } catch (e) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('$e')),
-                              );
-                            }
-                          } finally {
-                            if (context.mounted) {
-                              setSheet(() => uploadingAvatar = false);
-                            }
-                          }
-                        },
-                  icon: const Icon(Icons.upload_file, size: 16),
-                  label: Text(uploadingAvatar ? 'Uploading…' : 'Upload photo'),
-                ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: AppColors.surfaceRaised,
+                    backgroundImage: avatar.text.trim().isNotEmpty
+                        ? NetworkImage(avatar.text.trim())
+                        : null,
+                    child: avatar.text.trim().isEmpty
+                        ? Text(
+                            (name.text.trim().isEmpty
+                                    ? '?'
+                                    : name.text.trim()[0])
+                                .toUpperCase(),
+                            style: const TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.w800),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: uploadingAvatar
+                              ? null
+                              : () async {
+                                  final picker = ImagePicker();
+                                  final file = await picker.pickImage(
+                                    source: ImageSource.gallery,
+                                    maxWidth: 512,
+                                    maxHeight: 512,
+                                    imageQuality: 85,
+                                  );
+                                  if (file == null) return;
+                                  setSheet(() => uploadingAvatar = true);
+                                  try {
+                                    final bytes = await file.readAsBytes();
+                                    final ext =
+                                        file.name.split('.').last.toLowerCase();
+                                    final mime = ext == 'png'
+                                        ? 'image/png'
+                                        : ext == 'webp'
+                                            ? 'image/webp'
+                                            : 'image/jpeg';
+                                    final dataUrl =
+                                        'data:$mime;base64,${base64Encode(bytes)}';
+                                    final url = await Api.uploadImage(dataUrl);
+                                    if (context.mounted) {
+                                      avatar.text = url;
+                                      setSheet(() {});
+                                    }
+                                  } catch (e) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(content: Text('$e')),
+                                      );
+                                    }
+                                  } finally {
+                                    if (context.mounted) {
+                                      setSheet(() => uploadingAvatar = false);
+                                    }
+                                  }
+                                },
+                          icon: const Icon(Icons.upload_file, size: 16),
+                          label: Text(
+                              uploadingAvatar ? 'Uploading…' : 'Upload image'),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text('JPEG, PNG, WebP or GIF, up to 5MB.',
+                            style:
+                                TextStyle(fontSize: 10, color: AppColors.dim)),
+                      ],
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 14),
               const _FieldLabel('Gender'),
@@ -356,7 +441,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               if (cats.isNotEmpty) ...[
                 const SizedBox(height: 18),
-                const _FieldLabel('Interests'),
+                Row(
+                  children: [
+                    const Expanded(child: _FieldLabel('Interests')),
+                    Text('${picked.length}/8 selected',
+                        style: const TextStyle(
+                            fontSize: 10.5, color: AppColors.dim)),
+                  ],
+                ),
                 const Text(
                     'Up to eight topics. The home shelves and recommendations use them.',
                     style: TextStyle(fontSize: 11, color: AppColors.dim)),
@@ -475,13 +567,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(height: 16),
                 if (p.hasPassword) ...[
                   const _FieldLabel('Current password'),
-                  TextField(controller: current, obscureText: true),
+                  TextField(
+                    controller: current,
+                    obscureText: true,
+                    onChanged: (_) => setSheet(() {}),
+                  ),
                   const SizedBox(height: 12),
                 ],
                 const _FieldLabel('New password'),
                 TextField(
                   controller: next,
                   obscureText: true,
+                  onChanged: (_) => setSheet(() {}),
                   decoration:
                       const InputDecoration(hintText: 'Min 8 characters'),
                 ),
@@ -489,7 +586,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: busy
+                    onPressed: busy ||
+                            next.text.length < 8 ||
+                            (p.hasPassword && current.text.isEmpty)
                         ? null
                         : () async {
                             setSheet(() => busy = true);
@@ -524,36 +623,62 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _saveSettings(Map<String, dynamic> body) async {
+    final previous = _profile;
+    if (previous == null) return;
+    // Flip the switch in place first. Reloading the whole page on every tap
+    // replaced the sheet with a spinner, which read as "the toggle did nothing".
+    setState(() {
+      _profile = previous.copyWith(
+        settings: body['settings'] is Map
+            ? Map<String, dynamic>.from(body['settings'] as Map)
+            : null,
+        privacy: body['privacy'] is Map
+            ? Map<String, dynamic>.from(body['privacy'] as Map)
+            : null,
+      );
+    });
     try {
-      await Api.updateProfile(body);
+      final updated = await Api.updateProfile(body);
+      if (!mounted) return;
+      setState(() => _profile = updated);
       _toast('Saved');
-      _load();
     } catch (e) {
+      if (!mounted) return;
+      setState(() => _profile = previous);
       _toast('$e');
     }
   }
 
   Future<void> _unlinkGithub() async {
+    final previous = _profile;
+    if (previous == null) return;
+    setState(() => _profile = previous.copyWith(hasGithub: false));
     try {
       await Api.unlinkGithub();
       _toast('GitHub unlinked');
-      _load();
     } catch (e) {
+      if (!mounted) return;
+      setState(() => _profile = previous);
       _toast('$e');
     }
   }
 
   Future<void> _unlinkGoogle() async {
+    final previous = _profile;
+    if (previous == null) return;
+    setState(() => _profile = previous.copyWith(hasGoogle: false));
     try {
       await Api.unlinkGoogle();
       _toast('Google unlinked');
-      _load();
     } catch (e) {
+      if (!mounted) return;
+      setState(() => _profile = previous);
       _toast('$e');
     }
   }
 
   Timer? _tgPoll;
+  bool _tgWaiting = false;
 
   @override
   void dispose() {
@@ -579,10 +704,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
       _toast('Tap Start in Telegram — you will be linked automatically');
       _tgPoll?.cancel();
+      if (mounted) setState(() => _tgWaiting = true);
       final started = DateTime.now();
       _tgPoll = Timer.periodic(const Duration(seconds: 3), (timer) async {
         if (DateTime.now().difference(started) > const Duration(minutes: 3)) {
           timer.cancel();
+          if (mounted) setState(() => _tgWaiting = false);
           return;
         }
         try {
@@ -590,6 +717,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           if (next['linked'] == true) {
             timer.cancel();
             if (!mounted) return;
+            setState(() => _tgWaiting = false);
             _toast('Telegram connected — bot downloads unlocked');
             _load();
           }
@@ -598,6 +726,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
       });
     } catch (e) {
+      if (mounted) setState(() => _tgWaiting = false);
       _toast('$e');
     }
   }
@@ -757,7 +886,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             icon: Icons.credit_card,
             title: 'Premium plans',
             subtitle: p.isPremium
-                ? 'Active — manage your plan'
+                ? (_upgradeQuote != null
+                    ? 'Active — a longer pass is available'
+                    : 'Active — manage your plan')
                 : 'Unlock every premium course and resource',
             onTap: () => Navigator.pushNamed(context, '/premium'),
           ),
@@ -1124,6 +1255,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final certs = _certs;
     final receipts = _receipts;
     final pending = p.pendingPayment;
+    final pendingPlan =
+        '${pending?['planName'] ?? 'plan'}'.replaceAll('_', ' ');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1135,13 +1268,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
             width: double.infinity,
             padding: const EdgeInsets.all(15),
             decoration: _panelDecoration,
-            child: Text(
-              p.isPremium
-                  ? 'You\'re on Premium'
-                      '${p.planExpiresAt != null ? ' until ${_date(p.planExpiresAt)}.' : '.'} '
-                      'Every premium course, resource and download is open on this account.'
-                  : 'Browsing, lists and tracking are yours. Premium courses, resources and their files need a pass.',
-              style: const TextStyle(fontSize: 13, height: 1.55),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  p.isPremium
+                      ? 'You\'re on Premium'
+                          '${p.planExpiresAt != null ? ' until ${_date(p.planExpiresAt)}.' : '.'} '
+                          'Every premium course, resource and download is open on this account.'
+                      : 'Browsing, lists and tracking are yours. Premium courses, resources and their files need a pass.',
+                  style: const TextStyle(fontSize: 13, height: 1.55),
+                ),
+                if (p.isPremium && _upgradeQuote != null) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'A longer pass is available. The unused part of your current pass is credited, so you only pay the difference.',
+                    style: TextStyle(
+                        fontSize: 12, height: 1.5, color: AppColors.dim),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton(
+                    onPressed: () => Navigator.pushNamed(context, '/premium'),
+                    child: Text(
+                        'Upgrade to ${_planLabel[_upgradeQuote!.planId] ?? _upgradeQuote!.planId}'),
+                  ),
+                ] else if (p.isPremium) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: () => Navigator.pushNamed(context, '/premium'),
+                    child: const Text('Manage plan'),
+                  ),
+                ],
+              ],
             ),
           ),
         ),
@@ -1161,7 +1319,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Payment pending — ${pending['planName'] ?? 'plan'} via ${pending['paymentMethod'] ?? 'bank'}',
+                    'Payment pending — $pendingPlan via ${pending['paymentMethod'] ?? 'bank'}',
                     style: const TextStyle(
                         fontSize: 12.5, fontWeight: FontWeight.w800),
                   ),
@@ -1250,9 +1408,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: Text(
-            'Priority support: $support · assistant allowance: ${aiQuota['premium'] ?? 1000} questions/day on Premium.',
-            style: const TextStyle(fontSize: 11, color: AppColors.dim),
+          child: GestureDetector(
+            onTap: () => Navigator.pushNamed(context, '/support'),
+            child: Text(
+              'Priority support: $support · assistant allowance: ${aiQuota['premium'] ?? 1000} questions/day on Premium.',
+              style: const TextStyle(
+                  fontSize: 11,
+                  color: AppColors.dim,
+                  decoration: TextDecoration.underline,
+                  decorationColor: AppColors.border),
+            ),
           ),
         ),
         if (!p.isPremium)
@@ -1284,7 +1449,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 title: c['courseTitle'] as String? ?? '',
                 subtitle: c['serial'] as String? ?? '',
                 trailingLabel: 'View',
-                onTap: () => Navigator.pushNamed(context, '/certificates'),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => CertificatesScreen(
+                        initialSerial: c['serial'] as String?),
+                  ),
+                ),
               ),
           ]),
         const SectionHead(title: 'Payment receipts'),
@@ -1300,7 +1471,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 icon: Icons.receipt_long_outlined,
                 title: '${r['number'] ?? ''} · ${r['planName'] ?? ''}',
                 subtitle:
-                    '${r['amount'] ?? ''} ${r['currency'] ?? 'ETB'} · ${_date(r['createdAt'] as String?)}',
+                    '${_money(r['amount'])} ${r['currency'] ?? 'ETB'} · ${_date(r['createdAt'] as String?)}',
                 trailingLabel: 'PDF',
                 onTap: () => _downloadReceipt(r),
               ),
@@ -1415,7 +1586,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     if (p.hasGoogle) 'Google',
                     if (p.hasGithub) 'GitHub',
                     if (p.hasPassword) 'Password',
-                  ].join(' · '),
+                  ].join(' · ').isEmpty
+                      ? 'None'
+                      : [
+                          if (p.hasGoogle) 'Google',
+                          if (p.hasGithub) 'GitHub',
+                          if (p.hasPassword) 'Password',
+                        ].join(' · '),
                   style: const TextStyle(fontSize: 10.5, color: AppColors.dim),
                 ),
               ],
@@ -1463,21 +1640,53 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
           ),
+          _PlainRow(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Interests', style: TextStyle(fontSize: 12.5)),
+                      const SizedBox(height: 2),
+                      Text(
+                        p.interests.isEmpty
+                            ? 'None chosen — pick up to eight topics'
+                            : '${p.interests.length}/8 selected · ${p.interests.join(' · ')}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 10.5, color: AppColors.dim),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: _editProfile,
+                  child: Text(p.interests.isEmpty ? 'Choose' : 'Edit'),
+                ),
+              ],
+            ),
+          ),
         ]),
         const SectionHead(title: 'Sign-in methods'),
         _PanelRows(children: [
           _PlainRow(
             child: Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Google', style: TextStyle(fontSize: 12.5)),
-                      SizedBox(height: 2),
-                      Text('Linked or not',
-                          style:
-                              TextStyle(fontSize: 10.5, color: AppColors.dim)),
+                      const Text('Google', style: TextStyle(fontSize: 12.5)),
+                      const SizedBox(height: 2),
+                      Text(
+                        p.hasGoogle
+                            ? 'Linked'
+                            : 'Not linked — sign in with Google once to link it',
+                        style: const TextStyle(
+                            fontSize: 10.5, color: AppColors.dim),
+                      ),
                     ],
                   ),
                 ),
@@ -1566,6 +1775,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   style: const TextStyle(fontSize: 12, color: AppColors.dim),
                 ),
                 const SizedBox(height: 10),
+                if (_tgWaiting) ...[
+                  const Row(
+                    children: [
+                      SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2)),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                            'Waiting for Telegram… tap Start in the bot.',
+                            style:
+                                TextStyle(fontSize: 12, color: AppColors.ink3)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 if (p.telegramLinked) ...[
                   Row(
                     children: [
@@ -1587,18 +1814,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     spacing: 4,
                     children: [
                       TextButton(
-                        onPressed: _connectTelegram,
+                        onPressed: _tgWaiting ? null : _connectTelegram,
                         child: const Text('Move Telegram'),
                       ),
                       TextButton(
-                        onPressed: _disconnectTelegram,
+                        onPressed: _tgWaiting ? null : _disconnectTelegram,
                         child: const Text('Disconnect'),
                       ),
                     ],
                   ),
                 ] else
                   FilledButton(
-                    onPressed: _connectTelegram,
+                    onPressed: _tgWaiting ? null : _connectTelegram,
                     child: const Text('Connect Telegram'),
                   ),
               ],
@@ -1630,19 +1857,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
             (
               key: 'downloadHistory',
               label: 'Download history',
-              desc: 'Courses you\'ve downloaded'
+              desc:
+                  'Courses you\'ve downloaded, on your public page and in the activity feed'
             ),
             (
               key: 'reviews',
               label: 'Reviews',
-              desc: 'Your ratings and written reviews'
+              desc:
+                  'Ratings and written reviews, on your public page and in the activity feed'
             ),
             (
               key: 'watchlist',
               label: 'Saved',
-              desc: 'Courses you\'ve saved for later'
+              desc:
+                  'Courses you\'ve saved, on your public page and in the activity feed'
             ),
-            (key: 'likes', label: 'Likes', desc: 'Courses you\'ve liked'),
+            (
+              key: 'likes',
+              label: 'Likes',
+              desc:
+                  'Courses you\'ve liked, on your public page and in the activity feed'
+            ),
           ])
             _PrivacyRow(
               label: p.label,
@@ -2411,7 +2646,7 @@ class _PrivacyRow extends StatelessWidget {
               style: const TextStyle(fontSize: 11.5, color: AppColors.ink2),
               items: const [
                 DropdownMenuItem(value: 'everyone', child: Text('Everyone')),
-                DropdownMenuItem(value: 'friends', child: Text('Friends')),
+                DropdownMenuItem(value: 'friends', child: Text('Friends only')),
                 DropdownMenuItem(value: 'nobody', child: Text('Only me')),
               ],
               onChanged: (v) {
@@ -2465,7 +2700,17 @@ class _GiftPanelState extends State<_GiftPanel> {
                     controller: _controller,
                     textCapitalization: TextCapitalization.characters,
                     decoration: const InputDecoration(hintText: 'SYN-XXXXXXXX'),
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (v) {
+                      final upper = v.toUpperCase();
+                      if (upper != v) {
+                        _controller.value = TextEditingValue(
+                          text: upper,
+                          selection:
+                              TextSelection.collapsed(offset: upper.length),
+                        );
+                      }
+                      setState(() {});
+                    },
                   ),
                 ),
                 const SizedBox(width: 8),

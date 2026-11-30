@@ -482,8 +482,8 @@ class _CoursePosterState extends State<CoursePoster> {
                         facts,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style:
-                            const TextStyle(fontSize: 10, color: AppColors.ink5),
+                        style: const TextStyle(
+                            fontSize: 10, color: AppColors.ink5),
                       ),
                     ),
                 ],
@@ -495,7 +495,6 @@ class _CoursePosterState extends State<CoursePoster> {
     );
   }
 }
-
 
 /// A 26px glass circle over a poster — the web's hover quick-actions.
 class _QuickAction extends StatelessWidget {
@@ -556,8 +555,7 @@ class _PremiumRibbon extends StatelessWidget {
           child: const Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.workspace_premium,
-                  size: 9, color: Color(0xFF451A03)),
+              Icon(Icons.workspace_premium, size: 9, color: Color(0xFF451A03)),
               SizedBox(width: 3),
               Text(
                 'PREMIUM',
@@ -608,10 +606,7 @@ class _NewBadge extends StatelessWidget {
 /// The compact landscape row from Browse and Search.
 class CourseRowTile extends StatelessWidget {
   const CourseRowTile(
-      {super.key,
-      required this.course,
-      this.showChevron = true,
-      this.onTap});
+      {super.key, required this.course, this.showChevron = true, this.onTap});
 
   final CourseSummary course;
   final bool showChevron;
@@ -623,7 +618,8 @@ class CourseRowTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      onTap: onTap ?? () => Navigator.pushNamed(context, '/courses/${course.slug}'),
+      onTap: onTap ??
+          () => Navigator.pushNamed(context, '/courses/${course.slug}'),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 11),
         child: Row(
@@ -680,7 +676,8 @@ class CourseRowTile extends StatelessWidget {
               ),
             ),
             if (showChevron)
-              const Icon(LucideIcons.chevronRight, color: AppColors.dim, size: 20),
+              const Icon(LucideIcons.chevronRight,
+                  color: AppColors.dim, size: 20),
           ],
         ),
       ),
@@ -693,8 +690,37 @@ class ResourceTile extends StatelessWidget {
 
   final ResourceSummary resource;
 
+  static String _glyph(String type) {
+    switch (type) {
+      case 'roadmap':
+        return '🗺️';
+      case 'book':
+        return '📚';
+      case 'notes':
+      case 'lecture-notes':
+        return '📓';
+      case 'slides':
+        return '📊';
+      case 'test':
+      case 'mid':
+      case 'exam':
+        return '📜';
+      case 'cheat-sheet':
+        return '📄';
+      default:
+        return '📝';
+    }
+  }
+
+  static String _compact(int n) {
+    if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}m';
+    if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}k';
+    return '$n';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final category = resource.categoryName;
     return InkWell(
       onTap: () => Navigator.pushNamed(context, '/resources/${resource.slug}'),
       child: Container(
@@ -713,13 +739,9 @@ class ResourceTile extends StatelessWidget {
                   seed: resource.slug,
                   imageUrl: resource.coverUrl,
                   width: double.infinity,
-                  height: 96,
+                  height: 92,
                   radius: 0,
-                  glyph: resource.type == 'roadmap'
-                      ? '🗺️'
-                      : resource.type == 'cheat-sheet'
-                          ? '📄'
-                          : '📝',
+                  glyph: _glyph(resource.type),
                 ),
                 Positioned(
                   left: 8,
@@ -734,35 +756,108 @@ class ResourceTile extends StatelessWidget {
                   ),
               ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(11, 10, 11, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    resource.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      height: 1.25,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.ink1,
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(11, 9, 11, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      resource.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.ink1,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    '${resource.readMinutes} min read'
-                    '${resource.mediaCount > 0 ? ' · ${resource.mediaCount} file${resource.mediaCount == 1 ? '' : 's'}' : ''}',
-                    style:
-                        const TextStyle(fontSize: 10.5, color: AppColors.dim),
-                  ),
-                ],
+                    if (resource.summary?.trim().isNotEmpty == true) ...[
+                      const SizedBox(height: 3),
+                      Expanded(
+                        child: Text(
+                          resource.summary!.trim(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            height: 1.35,
+                            color: AppColors.dim,
+                          ),
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            category.isEmpty
+                                ? 'Uncategorised'
+                                : '${(resource.category?['icon'] as String?)?.isNotEmpty == true ? '${resource.category!['icon']} ' : ''}$category',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.ink5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _TileStat(
+                              icon: Icons.schedule,
+                              text: '${resource.readMinutes}m',
+                            ),
+                            if (resource.mediaCount > 0) ...[
+                              const SizedBox(width: 5),
+                              _TileStat(
+                                icon: Icons.attach_file,
+                                text: '${resource.mediaCount}',
+                              ),
+                            ],
+                            const SizedBox(width: 5),
+                            _TileStat(
+                              icon: Icons.visibility_outlined,
+                              text: _compact(resource.viewCount),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _TileStat extends StatelessWidget {
+  const _TileStat({required this.icon, required this.text});
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 10, color: AppColors.dim),
+        const SizedBox(width: 2),
+        Text(
+          text,
+          style: const TextStyle(fontSize: 9.5, color: AppColors.dim),
+        ),
+      ],
     );
   }
 }
@@ -995,4 +1090,91 @@ class DividerLine extends StatelessWidget {
         endIndent: endIndent,
         color: AppColors.border,
       );
+}
+
+/// Courses and Resources, the two halves of the phone's one Browse tab.
+///
+/// The desktop top bar lists both as separate destinations, but a phone spends
+/// one bottom-bar slot on "the catalogue"; this strip is how you reach the
+/// other half. It mirrors `apps/web/src/components/BrowseTabs.tsx`.
+class BrowseTabs extends StatelessWidget {
+  const BrowseTabs({
+    super.key,
+    required this.active,
+    this.onCourses,
+    this.onResources,
+  });
+
+  /// `courses` or `resources` — whichever page is on screen.
+  final String active;
+  final VoidCallback? onCourses;
+  final VoidCallback? onResources;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSunk,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _tab(
+              label: 'Courses',
+              icon: Icons.menu_book_outlined,
+              on: active == 'courses',
+              onTap: onCourses,
+            ),
+          ),
+          Expanded(
+            child: _tab(
+              label: 'Resources',
+              icon: Icons.description_outlined,
+              on: active == 'resources',
+              onTap: onResources,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tab({
+    required String label,
+    required IconData icon,
+    required bool on,
+    required VoidCallback? onTap,
+  }) {
+    final color = on ? AppColors.accent : AppColors.dim;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: on ? AppColors.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+          border: on ? Border.all(color: AppColors.border) : null,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: on ? FontWeight.w700 : FontWeight.w600,
+                color: on ? AppColors.ink1 : AppColors.dim,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

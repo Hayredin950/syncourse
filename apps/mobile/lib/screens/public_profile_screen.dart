@@ -238,8 +238,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                       ),
                     const SizedBox(width: 10),
                     OutlinedButton(
-                      onPressed: () =>
-                          Navigator.pushNamed(context, '/circles'),
+                      onPressed: () => Navigator.pushNamed(context, '/circles'),
                       child: const Text('Community'),
                     ),
                   ],
@@ -255,8 +254,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
                         ? 'Download, save or review a course and it will appear here.'
                         : '$name has not shared any activity yet.',
                     actionLabel: 'Browse courses',
-                    onAction: () =>
-                        Navigator.pushNamed(context, '/browse'),
+                    onAction: () => Navigator.pushNamed(context, '/browse'),
                   ),
                 )
               else ...[
@@ -311,10 +309,10 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     );
   }
 
-  static List<Map<String, dynamic>> _rows(dynamic value) => ((value as List?) ??
-          const [])
-      .map((e) => Map<String, dynamic>.from(e as Map))
-      .toList();
+  static List<Map<String, dynamic>> _rows(dynamic value) =>
+      ((value as List?) ?? const [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
 
   static String _month(DateTime d) =>
       '${d.day} ${_months[d.month - 1]} ${d.year}';
@@ -344,8 +342,7 @@ class _Section extends StatelessWidget {
                       fontSize: 15, fontWeight: FontWeight.w800)),
               const SizedBox(width: 6),
               Text('$count',
-                  style: const TextStyle(
-                      fontSize: 10.5, color: AppColors.dim)),
+                  style: const TextStyle(fontSize: 10.5, color: AppColors.dim)),
             ],
           ),
           const SizedBox(height: 10),
@@ -457,8 +454,7 @@ class _ReviewRow extends StatelessWidget {
                 child: InkWell(
                   onTap: slug.isEmpty
                       ? null
-                      : () => Navigator.pushNamed(
-                          context, '/courses/$slug'),
+                      : () => Navigator.pushNamed(context, '/courses/$slug'),
                   child: Text(title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -470,8 +466,7 @@ class _ReviewRow extends StatelessWidget {
               ),
               if (when != null)
                 Text(_PublicProfileScreenState._month(when),
-                    style: const TextStyle(
-                        fontSize: 9, color: AppColors.ink5)),
+                    style: const TextStyle(fontSize: 9, color: AppColors.ink5)),
             ],
           ),
           if (body.isNotEmpty) ...[

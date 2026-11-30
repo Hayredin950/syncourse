@@ -107,9 +107,7 @@ class _LegalScreenState extends State<LegalScreen> {
   @override
   Widget build(BuildContext context) {
     final doc = _doc;
-    final title = doc?['title'] as String? ??
-        _titles[widget.type] ??
-        'Legal';
+    final title = doc?['title'] as String? ?? _titles[widget.type] ?? 'Legal';
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -170,8 +168,8 @@ class _LegalScreenState extends State<LegalScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                   child: Text(
                     'You accepted version ${_accepted!['version'] ?? '—'} on ${_stamp(_accepted!['acceptedAt'])}.',
-                    style: const TextStyle(
-                        fontSize: 11.5, color: AppColors.dim),
+                    style:
+                        const TextStyle(fontSize: 11.5, color: AppColors.dim),
                   ),
                 ),
               const SizedBox(height: 18),
@@ -212,8 +210,18 @@ class _LegalScreenState extends State<LegalScreen> {
     final d = DateTime.tryParse(iso as String? ?? '');
     if (d == null) return '—';
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     return '${d.day} ${months[d.month - 1]} ${d.year}';
   }
@@ -263,8 +271,7 @@ class _ConsentPanel extends StatelessWidget {
           if (error != null) ...[
             const SizedBox(height: 8),
             Text(error!,
-                style: const TextStyle(
-                    fontSize: 12, color: AppColors.danger)),
+                style: const TextStyle(fontSize: 12, color: AppColors.danger)),
           ],
           const SizedBox(height: 12),
           FilledButton(
@@ -402,9 +409,8 @@ Future<void> showLegalConsentSheet(
                   children: [
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: busy
-                            ? null
-                            : () => Navigator.pop(sheetContext),
+                        onPressed:
+                            busy ? null : () => Navigator.pop(sheetContext),
                         child: const Text('Later'),
                       ),
                     ),
@@ -445,8 +451,8 @@ class _Markdown extends StatelessWidget {
   static String _inline(String s) => s
       .replaceAllMapped(RegExp(r'\*\*(.+?)\*\*'), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'__(.+?)__'), (m) => m.group(1)!)
-      .replaceAllMapped(RegExp(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)'),
-          (m) => m.group(1)!)
+      .replaceAllMapped(
+          RegExp(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)'), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'`(.+?)`'), (m) => m.group(1)!)
       .replaceAllMapped(RegExp(r'\[(.+?)\]\((.+?)\)'), (m) => m.group(1)!);
 
@@ -484,7 +490,8 @@ class _Markdown extends StatelessWidget {
         blocks.add(_bullet(_inline(line.substring(2))));
       } else if (RegExp(r'^\d+\.\s').hasMatch(line)) {
         final marker = line.split('.').first;
-        blocks.add(_bullet(_inline(line.substring(line.indexOf('.') + 1).trim()),
+        blocks.add(_bullet(
+            _inline(line.substring(line.indexOf('.') + 1).trim()),
             marker: '$marker.'));
       } else {
         blocks.add(Padding(
@@ -495,7 +502,8 @@ class _Markdown extends StatelessWidget {
         ));
       }
     }
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: blocks);
+    return Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: blocks);
   }
 
   Widget _bullet(String text, {String marker = '•'}) => Padding(

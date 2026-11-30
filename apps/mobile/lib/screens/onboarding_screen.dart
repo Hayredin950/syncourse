@@ -63,7 +63,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       final link = await Api.telegramLinkToken();
       final url = link['link'] as String?;
       if (url == null) return;
-      final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      final ok =
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
       if (!ok || !mounted) return;
       setState(() {
         _linking = false;
@@ -274,7 +275,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           style: TextStyle(fontSize: 12.5, height: 1.5, color: AppColors.dim),
         ),
         const SizedBox(height: 16),
-        _planCard('Free', 'Browse, search, save, review and download every free pack.', false),
+        _planCard(
+            'Free',
+            'Browse, search, save, review and download every free pack.',
+            false),
         const SizedBox(height: 10),
         _planCard(
           'Premium',
@@ -282,22 +286,24 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ? 'Your pass is active.'
               : 'Unlocks Premium packs, one-tap vault delivery, resume and offline library.',
           true,
-          action: premium
-              ? null
-              : () => Navigator.pushNamed(context, '/premium'),
+          action:
+              premium ? null : () => Navigator.pushNamed(context, '/premium'),
         ),
       ],
     );
   }
 
-  Widget _planCard(String title, String body, bool premium, {VoidCallback? action}) {
+  Widget _planCard(String title, String body, bool premium,
+      {VoidCallback? action}) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-            color: premium ? AppColors.premium.withValues(alpha: .4) : AppColors.border),
+            color: premium
+                ? AppColors.premium.withValues(alpha: .4)
+                : AppColors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -307,7 +313,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 size: 18, color: premium ? AppColors.premium : AppColors.ink2),
             const SizedBox(width: 8),
             Text(title,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                style:
+                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
           ]),
           const SizedBox(height: 6),
           Text(body,

@@ -871,7 +871,10 @@ class _CirclePaneState extends State<_CirclePane> {
                             ),
                           ),
                         ),
-                      if (_attached == null) const Spacer() else const SizedBox(width: 8),
+                      if (_attached == null)
+                        const Spacer()
+                      else
+                        const SizedBox(width: 8),
                       FilledButton.icon(
                         onPressed: _posting ? null : _submit,
                         icon: const Icon(Icons.send, size: 14),
@@ -1538,8 +1541,7 @@ class _CoursePickerSheetState extends State<_CoursePickerSheet> {
                                           children: [
                                             Text(c.title,
                                                 maxLines: 2,
-                                                overflow:
-                                                    TextOverflow.ellipsis,
+                                                overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
                                                     fontSize: 13,
                                                     height: 1.3,

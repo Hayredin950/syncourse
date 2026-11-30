@@ -106,12 +106,12 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
             ];
             final all = lists[_tab].items;
             final levels = (all
-                    .map((i) => i.level)
-                    .whereType<String>()
-                    .where((l) => l.isNotEmpty)
-                    .toSet()
-                    .toList()
-                  ..sort());
+                .map((i) => i.level)
+                .whereType<String>()
+                .where((l) => l.isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort());
             final needle = _query.trim().toLowerCase();
             final items = all.where((i) {
               if (_premiumOnly && !i.isPremium) return false;
@@ -124,14 +124,20 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
               return true;
             }).toList();
             if (_sort == 'a-z') {
-              items.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+              items.sort((a, b) =>
+                  a.title.toLowerCase().compareTo(b.title.toLowerCase()));
             } else if (_sort == 'rating') {
               items.sort((a, b) => b.ratingAvg.compareTo(a.ratingAvg));
             } else if (_sort == 'premium') {
-              items.sort((a, b) => (b.isPremium ? 1 : 0) - (a.isPremium ? 1 : 0));
+              items.sort(
+                  (a, b) => (b.isPremium ? 1 : 0) - (a.isPremium ? 1 : 0));
             } else {
               DateTime at(MyLearningItem i) =>
-                  i.downloadedAt ?? i.savedAt ?? i.likedAt ?? i.addedAt ?? DateTime(1970);
+                  i.downloadedAt ??
+                  i.savedAt ??
+                  i.likedAt ??
+                  i.addedAt ??
+                  DateTime(1970);
               items.sort((a, b) => at(b).compareTo(at(a)));
             }
             return Column(
@@ -256,8 +262,7 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                                 value: 'rating', child: Text('Top rated')),
                             DropdownMenuItem(value: 'a-z', child: Text('A–Z')),
                             DropdownMenuItem(
-                                value: 'premium',
-                                child: Text('Premium first')),
+                                value: 'premium', child: Text('Premium first')),
                           ],
                           onChanged: (v) =>
                               setState(() => _sort = v ?? 'newest'),
@@ -267,8 +272,7 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                         const SizedBox(width: 12),
                         DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
-                            value:
-                                levels.contains(_level) ? _level : 'all',
+                            value: levels.contains(_level) ? _level : 'all',
                             isDense: true,
                             dropdownColor: AppColors.surfaceRaised,
                             style: const TextStyle(
@@ -286,18 +290,16 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                       ],
                       const Spacer(),
                       IconButton(
-                        tooltip:
-                            _premiumOnly ? 'All plans' : 'Premium only',
-                        onPressed: () => setState(
-                            () => _premiumOnly = !_premiumOnly),
+                        tooltip: _premiumOnly ? 'All plans' : 'Premium only',
+                        onPressed: () =>
+                            setState(() => _premiumOnly = !_premiumOnly),
                         icon: Icon(
                           _premiumOnly
                               ? Icons.workspace_premium
                               : Icons.workspace_premium_outlined,
                           size: 19,
                         ),
-                        color:
-                            _premiumOnly ? AppColors.accent : AppColors.dim,
+                        color: _premiumOnly ? AppColors.accent : AppColors.dim,
                       ),
                       IconButton(
                         tooltip: _grid ? 'List view' : 'Grid view',
@@ -340,8 +342,8 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                           backgroundColor: AppColors.surface,
                           child: _grid
                               ? GridView.builder(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      16, 8, 16, 126),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 8, 16, 126),
                                   gridDelegate:
                                       const SliverGridDelegateWithFixedCrossAxisCount(
                                     crossAxisCount: 2,
@@ -350,12 +352,12 @@ class _MyLearningScreenState extends State<MyLearningScreen> {
                                     childAspectRatio: .58,
                                   ),
                                   itemCount: items.length,
-                                  itemBuilder: (_, i) => _LibraryCard(
-                                      item: items[i], tab: _tab),
+                                  itemBuilder: (_, i) =>
+                                      _LibraryCard(item: items[i], tab: _tab),
                                 )
                               : ListView.separated(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      16, 4, 16, 126),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 4, 16, 126),
                                   itemCount: items.length,
                                   separatorBuilder: (_, __) =>
                                       const DividerLine(
@@ -441,8 +443,8 @@ class _LibraryCard extends StatelessWidget {
                 const Icon(Icons.star, size: 11, color: AppColors.accent),
                 const SizedBox(width: 3),
                 Text(item.ratingAvg.toStringAsFixed(1),
-                    style: const TextStyle(
-                        fontSize: 10.5, color: AppColors.ink4)),
+                    style:
+                        const TextStyle(fontSize: 10.5, color: AppColors.ink4)),
                 const SizedBox(width: 6),
               ],
               Expanded(
@@ -450,8 +452,7 @@ class _LibraryCard extends StatelessWidget {
                   item.level ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 10.5, color: AppColors.dim),
+                  style: const TextStyle(fontSize: 10.5, color: AppColors.dim),
                 ),
               ),
             ],

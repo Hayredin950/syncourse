@@ -137,8 +137,7 @@ class _AuthScreenState extends State<AuthScreen> {
       if (!mounted) return;
       // A hard-verify server blocks sign-in until the code is entered. Land the
       // reader on the code form instead of showing a dead-end error.
-      if (e.status == 403 &&
-          e.message.toLowerCase().contains('verify')) {
+      if (e.status == 403 && e.message.toLowerCase().contains('verify')) {
         setState(() {
           _verifying = true;
           _loading = false;
@@ -295,103 +294,99 @@ class _AuthScreenState extends State<AuthScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-              const Icon(Icons.school, size: 64, color: AppColors.accent),
-              const SizedBox(height: 8),
-              const Text(
-                'Syncourse',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'One account across web, app and Telegram',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.muted, fontSize: 13),
-              ),
-              const SizedBox(height: 24),
-              if (_register) ...[
-                TextFormField(
-                  controller: _name,
-                  decoration: const InputDecoration(
-                      labelText: 'Name', border: OutlineInputBorder()),
-                  validator: (v) =>
-                      (v == null || v.isEmpty) ? 'Enter your name' : null,
-                ),
-                const SizedBox(height: 12),
-              ],
-              TextFormField(
-                controller: _email,
-                decoration: const InputDecoration(
-                    labelText: 'Email', border: OutlineInputBorder()),
-                keyboardType: TextInputType.emailAddress,
-                validator: (v) => (v == null || !v.contains('@'))
-                    ? 'Enter a valid email'
-                    : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _password,
-                decoration: const InputDecoration(
-                    labelText: 'Password (min 8 chars)',
-                    border: OutlineInputBorder()),
-                obscureText: true,
-                validator: (v) => (v == null || v.length < 8)
-                    ? 'At least 8 characters'
-                    : null,
-              ),
-              const SizedBox(height: 20),
-              if (!_register)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: _forgotPassword,
-                    child: const Text('Forgot password?'),
-                  ),
-                ),
-              FilledButton(
-                onPressed: _loading ? null : _submit,
-                child: _loading
-                    ? const SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : Text(_register ? 'Create account' : 'Sign in'),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _googleBusy
-                    ? null
-                    : _googleEnabled == true
-                        ? _startGoogle
-                        : _googleUnavailable,
-                icon: const Icon(Icons.g_mobiledata, size: 26),
-                label: Text(
-                    _googleBusy ? 'Opening Google…' : 'Continue with Google'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _githubBusy
-                    ? null
-                    : _githubEnabled == true
-                        ? _startGithub
-                        : _githubUnavailable,
-                icon: const Icon(Icons.code, size: 20),
-                label: Text(
-                    _githubBusy ? 'Opening GitHub…' : 'Continue with GitHub'),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => setState(() => _register = !_register),
-                child: Text(_register
-                    ? 'Already have an account? Sign in'
-                    : 'New here? Create an account'),
-              ),
-            ],
+          const Icon(Icons.school, size: 64, color: AppColors.accent),
+          const SizedBox(height: 8),
+          const Text(
+            'Syncourse',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.5),
           ),
-        );
+          const SizedBox(height: 4),
+          const Text(
+            'One account across web, app and Telegram',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.muted, fontSize: 13),
+          ),
+          const SizedBox(height: 24),
+          if (_register) ...[
+            TextFormField(
+              controller: _name,
+              decoration: const InputDecoration(
+                  labelText: 'Name', border: OutlineInputBorder()),
+              validator: (v) =>
+                  (v == null || v.isEmpty) ? 'Enter your name' : null,
+            ),
+            const SizedBox(height: 12),
+          ],
+          TextFormField(
+            controller: _email,
+            decoration: const InputDecoration(
+                labelText: 'Email', border: OutlineInputBorder()),
+            keyboardType: TextInputType.emailAddress,
+            validator: (v) =>
+                (v == null || !v.contains('@')) ? 'Enter a valid email' : null,
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _password,
+            decoration: const InputDecoration(
+                labelText: 'Password (min 8 chars)',
+                border: OutlineInputBorder()),
+            obscureText: true,
+            validator: (v) =>
+                (v == null || v.length < 8) ? 'At least 8 characters' : null,
+          ),
+          const SizedBox(height: 20),
+          if (!_register)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _forgotPassword,
+                child: const Text('Forgot password?'),
+              ),
+            ),
+          FilledButton(
+            onPressed: _loading ? null : _submit,
+            child: _loading
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : Text(_register ? 'Create account' : 'Sign in'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _googleBusy
+                ? null
+                : _googleEnabled == true
+                    ? _startGoogle
+                    : _googleUnavailable,
+            icon: const Icon(Icons.g_mobiledata, size: 26),
+            label:
+                Text(_googleBusy ? 'Opening Google…' : 'Continue with Google'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _githubBusy
+                ? null
+                : _githubEnabled == true
+                    ? _startGithub
+                    : _githubUnavailable,
+            icon: const Icon(Icons.code, size: 20),
+            label:
+                Text(_githubBusy ? 'Opening GitHub…' : 'Continue with GitHub'),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () => setState(() => _register = !_register),
+            child: Text(_register
+                ? 'Already have an account? Sign in'
+                : 'New here? Create an account'),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -535,7 +530,8 @@ class _ResetPasswordSheetState extends State<_ResetPasswordSheet> {
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!,
-                  style: const TextStyle(fontSize: 12, color: Colors.redAccent)),
+                  style:
+                      const TextStyle(fontSize: 12, color: Colors.redAccent)),
             ],
             const SizedBox(height: 16),
             FilledButton(

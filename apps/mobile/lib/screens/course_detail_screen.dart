@@ -758,7 +758,19 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                   ),
                 ),
               if (curriculum.isNotEmpty) ...[
-                const SectionHead(title: 'Curriculum'),
+                SectionHead(
+                  title: 'Curriculum · ${curriculum.length} '
+                      '${curriculum.length == 1 ? 'module' : 'modules'}',
+                  trailing: c.durationMin > 0
+                      ? Text(
+                          '${c.durationText} total',
+                          style: const TextStyle(
+                              fontSize: 10,
+                              fontFamily: 'GeistMono',
+                              color: AppColors.dim),
+                        )
+                      : null,
+                ),
                 for (var i = 0; i < curriculum.length; i++)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

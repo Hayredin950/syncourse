@@ -1,5 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
@@ -210,9 +216,31 @@ class _LessonScreenState extends State<LessonScreen> {
         _toast('No download URL for this file');
         return;
       }
-      await _openUrl(url);
+      // The web hands the signed URL to the browser's downloader; on a phone
+      // the honest equivalent is to keep the bytes and open them with the
+      // system viewer. A browser tab would just stream the file and forget it.
+      final name = (r['fileName'] as String?)?.trim();
+      final title = name == null || name.isEmpty ? _attachmentTitle(a) : name;
+      _toast('Downloading $title…');
+      final dir = await () async {
+        try {
+          return await getDownloadsDirectory() ??
+              await getApplicationDocumentsDirectory();
+        } catch (_) {
+          return getApplicationDocumentsDirectory();
+        }
+      }();
+      final safe = title.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final file = File('${dir.path}/$safe');
+      final res = await http.get(Uri.parse(url));
+      if (res.statusCode >= 400) {
+        throw 'Download failed (${res.statusCode})';
+      }
+      await file.writeAsBytes(res.bodyBytes, flush: true);
+      unawaited(Api.lessonDownload(widget.lessonId, title).catchError((_) {}));
+      await OpenFilex.open(file.path);
     } catch (e) {
-      _toast('$e');
+      _toast('Could not download the file: $e');
     }
   }
 

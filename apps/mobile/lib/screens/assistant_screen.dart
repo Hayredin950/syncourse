@@ -452,9 +452,9 @@ class _TurnView extends StatelessWidget {
                             behavior: HitTestBehavior.opaque,
                             onTap: c.courseSlug.isEmpty
                                 ? null
-                                : () => Navigator.of(context,
-                                        rootNavigator: true)
-                                    .pushNamed('/courses/${c.courseSlug}'),
+                                : () =>
+                                    Navigator.of(context, rootNavigator: true)
+                                        .pushNamed('/courses/${c.courseSlug}'),
                             child: Text(c.courseTitle,
                                 style: const TextStyle(
                                     fontSize: 12,

@@ -318,8 +318,7 @@ class _NavPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final warm = me || premium;
-    final foreground =
-        warm ? AppColors.accent : const Color(0xB3FFFFFF);
+    final foreground = warm ? AppColors.accent : const Color(0xB3FFFFFF);
     final background = premium
         ? const Color(0x1FE8A13A)
         : me
@@ -402,8 +401,7 @@ class _AlertsPill extends StatelessWidget {
             child: const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(LucideIcons.bell,
-                    size: 16, color: Color(0xB3FFFFFF)),
+                Icon(LucideIcons.bell, size: 16, color: Color(0xB3FFFFFF)),
                 SizedBox(width: 6),
                 Text(
                   'Alerts',
@@ -459,9 +457,8 @@ class _IconCircle extends StatelessWidget {
               height: 36,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: active
-                    ? const Color(0x17FFFFFF)
-                    : const Color(0x0DFFFFFF),
+                color:
+                    active ? const Color(0x17FFFFFF) : const Color(0x0DFFFFFF),
                 border: Border.all(
                   color: accent
                       ? AppColors.accentLine
@@ -521,7 +518,8 @@ class _MePill extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: const Color(0x14FFFFFF),
-                      border: Border.all(color: AppColors.accentLine, width: 1.5),
+                      border:
+                          Border.all(color: AppColors.accentLine, width: 1.5),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: (user.avatarUrl ?? '').isEmpty
