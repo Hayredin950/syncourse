@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'app_navigation.dart';
 import 'features.dart';
+import 'notifications.dart';
 import 'models.dart';
 import 'screens/assistant_screen.dart';
 import 'screens/auth_screen.dart';
@@ -53,7 +55,9 @@ class SynCourseApp extends StatefulWidget {
 }
 
 class _SynCourseAppState extends State<SynCourseApp> {
-  final _navigator = GlobalKey<NavigatorState>();
+  // Shared with `PushNotifications`: a tap on an OS notification has no
+  // BuildContext, so it pushes through this same key.
+  final _navigator = appNavigatorKey;
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   final _shell = GlobalKey<ShellState>();
   StreamSubscription<Uri>? _links;
@@ -80,6 +84,9 @@ class _SynCourseAppState extends State<SynCourseApp> {
     // Me → Settings until the reader actually installs it.
     AppUpdater.instance.addListener(_onUpdateChanged);
     unawaited(AppUpdater.instance.init());
+    // Bell badge + local notifications. Safe before sign-in: the controller
+    // clears the badge when there is no token and still watches public drops.
+    unawaited(NotificationsController.instance.start());
     _loadMe();
   }
 
@@ -94,6 +101,7 @@ class _SynCourseAppState extends State<SynCourseApp> {
       // The identity is known now, so staff previews and the reader's unseen
       // release are part of the answer.
       await FeaturesController.instance.refresh();
+      unawaited(NotificationsController.instance.refresh());
       if (!mounted) return;
       // A brand-new account sees the welcome flow once. It is pushed after the
       // first frame so the navigator and the shell both exist.

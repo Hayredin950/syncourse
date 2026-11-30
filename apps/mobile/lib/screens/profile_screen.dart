@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 import '../features.dart';
 import '../models.dart';
+import '../notifications.dart';
 import '../theme.dart';
 import '../updater.dart';
 import 'certificates_screen.dart';
@@ -213,6 +214,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _signOut() async {
     await Api.logout();
+    await NotificationsController.instance.refresh();
     if (!mounted) return;
     setState(() {
       _profile = null;
@@ -1918,8 +1920,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
             builder: (context, _) {
               final updater = AppUpdater.instance;
               final release = updater.release;
+              final pct = updater.downloadProgress == null
+                  ? null
+                  : (updater.downloadProgress! * 100).clamp(0, 100);
               final subtitle = release != null
-                  ? '${release.label} is ready — installs over this build, nothing is deleted.'
+                  ? updater.downloading
+                      ? pct == null
+                          ? 'Downloading ${release.label}…'
+                          : 'Downloading ${release.label}… ${pct.toStringAsFixed(0)}%'
+                      : updater.autoError != null
+                          ? 'Download failed — tap to try again.'
+                          : '${release.label} is ready — installs over this build, nothing is deleted.'
                   : updater.checking
                       ? 'Checking for a newer build…'
                       : 'You are on ${updater.currentLabel}. Tap to check for a newer build.';
@@ -1927,7 +1938,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 icon: Icons.system_update_alt,
                 title: 'App update',
                 subtitle: subtitle,
-                trailingLabel: release != null ? 'Update' : null,
+                trailingLabel:
+                    release != null && !updater.downloading ? 'Update' : null,
                 onTap: () async {
                   if (release != null) {
                     await showUpdateSheet(context);
@@ -1947,6 +1959,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     );
                   }
                 },
+              );
+            },
+          ),
+          AnimatedBuilder(
+            animation: AppUpdater.instance,
+            builder: (context, _) {
+              final updater = AppUpdater.instance;
+              return _SwitchRow(
+                title: 'Install updates automatically',
+                subtitle: updater.autoUpdate
+                    ? 'Download a new build when it is published and open the installer. Android still asks you to confirm.'
+                    : 'Only check for updates and tell me; I will tap Update myself.',
+                value: updater.autoUpdate,
+                onChanged: (v) => updater.setAutoUpdate(v),
               );
             },
           ),

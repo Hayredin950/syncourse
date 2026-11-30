@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models.dart';
 import '../recent_courses.dart';
+import '../notifications.dart';
 import '../theme.dart';
 
 /// The phone header from the web's `MobileHeader`: the wordmark (or a page
@@ -79,6 +80,20 @@ class SyncourseHeader extends StatelessWidget {
             ),
           ),
           if (showActions) ...[
+            AnimatedBuilder(
+              animation: NotificationsController.instance,
+              builder: (context, _) {
+                final unread = NotificationsController.instance.unread;
+                return _HeaderIcon(
+                  icon: LucideIcons.bell,
+                  label: unread > 0
+                      ? '$unread unread notification${unread == 1 ? '' : 's'}'
+                      : 'Notifications',
+                  badge: unread,
+                  onTap: () => Navigator.pushNamed(context, '/notifications'),
+                );
+              },
+            ),
             _HeaderIcon(
               icon: LucideIcons.sparkles,
               label: 'Ask the study assistant',
@@ -111,21 +126,54 @@ class _HeaderIcon extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.badge = 0,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final int badge;
 
   @override
   Widget build(BuildContext context) {
+    final iconWidget = Icon(icon);
     return IconButton(
       tooltip: label,
       iconSize: 20,
       color: AppColors.ink3,
       splashRadius: 22,
       onPressed: onTap,
-      icon: Icon(icon),
+      icon: badge > 0
+          ? Stack(
+              clipBehavior: Clip.none,
+              children: [
+                iconWidget,
+                Positioned(
+                  right: -6,
+                  top: -5,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    constraints: const BoxConstraints(minWidth: 14),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badge > 99 ? '99+' : '$badge',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 8.5,
+                        height: 1.25,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : iconWidget,
     );
   }
 }

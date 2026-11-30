@@ -17,6 +17,7 @@ import 'dart:io';
 ///   dart tool/prepare_platforms.dart
 void main() {
   _patchAndroidManifest();
+  _patchAndroidGradle();
   _patchAndroidDeepLinks();
   _patchIosDeepLinks();
   _patchIosSpeechUsage();
@@ -93,6 +94,43 @@ void _patchAndroidManifest() {
       xml.replaceAll('android:label="syncourse"', 'android:label="Syncourse"');
 
   if (xml != before) manifest.writeAsStringSync(xml);
+}
+
+/// `flutter_local_notifications` needs Java 8+ API desugaring even when the app
+/// only shows immediate notifications. The generated Gradle file does not have
+/// it, so every fresh `flutter create` would fail the Android build.
+void _patchAndroidGradle() {
+  for (final entry in [
+    ('android/app/build.gradle.kts', 'kotlin'),
+    ('android/app/build.gradle', 'groovy'),
+  ]) {
+    final file = File(entry.$1);
+    if (!file.existsSync()) continue;
+    var text = file.readAsStringSync();
+    if (text.contains('isCoreLibraryDesugaringEnabled') ||
+        text.contains('coreLibraryDesugaringEnabled')) {
+      continue;
+    }
+    if (entry.$2 == 'kotlin') {
+      text = text.replaceFirst(
+        'compileOptions {',
+        'compileOptions {\n        isCoreLibraryDesugaringEnabled = true',
+      );
+      text = '$text\n\ndependencies {\n'
+          '    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n'
+          '}\n';
+    } else {
+      text = text.replaceFirst(
+        'compileOptions {',
+        'compileOptions {\n        coreLibraryDesugaringEnabled true',
+      );
+      text = '$text\n\ndependencies {\n'
+          "    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n"
+          '}\n';
+    }
+    file.writeAsStringSync(text);
+    stdout.writeln('Enabled Java desugaring in ${entry.$1}');
+  }
 }
 
 /// Google's OAuth callback bounces through the API to `syncourse://auth`, so

@@ -11,6 +11,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'push.dart';
+
 /// Self-update for the installed app.
 ///
 /// Releases are published from CI to the public `syncourse-downloads` repo,
@@ -29,6 +31,9 @@ const _apiLatest =
     'https://api.github.com/repos/Hayredin950/syncourse-downloads/releases/latest';
 const _releasesPage = '$_downloadsRepo/releases/latest';
 const _dismissedKey = 'syncourse:updateDismissed';
+const _autoUpdateKey = 'syncourse:autoUpdate';
+const _autoNotifiedKey = 'syncourse:updateNotified';
+const _autoOpenedKey = 'syncourse:updateInstallerOpened';
 
 class AppRelease {
   const AppRelease({
@@ -95,6 +100,12 @@ class AppUpdater extends ChangeNotifier {
   String _currentVersion = '';
   int _currentBuild = 0;
   String? _dismissed;
+  String? _notified;
+  bool _autoUpdate = true;
+  bool _downloading = false;
+  double? _downloadProgress;
+  String? _autoError;
+  String? _autoVersion;
 
   AppRelease? get release => _release;
   bool get hasUpdate => _release != null;
@@ -104,6 +115,10 @@ class AppUpdater extends ChangeNotifier {
   String get currentVersion => _currentVersion;
   String get currentLabel =>
       _currentVersion.isEmpty ? 'this build' : 'v$_currentVersion';
+  bool get autoUpdate => _autoUpdate;
+  bool get downloading => _downloading;
+  double? get downloadProgress => _downloadProgress;
+  String? get autoError => _autoError;
 
   /// The banner stays hidden for a version the reader already waved away.
   bool get dismissed => _release != null && _dismissed == _release!.version;
@@ -116,11 +131,26 @@ class AppUpdater extends ChangeNotifier {
       _currentBuild = int.tryParse(info.buildNumber) ?? 0;
       final prefs = await SharedPreferences.getInstance();
       _dismissed = prefs.getString(_dismissedKey);
+      _notified = prefs.getString(_autoNotifiedKey);
+      _autoUpdate = prefs.getBool(_autoUpdateKey) ?? true;
     } catch (_) {
       /* Version labels are cosmetic; the check still runs. */
     }
     notifyListeners();
     unawaited(check());
+  }
+
+  /// Turning this on applies to the update already on screen, not just the
+  /// next one.
+  Future<void> setAutoUpdate(bool value) async {
+    if (_autoUpdate == value) return;
+    _autoUpdate = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_autoUpdateKey, value);
+    if (value && hasUpdate && Platform.isAndroid) {
+      unawaited(_autoInstall());
+    }
   }
 
   Future<void> dismiss() async {
@@ -172,10 +202,79 @@ class AppUpdater extends ChangeNotifier {
       if (latest == null) throw StateError('No release information');
       _checked = true;
       _release = _isNewer(latest) ? latest : null;
+      if (_release != null) unawaited(_afterReleaseFound(_release!));
     } catch (e) {
       _error = '$e';
     } finally {
       _checking = false;
+      notifyListeners();
+    }
+  }
+
+  /// Announce a new build once, and (Android) start pulling it down without
+  /// waiting for the reader to open the update sheet.
+  Future<void> _afterReleaseFound(AppRelease release) async {
+    if (_notified != release.version) {
+      _notified = release.version;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_autoNotifiedKey, release.version);
+      await PushNotifications.instance.show(
+        title: 'Update available · ${release.label}',
+        body: Platform.isAndroid
+            ? 'Tap to open Syncourse. It installs over this build and keeps your library.'
+            : 'A newer build is published for your platform.',
+        payload: '/me',
+      );
+    }
+    if (_autoUpdate && Platform.isAndroid) {
+      await _autoInstall();
+    }
+  }
+
+  /// Download in the background, then open the system installer once per
+  /// version. Android always shows its own final confirm sheet — an app cannot
+  /// silently replace itself unless the device is managed or rooted.
+  Future<void> _autoInstall() async {
+    final release = _release;
+    if (release == null || _downloading) return;
+    if (_autoVersion == release.version &&
+        _autoError == null &&
+        _downloadProgress == 1) {
+      return;
+    }
+    _autoVersion = release.version;
+    _downloading = true;
+    _downloadProgress = 0;
+    _autoError = null;
+    notifyListeners();
+    try {
+      final apk = await download(release, onProgress: (p) {
+        _downloadProgress = p;
+        notifyListeners();
+      });
+      _downloadProgress = 1;
+      notifyListeners();
+      final prefs = await SharedPreferences.getInstance();
+      final opened = prefs.getString(_autoOpenedKey);
+      await PushNotifications.instance.show(
+        title: 'Update ready · ${release.label}',
+        body:
+            'Tap to finish installing. Your library and sign-in stay as they are.',
+        payload: '/me',
+      );
+      if (opened != release.version) {
+        await prefs.setString(_autoOpenedKey, release.version);
+        await install(apk);
+      }
+    } catch (e) {
+      _autoError = '$e';
+      await PushNotifications.instance.show(
+        title: 'Could not install ${release.label}',
+        body: 'Open Me → Settings → App update to try again.',
+        payload: '/me',
+      );
+    } finally {
+      _downloading = false;
       notifyListeners();
     }
   }

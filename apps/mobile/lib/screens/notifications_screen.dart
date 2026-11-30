@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../notifications.dart';
 import '../theme.dart';
 import '../widgets/ui.dart';
 
@@ -32,6 +33,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     });
     try {
       final feed = await Api.notifications();
+      NotificationsController.instance.applyFeed(feed);
       if (!mounted) return;
       setState(() {
         _rows = ((feed['notifications'] as List?) ?? [])
@@ -54,6 +56,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       _unread = 0;
       _rows = _rows.map((r) => {...r, 'read': true}).toList();
     });
+    NotificationsController.instance.markAllReadLocal();
     try {
       await Api.markNotificationsRead();
     } catch (_) {
@@ -70,6 +73,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           _rows.map((r) => r['id'] == id ? {...r, 'read': true} : r).toList();
     });
     if (id != null) {
+      NotificationsController.instance.markReadLocal(id);
       try {
         await Api.markNotificationsRead(id);
       } catch (_) {}
