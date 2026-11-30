@@ -141,8 +141,15 @@ class PushNotifications {
   void _open(String? payload) {
     final nav = appNavigatorKey.currentState;
     if (nav == null) return;
-    final route =
-        payload != null && payload.startsWith('/') ? payload : '/notifications';
-    nav.pushNamed(route);
+    if (payload == null || !payload.startsWith('/')) {
+      nav.pushNamed('/notifications');
+      return;
+    }
+    // A deep link can carry a query (`/support?ticket=<id>`); the route itself
+    // is the part before the `?`, and the screen takes the rest as an argument.
+    final parts = payload.split('?');
+    final args =
+        parts.length > 1 ? Uri.splitQueryString(parts[1])['ticket'] : null;
+    nav.pushNamed(parts.first, arguments: args);
   }
 }
