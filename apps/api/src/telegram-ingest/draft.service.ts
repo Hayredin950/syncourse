@@ -20,6 +20,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { mbFromBytes } from '../common/file-rules';
 import {
   DraftFile,
   DraftFields,
@@ -639,7 +640,7 @@ export class IngestDraftService {
     if (payload.files.some((f) => f.messageId === input.messageId)) return null;
 
     const fileName = cleanFileName(file.fileName);
-    const fileSizeMb = file.fileSize === null ? null : Number((file.fileSize / 1024 / 1024).toFixed(1));
+    const fileSizeMb = mbFromBytes(file.fileSize);
 
     // The same archive re-posted is not a second part.
     if (payload.files.some((f) => f.fileName === fileName && f.fileSizeMb === fileSizeMb)) {

@@ -17,6 +17,21 @@ export function hasBytes(file: { fileSizeMb?: number | null }): boolean {
   return file.fileSizeMb == null || file.fileSizeMb > 0;
 }
 
+const ONE_MB = 1024 * 1024;
+
+/**
+ * Convert Telegram's byte count into the megabytes we persist.
+ *
+ * A real exercise ZIP of 27 KB is 0.026 MB; rounded to one decimal it became
+ * `0.0`, which `hasBytes` then read as an empty upload. That silently dropped
+ * the file from counts, the download picker, the vault and the channel card.
+ * Keep three decimals and never round a non-empty file down to zero.
+ */
+export function mbFromBytes(bytes: number | null | undefined): number | null {
+  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;
+  return Math.max(0.001, Math.round((bytes / ONE_MB) * 1000) / 1000);
+}
+
 /** Prisma filter matching `hasBytes` for `TelegramCourseLink` queries. */
 export const HAS_BYTES_WHERE: Prisma.TelegramCourseLinkWhereInput = {
   OR: [{ fileSizeMb: null }, { fileSizeMb: { gt: 0 } }],

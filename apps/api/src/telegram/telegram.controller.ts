@@ -172,7 +172,15 @@ export class TelegramController {
   ) {
     const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
     if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
-    return this.guard.run({ limit: body?.limit, clean: body?.clean });
+    const run = await this.guard.run({ limit: body?.limit, clean: body?.clean });
+    // Last hop of the pipeline: as soon as a vaulted file settles, try to post
+    // its course. The channel copy is idempotent, and any pack still waiting on
+    // another file is simply skipped until the next tick. Without this the post
+    // could wait half an hour for channel-sync after the pack was ready.
+    if (body?.clean) {
+      await this.telegram.publishPendingChannelPosts(5).catch(() => undefined);
+    }
+    return run;
   }
 
   /**

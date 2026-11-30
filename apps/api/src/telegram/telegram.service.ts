@@ -10,7 +10,7 @@ import { autoPublishBlockers } from '../telegram-ingest/draft-fields';
 import { withPartNumbers } from './part-numbering';
 import { isUnsupportedArchive, parseManifest, type ArchiveManifest } from './content-guard';
 import { PipelineService } from '../pipeline/pipeline.service';
-import { HAS_BYTES_WHERE, HAS_FILES_WHERE, hasBytes } from '../common/file-rules';
+import { HAS_BYTES_WHERE, HAS_FILES_WHERE, hasBytes, mbFromBytes } from '../common/file-rules';
 import {
   botHeader,
   catalogRowHtml,
@@ -871,12 +871,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             userId: BigInt(fromId),
             fileId: msgDoc.file_id,
             fileName: msgDoc.file_name ?? null,
-            fileSizeMb: msgDoc.file_size ? Number((msgDoc.file_size / 1024 / 1024).toFixed(1)) : null,
+            fileSizeMb: msgDoc.file_size ? mbFromBytes(msgDoc.file_size) : null,
           },
           update: {
             fileId: msgDoc.file_id,
             fileName: msgDoc.file_name ?? null,
-            fileSizeMb: msgDoc.file_size ? Number((msgDoc.file_size / 1024 / 1024).toFixed(1)) : null,
+            fileSizeMb: msgDoc.file_size ? mbFromBytes(msgDoc.file_size) : null,
           },
         })
         .catch((e) => this.logger.error(`persist user file failed: ${(e as Error).message}`));
@@ -4899,7 +4899,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         fileMessageId: BigInt(reply?.message_id ?? msg?.message_id ?? 0),
         fileId: doc.file_id,
         fileName: doc.file_name ?? null,
-        fileSizeMb: doc.file_size ? Number((doc.file_size / 1024 / 1024).toFixed(1)) : null,
+        fileSizeMb: doc.file_size ? mbFromBytes(doc.file_size) : null,
         caption: null,
       });
       await this.logActivity(fromId ?? null, chatId, 'link', `✅ linked ${course.slug} -> ${doc.file_name ?? 'file'}`);
@@ -5030,14 +5030,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         fileMessageId: BigInt(parsed.messageId),
         fileId: doc.file_id,
         fileName: doc.file_name ?? null,
-        fileSizeMb: doc.file_size ? Number((doc.file_size / 1024 / 1024).toFixed(1)) : null,
+        fileSizeMb: doc.file_size ? mbFromBytes(doc.file_size) : null,
         caption: m.caption ?? null,
       });
       return {
         ok: true,
         created: saved.created,
         fileName: doc.file_name ?? null,
-        fileSizeMb: doc.file_size ? Number((doc.file_size / 1024 / 1024).toFixed(1)) : null,
+        fileSizeMb: doc.file_size ? mbFromBytes(doc.file_size) : null,
       };
     } catch (err) {
       this.logger.error(`link failed: ${(err as Error).message}`);
@@ -7315,7 +7315,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         found.push({
           fileName: doc.file_name ?? `file-${id}`,
           fileId: doc.file_id,
-          fileSizeMb: doc.file_size ? Number((doc.file_size / 1024 / 1024).toFixed(1)) : null,
+          fileSizeMb: doc.file_size ? mbFromBytes(doc.file_size) : null,
           messageId: id,
           threadId: m.message_thread_id ?? null,
         });
