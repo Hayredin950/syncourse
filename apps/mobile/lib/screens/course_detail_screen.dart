@@ -113,6 +113,9 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   bool _reviewsBusy = false;
   bool _markingUnit = false;
   String? _openSection;
+  // The pack can hold dozens of modules; four shows what is inside without
+  // pushing reviews a long way down the page.
+  bool _filesExpanded = false;
   bool _argsRead = false;
   bool _openDownloadsOnLoad = false;
   bool _autoOpenedDownloads = false;
@@ -152,6 +155,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
         _reviewTotal = d.reviewTotal > 0 ? d.reviewTotal : d.reviews.length;
         _reviewPage = 1;
         _reviewsExpanded = false;
+        _filesExpanded = false;
         _openSection = d.sections.where((s) => s.lessons.isNotEmpty).isNotEmpty
             ? d.sections.firstWhere((s) => s.lessons.isNotEmpty).id
             : null;
@@ -827,17 +831,38 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                       onUnlock: () => Navigator.pushNamed(context, '/premium'),
                     ),
                   )
-                else
-                  for (var i = 0; i < modules.length; i++)
+                else ...[
+                  for (final entry
+                      in (_filesExpanded ? modules : modules.take(4).toList())
+                          .asMap()
+                          .entries)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                       child: _FileModuleCard(
-                        module: modules[i],
-                        index: i + 1,
+                        module: entry.value,
+                        index: entry.key + 1,
                         onOpen: _openUrl,
                         onToast: _toast,
                       ),
                     ),
+                  if (modules.length > 4)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            setState(() => _filesExpanded = !_filesExpanded),
+                        icon: Icon(
+                          _filesExpanded
+                              ? Icons.expand_less
+                              : Icons.expand_more,
+                          size: 16,
+                        ),
+                        label: Text(_filesExpanded
+                            ? 'Show fewer modules'
+                            : 'Show all ${modules.length} modules'),
+                      ),
+                    ),
+                ],
               ],
               if (c.lecturers.isNotEmpty) ...[
                 const SectionHead(title: 'Instructor'),

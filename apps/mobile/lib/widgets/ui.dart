@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -429,11 +431,13 @@ class _CoursePosterState extends State<CoursePoster> {
                       // premium card badges from the free bottom-right instead.
                       if (course.isNew)
                         Positioned(
-                          left: course.isPremium ? null : 8,
-                          top: course.isPremium ? null : 8,
+                          left: course.isPremium ? null : 0,
+                          top: course.isPremium ? null : 0,
                           right: course.isPremium ? 8 : null,
                           bottom: course.isPremium ? 8 : null,
-                          child: const _NewBadge(),
+                          child: course.isPremium
+                              ? const _NewBadge()
+                              : const _NewRibbon(),
                         ),
                       if (widget.showRank &&
                           (widget.rankOverride ?? course.rank) != null)
@@ -617,6 +621,113 @@ class _PremiumRibbon extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                   letterSpacing: 1.1,
                   color: Color(0xFF451A03),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's diagonal `NewRibbon`: a glossy blue→violet band cutting across
+/// the top-left corner, white mono type, a rocket and a soft glow. It is only
+/// used where the corner is free; a Premium cover keeps the compact pill
+/// because the Premium ribbon already owns that corner.
+class _NewRibbon extends StatelessWidget {
+  const _NewRibbon();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: SizedBox(
+        width: 88,
+        height: 88,
+        child: ClipRect(
+          child: Stack(
+            clipBehavior: Clip.hardEdge,
+            children: [
+              Positioned(
+                left: -50,
+                top: 15,
+                width: 170,
+                child: Transform.rotate(
+                  angle: -math.pi / 4,
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Color(0xFF1D4ED8),
+                          Color(0xFF4F46E5),
+                          Color(0xFF7C3AED),
+                          Color(0xFF3B0A8F),
+                        ],
+                        stops: [0, .42, .7, 1],
+                      ),
+                      border: Border(
+                        top: BorderSide(color: Color(0x8CFFFFFF)),
+                        bottom: BorderSide(color: Color(0x38FFFFFF)),
+                      ),
+                      boxShadow: [
+                        BoxShadow(color: Color(0xB36366F1), blurRadius: 16),
+                        BoxShadow(
+                          color: Color(0x80000000),
+                          blurRadius: 12,
+                          offset: Offset(0, 5),
+                        ),
+                      ],
+                    ),
+                    child: Stack(
+                      children: [
+                        // The web layers a white gloss over the gradient, under
+                        // the type; the same order keeps the letters crisp.
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Color(0x61FFFFFF),
+                                  Color(0x0FFFFFFF),
+                                  Color(0x00FFFFFF),
+                                ],
+                                stops: [0, .45, 1],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 5),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(LucideIcons.rocket,
+                                  size: 11, color: Colors.white),
+                              SizedBox(width: 5),
+                              Text(
+                                'NEW',
+                                style: TextStyle(
+                                  fontFamily: 'GeistMono',
+                                  fontSize: 10,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 1.2,
+                                  color: Colors.white,
+                                  shadows: [
+                                    Shadow(
+                                        color: Color(0x99000000),
+                                        blurRadius: 3),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ],

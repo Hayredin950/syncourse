@@ -134,6 +134,9 @@ export function CourseDetailView({ slug }: { slug: string }) {
   const [issuing, setIssuing] = useState(false);
   const [markingUnit, setMarkingUnit] = useState<string | null>(null);
   const [progressOpen, setProgressOpen] = useState(false);
+  // The file list can run to dozens of modules; four is enough to show what
+  // the pack contains without pushing reviews and the aside past a screenful.
+  const [filesExpanded, setFilesExpanded] = useState(false);
   // Must be declared above every early return: a hook that only runs once the
   // course has loaded changes the hook count between renders.
   const fileModules = useMemo(() => groupTelegramFiles(course?.telegramFiles ?? []), [course]);
@@ -1013,7 +1016,7 @@ export function CourseDetailView({ slug }: { slug: string }) {
                   Delivered by <strong>@{BOT_USERNAME}</strong> straight to your Telegram chat. Tap a part
                   and only that file is sent — nothing else.
                 </p>
-                {fileModules.map((m, mi) => (
+                {(filesExpanded ? fileModules : fileModules.slice(0, 4)).map((m, mi) => (
                   <div className="file-module" key={m.key}>
                     <div className="file-module__head">
                       <span className="file-module__index">{String(mi + 1).padStart(2, "0")}</span>
@@ -1058,6 +1061,26 @@ export function CourseDetailView({ slug }: { slug: string }) {
                     </div>
                   </div>
                 ))}
+                {fileModules.length > 4 && (
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => setFilesExpanded((v) => !v)}
+                    aria-expanded={filesExpanded}
+                    style={{ width: "100%", justifyContent: "center", marginTop: 4 }}
+                  >
+                    <ChevronDown
+                      size={14}
+                      style={{
+                        transform: filesExpanded ? "rotate(180deg)" : undefined,
+                        transition: "transform .15s ease",
+                      }}
+                    />
+                    {filesExpanded
+                      ? "Show fewer modules"
+                      : `Show all ${fileModules.length} modules`}
+                  </button>
+                )}
                   </>
                 )}
               </div>
