@@ -579,29 +579,50 @@ class _PremiumRibbon extends StatelessWidget {
   }
 }
 
-/// The web's `.cover-badge.added`: a green chip with dark ink, not white.
+/// The web's NEW mark: electric blue into deep violet, white type and a
+/// rocket, with a soft glow so it is not missed on a busy cover.
 class _NewBadge extends StatelessWidget {
   const _NewBadge();
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: AppColors.success,
-        borderRadius: BorderRadius.circular(AppRadius.full),
-        boxShadow: AppShadows.e1,
-      ),
-      child: const Text(
-        'NEW',
-        style: TextStyle(
-          fontFamily: 'GeistMono',
-          fontSize: 9,
-          height: 1.1,
-          fontWeight: FontWeight.w600,
-          letterSpacing: .5,
-          color: Color(0xFF10231A),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF1D4ED8), Color(0xFF4F46E5), Color(0xFF3B0A8F)],
+          stops: [0, .55, 1],
         ),
+        borderRadius: BorderRadius.circular(AppRadius.full),
+        border: const Border(
+          top: BorderSide(color: Color(0x8CFFFFFF)),
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x996366F1),
+            blurRadius: 10,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.rocket, size: 9, color: Colors.white),
+          SizedBox(width: 4),
+          Text(
+            'NEW',
+            style: TextStyle(
+              fontFamily: 'GeistMono',
+              fontSize: 9,
+              height: 1.1,
+              fontWeight: FontWeight.w800,
+              letterSpacing: .6,
+              color: Colors.white,
+              shadows: [Shadow(color: Color(0x8C000000), blurRadius: 2)],
+            ),
+          ),
+        ],
       ),
     );
   }

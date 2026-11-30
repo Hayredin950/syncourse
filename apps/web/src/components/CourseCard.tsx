@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Bookmark, Check, Crown, Download, Eye, Star, Play } from "lucide-react";
+import { NewRibbon } from "@/components/NewBadge";
 import type { CourseSummary } from "@/lib/types";
 import { compact, formatDuration } from "@/lib/format";
 import { CoverImage } from "@/components/CoverImage";
@@ -64,7 +65,9 @@ export function CoverArt({
       />
       {badges && (
         <>
-          {course.isPremium && (
+          {/* Premium's amber corner ribbon. For the week after publishing the
+              NEW ribbon takes the same corner — "fresh" outranks "locked". */}
+          {course.isPremium && !course.isNew && (
             <div
               aria-label="Premium course"
               className="pointer-events-none absolute left-0 top-0 z-[10] h-24 w-24 overflow-hidden"
@@ -75,38 +78,9 @@ export function CoverArt({
               </div>
             </div>
           )}
-          {/* Styled inline on purpose: the shared stylesheet is served as an
-              immutable, year-long cache and its chunk name is stable across
-              builds, so a reader with the old CSS would never see this pill.
-              The top-left corner is the most visible spot; on Premium cards
-              the ribbon owns that corner, so they badge from bottom-right. */}
-          {course.isNew && (
-            <span
-              className="cover-badge added"
-              title="Published in the last 7 days"
-              style={{
-                position: "absolute",
-                zIndex: 12,
-                display: "inline-flex",
-                alignItems: "center",
-                padding: "4px 10px",
-                borderRadius: 999,
-                background: "var(--success-ink, #7fca9b)",
-                color: "#10231a",
-                fontFamily: "var(--app-font-mono, monospace)",
-                fontSize: 10,
-                fontWeight: 800,
-                letterSpacing: ".06em",
-                textTransform: "uppercase",
-                boxShadow: "0 2px 10px rgba(0,0,0,.35)",
-                ...(course.isPremium
-                  ? { top: "auto", bottom: 10, left: "auto", right: 10 }
-                  : { top: 8, bottom: "auto", left: 8, right: "auto" }),
-              }}
-            >
-              New
-            </span>
-          )}
+          {/* Deliberately loud: a small corner pill got missed. The ribbon is
+              inlined via `NewRibbon` because the shared CSS is immutable-cached. */}
+          {course.isNew && <NewRibbon />}
         </>
       )}
     </div>

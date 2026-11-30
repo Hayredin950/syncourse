@@ -7,6 +7,7 @@ import { get } from "@/lib/api";
 import type { ResourceList, ResourceSummary } from "@/lib/types";
 import { compact, plural } from "@/lib/format";
 import { CoverImage } from "@/components/CoverImage";
+import { NewPill } from "@/components/NewBadge";
 import { ResourceCard, ResourceFeature, resourceTint, typeMeta } from "@/components/ResourceCard";
 import { tabKeyDown } from "@/lib/tabKeys";
 
@@ -150,28 +151,7 @@ function Spotlight({ resource: r }: { resource: ResourceSummary }) {
         <span className="home-res__kicker">
           <Glyph size={11} /> {meta.label}
         </span>
-        {r.isNew && (
-          <span
-            className="res-card__new"
-            style={{
-              position: "absolute",
-              top: "auto",
-              bottom: 9,
-              left: 9,
-              zIndex: 2,
-              padding: "4px 9px",
-              borderRadius: 999,
-              background: "var(--success-ink, #7fca9b)",
-              color: "#10231a",
-              fontSize: 10,
-              fontWeight: 800,
-              letterSpacing: ".04em",
-              textTransform: "uppercase",
-            }}
-          >
-            New
-          </span>
-        )}
+        {r.isNew && <NewPill className="res-card__new" />}
         {r.isPremium && <span className="res-card__premium">Premium</span>}
       </span>
       <span className="home-res__leadbody">

@@ -35,6 +35,7 @@ import { CoverImage } from "@/components/CoverImage";
 import { ArchivePreview } from "@/components/ArchivePreview";
 import Modal from "@/components/Modal";
 import { AddToListSheet } from "@/components/AddToListSheet";
+import { NewTag } from "@/components/NewBadge";
 import { MobileHeader } from "@/components/Nav";
 import BackButton from "@/components/BackButton";
 import { SkHero } from "@/components/Skeleton";
@@ -531,19 +532,7 @@ export function CourseDetailView({ slug }: { slug: string }) {
         />
         <div className="hero-content detail-hero__content">
           <span className="eyebrow">
-            {course.isNew && (
-              <span
-                className="badge"
-                style={{
-                  background: "var(--success-ink)",
-                  color: "#10231a",
-                  marginRight: 8,
-                  fontWeight: 800,
-                }}
-              >
-                New
-              </span>
-            )}
+            {course.isNew && <NewTag style={{ marginRight: 8 }} />}
             {course.categoryNames.join(" · ") || "Course"} · {course.level}
           </span>
           <h1 className="display" style={{ fontSize: "clamp(30px,4vw,52px)" }}>{course.title}</h1>

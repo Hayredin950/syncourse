@@ -29,6 +29,7 @@ import { CoverImage } from "@/components/CoverImage";
 import { compact, formatDate, mediaTitle, plural } from "@/lib/format";
 import { ResourceCard, mediaMeta, resourceTint, typeMeta } from "@/components/ResourceCard";
 import { ArchivePreview } from "@/components/ArchivePreview";
+import { NewTag } from "@/components/NewBadge";
 import { useToast } from "@/lib/useToast";
 import { useFocusTrap } from "@/lib/useFocusTrap";
 import { Toast } from "@/components/Toast";
@@ -299,18 +300,7 @@ export function ResourceDetailView({ slug }: { slug: string }) {
               </>
             )}
             {r.isPremium && <span className="badge primary res-kicker__badge">Premium</span>}
-            {r.isNew && (
-              <span
-                className="badge"
-                style={{
-                  background: "var(--success-ink)",
-                  color: "#10231a",
-                  fontWeight: 800,
-                }}
-              >
-                New
-              </span>
-            )}
+            {r.isNew && <NewTag />}
           </span>
           <h1 className="display res-hero__title">{r.title}</h1>
           {r.summary && <p className="res-hero__lede">{r.summary}</p>}
