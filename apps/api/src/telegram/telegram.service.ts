@@ -871,12 +871,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             userId: BigInt(fromId),
             fileId: msgDoc.file_id,
             fileName: msgDoc.file_name ?? null,
-            fileSizeMb: msgDoc.file_size ? mbFromBytes(msgDoc.file_size) : null,
+            fileSizeMb: msgDoc.file_size == null ? null : mbFromBytes(msgDoc.file_size),
           },
           update: {
             fileId: msgDoc.file_id,
             fileName: msgDoc.file_name ?? null,
-            fileSizeMb: msgDoc.file_size ? mbFromBytes(msgDoc.file_size) : null,
+            fileSizeMb: msgDoc.file_size == null ? null : mbFromBytes(msgDoc.file_size),
           },
         })
         .catch((e) => this.logger.error(`persist user file failed: ${(e as Error).message}`));
@@ -4899,7 +4899,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         fileMessageId: BigInt(reply?.message_id ?? msg?.message_id ?? 0),
         fileId: doc.file_id,
         fileName: doc.file_name ?? null,
-        fileSizeMb: doc.file_size ? mbFromBytes(doc.file_size) : null,
+        fileSizeMb: doc.file_size == null ? null : mbFromBytes(doc.file_size),
         caption: null,
       });
       await this.logActivity(fromId ?? null, chatId, 'link', `✅ linked ${course.slug} -> ${doc.file_name ?? 'file'}`);
@@ -5030,14 +5030,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         fileMessageId: BigInt(parsed.messageId),
         fileId: doc.file_id,
         fileName: doc.file_name ?? null,
-        fileSizeMb: doc.file_size ? mbFromBytes(doc.file_size) : null,
+        fileSizeMb: doc.file_size == null ? null : mbFromBytes(doc.file_size),
         caption: m.caption ?? null,
       });
       return {
         ok: true,
         created: saved.created,
         fileName: doc.file_name ?? null,
-        fileSizeMb: doc.file_size ? mbFromBytes(doc.file_size) : null,
+        fileSizeMb: doc.file_size == null ? null : mbFromBytes(doc.file_size),
       };
     } catch (err) {
       this.logger.error(`link failed: ${(err as Error).message}`);
@@ -7315,7 +7315,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         found.push({
           fileName: doc.file_name ?? `file-${id}`,
           fileId: doc.file_id,
-          fileSizeMb: doc.file_size ? mbFromBytes(doc.file_size) : null,
+          fileSizeMb: doc.file_size == null ? null : mbFromBytes(doc.file_size),
           messageId: id,
           threadId: m.message_thread_id ?? null,
         });

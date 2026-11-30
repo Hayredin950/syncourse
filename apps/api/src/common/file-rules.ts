@@ -28,7 +28,10 @@ const ONE_MB = 1024 * 1024;
  * Keep three decimals and never round a non-empty file down to zero.
  */
 export function mbFromBytes(bytes: number | null | undefined): number | null {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;
+  // `null` is "Telegram did not say" (still worth offering). An explicit zero
+  // is an empty upload and must stay zero so `hasBytes` excludes it.
+  if (bytes == null || !Number.isFinite(bytes)) return null;
+  if (bytes <= 0) return 0;
   return Math.max(0.001, Math.round((bytes / ONE_MB) * 1000) / 1000);
 }
 
