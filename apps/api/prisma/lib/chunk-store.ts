@@ -29,9 +29,22 @@ export async function writeLinkChunks(
       contentHash: hash(`${r.sourceName}\u0000${r.ordinal}\u0000${r.text}`),
     }));
 
-  await prisma.$transaction([
-    prisma.contentChunk.deleteMany({ where: { linkId, sourceKind: { in: replaceKinds } } }),
-    ...(data.length ? [prisma.contentChunk.createMany({ data, skipDuplicates: true })] : []),
-  ]);
-  return data.length;
+  // A long backfill runs for an hour over a serverless database; a dropped
+  // connection in the middle of one file is transient, not a bad archive.
+  // Retrying the write keeps the file from being marked `failed` and downloaded
+  // again on the next run. A validation error still fails on the first try.
+  const transient = /connection|timeout|terminated|ECONNRESET|P1001|P1002|P1017|P2028/i;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await prisma.$transaction([
+        prisma.contentChunk.deleteMany({ where: { linkId, sourceKind: { in: replaceKinds } } }),
+        ...(data.length ? [prisma.contentChunk.createMany({ data, skipDuplicates: true })] : []),
+      ]);
+      return data.length;
+    } catch (err) {
+      const message = (err as Error).message ?? '';
+      if (attempt >= 3 || !transient.test(message)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+    }
+  }
 }

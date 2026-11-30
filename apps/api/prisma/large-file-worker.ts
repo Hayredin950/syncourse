@@ -266,6 +266,23 @@ async function downloadToFile(
 // Processing
 // ---------------------------------------------------------------
 
+/**
+ * Failures that will happen again on every run.
+ *
+ * A multi-disk ZIP, an encrypted archive or a truncated one is a property of
+ * the bytes in Telegram, not of this attempt. Leaving these as `failed` meant
+ * each batch downloaded the same file again and ended non-zero forever. They
+ * are marked `skipped` with the reason kept in `indexError`.
+ *
+ * Deliberately excluded: connection/timeout errors and `unexpected end of
+ * file` on a non-archive, which a retry can genuinely fix.
+ */
+function isPermanentArchiveError(message: string): boolean {
+  return /multi-disk zip|found disk number|encrypted|password required|invalid zip|not a zip|bad zip|corrupt|end of central directory|central directory|CRC32|unsupported compression/i.test(
+    message,
+  );
+}
+
 type LinkRow = Prisma.TelegramCourseLinkGetPayload<{
   include: { course: { select: { id: true; slug: true } } };
 }>;
@@ -343,6 +360,17 @@ async function processLink(client: TelegramClient, link: LinkRow): Promise<'inde
     return 'indexed';
   } catch (err) {
     const message = (err as Error).message.slice(0, 400);
+    // A split archive (`name.z01`, or a ZIP whose central directory points at
+    // another disk) and a genuinely corrupt file can never be indexed. Marking
+    // them `failed` made every later batch download the same bytes again.
+    if (isPermanentArchiveError(message)) {
+      await prisma.telegramCourseLink.update({
+        where: { id: link.id },
+        data: { indexStatus: 'skipped', indexedAt: new Date(), indexError: message },
+      });
+      console.log(`– ${label}: ${message}`);
+      return 'skipped';
+    }
     await prisma.telegramCourseLink.update({
       where: { id: link.id },
       data: { indexStatus: 'failed', indexError: message },
