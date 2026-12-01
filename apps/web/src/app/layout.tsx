@@ -61,6 +61,14 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        {/* Covers are the heaviest first paint and live on another origin.
+            Warming DNS + TLS here saves the first card a full round trip. */}
+        <link rel="preconnect" href="https://res.cloudinary.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://res.cloudinary.com" />
+        <link rel="preconnect" href="https://syncourse-api.vercel.app" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://syncourse-api.vercel.app" />
+      </head>
       <body>
         <AuthProvider>
           <FeaturesProvider>

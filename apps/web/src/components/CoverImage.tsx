@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { cloudinaryUrl, type CloudinaryOpts } from "@/lib/cloudinary";
 
 /**
@@ -39,6 +39,7 @@ export function CoverImage({
   className,
   style,
   eager = false,
+  priority = "auto",
   onSettled,
   onNaturalSize,
   onClick,
@@ -51,6 +52,8 @@ export function CoverImage({
   style?: CSSProperties;
   /** Above the fold — skips `loading="lazy"`, which delays nothing worth delaying there. */
   eager?: boolean;
+  /** LCP hints: the first visible card should beat the off-screen rails. */
+  priority?: "high" | "low" | "auto";
   /** Told whether the picture arrived, for a caller that styles around it. */
   onSettled?: (ok: boolean) => void;
   /**
@@ -62,16 +65,35 @@ export function CoverImage({
   /** For the lightbox, which stops a click on the picture from closing itself. */
   onClick?: (e: MouseEvent<HTMLImageElement>) => void;
 }) {
-  // 0 = transformed, 1 = the original, 2 = give up and show what is behind us.
+  // 0 = transformed, 1 = transformed retry, 2 = the original, 3 = give up and
+  // show the branded placeholder behind us. Two tries at the transformed URL
+  // matters because a failure here is usually a dropped connection or a bad
+  // moment at the CDN, not a permanent 404: the old code jumped straight to the
+  // full-size original (up to ~230 KB) and, if that also failed, rendered
+  // nothing for the rest of the session — which is what "refresh fixes it"
+  // looked like. Each retry carries a cache-buster so the browser does not
+  // replay its cached failure.
   const [attempt, setAttempt] = useState(0);
+  const srcRef = useRef(src);
 
   // A rail re-renders with new data into the same DOM node, so a card that
   // failed would stay failed for whatever course scrolled into its place.
-  useEffect(() => setAttempt(0), [src]);
+  useEffect(() => {
+    srcRef.current = src;
+    setAttempt(0);
+  }, [src]);
 
-  if (!src || attempt > 1) return null;
+  // Coming back online is the one moment a retry is worth starting from zero.
+  useEffect(() => {
+    const retry = () => setAttempt(0);
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, []);
 
-  const url = attempt === 0 ? (cloudinaryUrl(src, transform) ?? src) : src;
+  if (!src || attempt > 2) return null;
+
+  const base = attempt === 2 ? src : (cloudinaryUrl(src, transform) ?? src);
+  const url = attempt === 0 ? base : `${base}${base.includes("?") ? "&" : "?"}_r=${attempt}`;
 
   return (
     // eslint-disable-next-line @next/next/no-img-element
@@ -82,10 +104,12 @@ export function CoverImage({
       style={style}
       loading={eager ? "eager" : "lazy"}
       decoding="async"
+      fetchPriority={priority}
       onClick={onClick}
       onError={() => {
-        setAttempt((a) => a + 1);
-        if (attempt === 1) onSettled?.(false);
+        const next = attempt + 1;
+        if (next > 2) onSettled?.(false);
+        setAttempt(next);
       }}
       onLoad={(e) => {
         const el = e.currentTarget;
