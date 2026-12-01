@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TelegramPreviewClient } from './telegram-preview.client';
 import { FeedImporter, ImportOptions, ImportResult } from './feed-importer';
 import { buildFeed, parsePastedText } from './telegram-feed.parser';
+import { PipelineService } from '../pipeline/pipeline.service';
 
 export interface PreviewResult {
   channelUsername: string | null;
@@ -37,6 +38,7 @@ export class TelegramIngestService {
     private readonly prisma: PrismaService,
     private readonly client: TelegramPreviewClient,
     private readonly importer: FeedImporter,
+    private readonly pipeline: PipelineService,
   ) {}
 
   async preview(username: string, maxPages = 3): Promise<PreviewResult> {
@@ -56,7 +58,9 @@ export class TelegramIngestService {
       channelTitle: meta.title,
       subscribers: meta.subscribers,
     });
-    return this.importer.importFeed(feed, { ...opts, channelUsername: username });
+    const result = await this.importer.importFeed(feed, { ...opts, channelUsername: username });
+    if (result.telegramLinks > 0) this.pipeline.kick(`feed:${username}`);
+    return result;
   }
 
   async importPastedText(text: string, opts: ImportOptions = {}): Promise<ImportResult> {
@@ -65,7 +69,9 @@ export class TelegramIngestService {
       channelUsername: opts.channelUsername ?? null,
       channelTitle: opts.channelTitle ?? null,
     });
-    return this.importer.importFeed(feed, opts);
+    const result = await this.importer.importFeed(feed, opts);
+    if (result.telegramLinks > 0) this.pipeline.kick('feed:paste');
+    return result;
   }
 
   async previewPastedText(text: string, channelUsername?: string, channelTitle?: string): Promise<PreviewResult> {

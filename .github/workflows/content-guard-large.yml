@@ -1,4 +1,7 @@
 name: content-guard-large
+# Name each run with its shard so the self-chain can tell its own next batch
+# from the other account's shard (both are the same workflow).
+run-name: content-guard-large [${{ inputs.shard || 'bot' }}]
 
 # The content guard's second half: archives the Bot API will not serve (> 20 MB).
 #
@@ -36,7 +39,7 @@ on:
       concurrency:
         description: 'Files processed at the same time inside the run (1-8)'
         required: false
-        default: '4'
+        default: '3'
       min_mb:
         description: 'Lower size bound (default 19 — the Bot API ceiling)'
         required: false
@@ -46,9 +49,13 @@ on:
         required: false
         default: '1900'
       user_session:
-        description: 'Use the dedicated account session for files above the bot ceiling'
+        description: 'Use the dedicated account session for downloads (uploads stay on the bot)'
         type: boolean
         default: false
+      shard:
+        description: 'Account shard: "bot" or "user". Each shard gets its own concurrency slot'
+        required: false
+        default: 'bot'
       rename_split:
         description: 'Re-upload old split archives so their volumes share a base name'
         type: boolean
@@ -81,13 +88,21 @@ on:
         description: 'Only log in and print the bot identity; proves the keys'
         type: boolean
         default: false
+      chain_depth:
+        description: 'Internal: how many batches have been chained in this sweep'
+        required: false
+        default: '0'
 
 concurrency:
-  group: content-guard-large
+  # Telegram limits each account, not each workflow. Two shards on two accounts
+  # may run together; two runs of the same shard queue instead of competing.
+  group: content-guard-large-${{ inputs.shard || 'bot' }}
   cancel-in-progress: false
 
 permissions:
   contents: read
+  # The self-chain and the watchdog both dispatch this workflow.
+  actions: write
 
 jobs:
   guard:
@@ -102,6 +117,7 @@ jobs:
           cache: npm
 
       - name: Check the secrets are present
+        id: secrets
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -118,6 +134,7 @@ jobs:
           exit $missing
 
       - name: Install
+        id: install
         run: |
           npm ci
           npx prisma generate --schema apps/api/prisma/schema.prisma
@@ -126,6 +143,23 @@ jobs:
         run: |
           df -h /
           zip -v | head -1
+
+      # The chain below only queues another run when this one actually settled
+      # something. Remember the queue size so a systemic failure (MTProto login
+      # refused, database down) cannot spawn twenty identical failing runs.
+      - name: Count the queue before this batch
+        id: before
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          MIN_MB: ${{ inputs.min_mb || '19' }}
+          MAX_MB: ${{ inputs.max_mb || '1900' }}
+          USER_SESSION: ${{ inputs.user_session || (inputs.shard == 'user') }}
+        run: |
+          if [ "$USER_SESSION" = "true" ] && [ "$MAX_MB" = "1900" ]; then MAX_MB=3900; fi
+          left=$(npx tsx apps/api/prisma/large-guard-worker.ts \
+            --remaining --min-mb "$MIN_MB" --max-mb "$MAX_MB" | tail -1)
+          echo "before=$left" >> "$GITHUB_OUTPUT"
 
       - name: Scan a batch
         env:
@@ -146,7 +180,7 @@ jobs:
           TELEGRAM_USE_WSS: 'false'
           TELEGRAM_DOWNLOAD_WORKERS: '6'
           LIMIT: ${{ inputs.limit || '24' }}
-          CONCURRENCY: ${{ inputs.concurrency || '4' }}
+          CONCURRENCY: ${{ inputs.concurrency || '2' }}
           MIN_MB: ${{ inputs.min_mb || '19' }}
           MAX_MB: ${{ inputs.max_mb || '1900' }}
           COURSE: ${{ inputs.course }}
@@ -154,7 +188,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           STATS: ${{ inputs.stats }}
           PROBE: ${{ inputs.probe }}
-          USER_SESSION: ${{ inputs.user_session }}
+          USER_SESSION: ${{ inputs.user_session || (inputs.shard == 'user') }}
           RENAME_SPLIT: ${{ inputs.rename_split }}
           REVIEW_NEEDED: ${{ inputs.review_needed }}
           RECLEAN: ${{ inputs.reclean }}
@@ -187,6 +221,74 @@ jobs:
             -H 'content-type: application/json' \
             -H "x-scan-secret: $SCAN_SECRET" \
             -d '{"limit":10}' || true
+
+      # A batch that settled something usually means there is more of the same
+      # queue. Queue the next run immediately instead of waiting up to ten
+      # minutes for the watchdog. Only chain when the after-count is lower than
+      # the before-count: a login refusal or dead database settles nothing, and
+      # retrying it twenty times would block real work. `chain_depth` is a
+      # second bound; after it the watchdog resumes. The workflow's own token is
+      # enough (no PAT).
+      - name: Chain the next batch while work remains
+        if: >-
+          always() && !cancelled()
+          && !inputs.dry_run && !inputs.stats && !inputs.probe
+          && !inputs.reclean && !inputs.review_needed && !inputs.rename_split
+          && steps.secrets.outcome == 'success' && steps.install.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          MIN_MB: ${{ inputs.min_mb || '19' }}
+          MAX_MB: ${{ inputs.max_mb || '1900' }}
+          LIMIT: ${{ inputs.limit || '24' }}
+          CONCURRENCY: ${{ inputs.concurrency || '3' }}
+          USER_SESSION: ${{ inputs.user_session || (inputs.shard == 'user') }}
+          SHARD: ${{ inputs.shard || 'bot' }}
+          DEPTH: ${{ inputs.chain_depth || '0' }}
+          MAX_DEPTH: '20'
+          BEFORE: ${{ steps.before.outputs.before }}
+        run: |
+          set -euo pipefail
+          if [ "$USER_SESSION" = "true" ] && [ "$MAX_MB" = "1900" ]; then MAX_MB=3900; fi
+          left=$(npx tsx apps/api/prisma/large-guard-worker.ts \
+            --remaining --min-mb "$MIN_MB" --max-mb "$MAX_MB" | tail -1)
+          echo "remaining before: ${BEFORE:-unknown}; after: $left"
+          if ! printf '%s' "$left" | jq -e . >/dev/null 2>&1; then
+            echo "could not read the queue count; not chaining"
+            exit 0
+          fi
+          total=$(printf '%s' "$left" | jq -r '(.links // 0) + (.media // 0)')
+          if [ "${total:-0}" -le 0 ]; then
+            echo "queue empty for this size band"
+            exit 0
+          fi
+          # No progress means this run never claimed a file (login/DB failure) or
+          # every remaining row failed again. Leave the retry to the watchdog.
+          before=$(printf '%s' "${BEFORE:-}" | jq -r '(.links // 0) + (.media // 0)' 2>/dev/null || true)
+          if [ -n "$before" ] && [ "$total" -ge "$before" ]; then
+            echo "no progress ($before before, $total after); leaving the rest to the watchdog"
+            exit 0
+          fi
+          if [ "${DEPTH:-0}" -ge "$MAX_DEPTH" ]; then
+            echo "chain depth $DEPTH reached; leaving the rest to the watchdog"
+            exit 0
+          fi
+          # Only look at this shard's runs. The other account's shard may be
+          # working the same queue, and claims (not this check) keep them apart.
+          active=$(gh run list --workflow=content-guard-large.yml --limit 30 \
+            --json status,databaseId,name \
+            --jq "[.[] | select((.status == \"queued\" or .status == \"in_progress\") and (.databaseId != ${{ github.run_id }}) and (.name | contains(\"[$SHARD]\")))] | length")
+          if [ "$active" -gt 0 ]; then
+            echo "next $SHARD run already queued ($active); leaving it alone"
+            exit 0
+          fi
+          input_args=(-f limit="$LIMIT" -f concurrency="$CONCURRENCY"
+            -f min_mb="$MIN_MB" -f max_mb="$MAX_MB" -f clean=true
+            -f shard="$SHARD" -f chain_depth=$((DEPTH + 1)))
+          if [ "$USER_SESSION" = "true" ]; then input_args+=(-f user_session=true); fi
+          gh workflow run content-guard-large.yml --ref "$GITHUB_REF_NAME" "${input_args[@]}"
+          echo "queued content-guard-large (depth $((DEPTH + 1)))"
 
       - name: Free disk after the run
         if: always()

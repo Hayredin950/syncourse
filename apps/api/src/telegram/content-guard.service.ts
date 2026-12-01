@@ -59,6 +59,8 @@ export interface GuardRunResult {
   classified: number;
   skipped: number;
   vaultConfigured: boolean;
+  /** Archives at/above the Bot API ceiling still waiting for the MTProto worker. */
+  largePending: number;
   results: {
     kind: 'course' | 'resource';
     id: string;
@@ -1176,6 +1178,25 @@ export class ContentGuardService {
       });
     }
 
+    // The API cannot fetch these itself; they are the MTProto worker's queue.
+    // Reporting the count lets the small guard workflow wake that worker
+    // instead of leaving a >19 MB pack waiting for an unreliable hourly cron.
+    // A crashed run leaves rows in `processing`; the worker reclaims them after
+    // an hour, so an old claim also counts as work waiting.
+    const staleClaim = new Date(Date.now() - 60 * 60 * 1000);
+    const pendingWhere = {
+      fileSizeMb: { gte: maxMb, lte: 1900 },
+      OR: [
+        { scanStatus: { in: ['pending', 'too-large', 'failed'] } },
+        { scanStatus: 'processing', scannedAt: { lt: staleClaim } },
+      ],
+    };
+    const [largeLinks, largeMedia] = await Promise.all([
+      this.prisma.telegramCourseLink.count({ where: pendingWhere }),
+      this.prisma.resourceMedia.count({ where: pendingWhere }),
+    ]);
+    const largePending = largeLinks + largeMedia;
+
     return {
       vaulted,
       scanned,
@@ -1184,6 +1205,7 @@ export class ContentGuardService {
       classified,
       skipped: Math.max(0, limit - links.length - media.length),
       vaultConfigured,
+      largePending,
       results,
     };
   }

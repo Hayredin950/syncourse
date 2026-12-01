@@ -20,6 +20,8 @@ export class PipelineService {
   /** Debounce bursts (a draft with 30 files calls this 30 times). */
   private lastKick = 0;
   private lastLarge = 0;
+  /** Warn once per instance, not on every upload, so the logs stay useful. */
+  private warnedNoToken = false;
 
   private get apiBase(): string {
     return (
@@ -74,7 +76,16 @@ export class PipelineService {
    */
   dispatchLargeGuard(reason = 'ingest'): boolean {
     const token = (process.env.GITHUB_DISPATCH_TOKEN ?? '').trim();
-    if (!token) return false;
+    if (!token) {
+      if (!this.warnedNoToken) {
+        this.warnedNoToken = true;
+        this.logger.warn(
+          `large-guard dispatch (${reason}) skipped: GITHUB_DISPATCH_TOKEN is not set; ` +
+            'the content-guard workflow will dispatch the worker as a fallback',
+        );
+      }
+      return false;
+    }
     const now = Date.now();
     if (now - this.lastLarge < 5 * 60_000) return true;
     this.lastLarge = now;
@@ -89,11 +100,19 @@ export class PipelineService {
           'content-type': 'application/json',
           'user-agent': 'syncourse-api',
         },
-        body: JSON.stringify({ ref: process.env.GITHUB_DISPATCH_REF ?? 'main' }),
+        body: JSON.stringify({
+          ref: process.env.GITHUB_DISPATCH_REF ?? 'main',
+          // `limit` is declared required. Send the full batch explicitly so the
+          // dispatch is accepted even if GitHub does not fill defaults, and so
+          // the run covers the whole default size band.
+          inputs: { limit: '24', min_mb: '19', max_mb: '1900', clean: 'true' },
+        }),
       },
     )
       .then((res) => {
-        if (!res.ok && res.status !== 204) {
+        if (res.ok || res.status === 204) {
+          this.logger.log(`large-guard dispatch (${reason}) accepted`);
+        } else {
           this.logger.warn(`large-guard dispatch (${reason}) returned ${res.status}`);
         }
       })

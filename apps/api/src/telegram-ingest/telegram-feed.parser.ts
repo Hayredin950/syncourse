@@ -275,8 +275,13 @@ const LESSONS_PLAIN_RE = /\b(\d[\d,]*)\s*(?:Lessons|lessons)\b/i;
 // Anchored at a line start: prose often says "by the author", and a course
 // post puts the credit on its own line (`🔊 Taught By: …`, `🌐 Author: …`).
 const TAUGHT_BY_RE =
-  /^\s*(?:(?:🎙|🔊|🌐|👨‍🏫)\s*)?(?:Taught By|Author|Instructor)\s*:?\s*([^\n]+)/im;
+  /^\s*(?:(?:🎙|🔊|🌐|👨‍🏫|👩‍🏫|🧑‍🏫|👤|🎓)\s*)?(?:Taught By|Author|Instructor)\s*:?\s*([^\n]+)/im;
 const RATING_RE = /(?:🌟|⭐)️?\s*([\d.]+)\s*-\s*([\d,]+)\s*votes/i;
+// Udemy-style cards write the same field several ways: `⭐ Rating: 4.6`,
+// `⭐ 4.6`, `⭐ 4.6 (1,234)`. The value is bounded to 0–5 so a year or a price
+// next to a star cannot be mistaken for a rating. The count is optional.
+const RATING_SHORT_RE =
+  /(?:🌟|⭐)️?\s*(?:Rating\s*:?\s*)?\b([0-5](?:\.\d+)?)\b(?:\s*[-–—(]\s*([\d,]+)\s*(?:votes?|ratings?)?\)?)?/i;
 const PRICE_RE = /(?:Original Price|Price)\s*:?\s*\$?\s*([\d.]+)/i;
 
 export function looksLikeCoursePost(msg: FeedMessage): ParsedCourse | null {
@@ -288,8 +293,19 @@ export function looksLikeCoursePost(msg: FeedMessage): ParsedCourse | null {
   const hasHours = HOURS_RE.test(text) || MINUTES_RE.test(text) || HOURS_PLAIN_RE.test(text);
   const hasLessons = LESSONS_RE.test(text) || LESSONS_PLAIN_RE.test(text);
   const hasPrice = PRICE_RE.test(text) || /\$\s?\d/.test(text);
+  const hasRating = RATING_RE.test(text) || RATING_SHORT_RE.test(text);
+  const hasCategory = /#[\p{L}\p{N}_-]+/u.test(text);
 
-  const isCourse = hasDownload || hasTaught || (hasLessons && (hasHours || hasPrice));
+  // A course card is not always the old "Download Full Course" template. A
+  // price + rating, or a credit line + category tag, is the same claim in a
+  // different skin. Without this, a perfectly valid Udemy card was published
+  // as a Resource.
+  const structured =
+    (hasPrice && hasRating) ||
+    (hasTaught && (hasPrice || hasRating)) ||
+    (hasRating && hasCategory);
+
+  const isCourse = hasDownload || hasTaught || (hasLessons && (hasHours || hasPrice)) || structured;
   if (!isCourse) return null;
 
   const lines = text.split('\n');
@@ -297,7 +313,10 @@ export function looksLikeCoursePost(msg: FeedMessage): ParsedCourse | null {
   // template also uses. Without this check the rating line became the title and
   // the course published as "4.5 - 21424 votes 💰 Original Price: $59.99".
   const isMetaLine = (line: string) =>
-    RATING_RE.test(line) || PRICE_RE.test(line) || /^\s*💰/.test(line);
+    RATING_RE.test(line) ||
+    RATING_SHORT_RE.test(line) ||
+    PRICE_RE.test(line) ||
+    /^\s*(?:💰|💳|📁|📚|👤|⭐)/.test(line);
   let titleLine = lines.find(
     (l) => l.trim().length > 4 && TITLE_EMOJI_RE.test(l.trim()) && !isMetaLine(l),
   );
@@ -325,7 +344,7 @@ export function looksLikeCoursePost(msg: FeedMessage): ParsedCourse | null {
   const hoursM = text.match(HOURS_RE) ?? text.match(HOURS_PLAIN_RE);
   const minutesM = text.match(MINUTES_RE);
   const lessonsM = text.match(LESSONS_RE) ?? text.match(LESSONS_PLAIN_RE);
-  const ratingM = text.match(RATING_RE);
+  const ratingM = text.match(RATING_RE) ?? text.match(RATING_SHORT_RE);
   const priceM = text.match(PRICE_RE);
   const durationMin = hoursM
     ? Math.round(Number(hoursM[1]) * 60 + (hoursM[2] ? Number(hoursM[2]) : 0))
@@ -335,15 +354,16 @@ export function looksLikeCoursePost(msg: FeedMessage): ParsedCourse | null {
 
 
 
-  const metaPrefixes = /^(🌟|💰|⏱|⏲|⏰|⏳|📦|📖|📔|🎙|🔊|🔗|🗓|📁)/;
+  const metaPrefixes = /^(🌟|⭐|💰|💳|👤|📁|📚|⏱|⏲|⏰|⏳|📦|📖|📔|🎙|🔊|🔗|🗓|┌|└)/;
   const description = lines
     .filter((l) => {
       const s = l.trim();
       if (!s) return false;
       if (s === titleLine?.trim()) return false;
+      if (isMetaLine(s)) return false;
       if (metaPrefixes.test(s)) return false;
-      if (/^(Download|Taught|🌟|💰|⏱|⏲|⏰|📦|#)/.test(s)) return false;
-      if (/^🔰|^🔅/.test(s)) return false;
+      if (/^(Download|Taught|🌟|⭐|💰|💳|👤|📁|📚|┌|└|⏱|⏲|⏰|📦|#)/.test(s)) return false;
+      if (/^🔰|^🔅|^🔆/.test(s)) return false;
       return true;
     })
     .join(' ')
@@ -360,7 +380,7 @@ export function looksLikeCoursePost(msg: FeedMessage): ParsedCourse | null {
     lessonCount: lessonsM ? Number(lessonsM[1].replace(/,/g, '')) : null,
     taughtBy,
     ratingAvg: ratingM ? Number(ratingM[1]) : null,
-    ratingCount: ratingM ? Number(ratingM[2].replace(/,/g, '')) : null,
+    ratingCount: ratingM?.[2] ? Number(ratingM[2].replace(/,/g, '')) : null,
     originalPrice: priceM ? Number(priceM[1]) : null,
     hashtags,
     links: msg.links,

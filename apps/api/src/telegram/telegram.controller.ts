@@ -180,7 +180,13 @@ export class TelegramController {
     if (body?.clean) {
       await this.telegram.publishPendingChannelPosts(5).catch(() => undefined);
     }
-    return run;
+    // Observability only: the workflow logs this so an operator can see at a
+    // glance whether the fast dispatch path is configured. The boolean does not
+    // reveal the token, and the workflow has its own `gh` fallback either way.
+    return {
+      ...run,
+      dispatchConfigured: Boolean((process.env.GITHUB_DISPATCH_TOKEN ?? '').trim()),
+    };
   }
 
   /**

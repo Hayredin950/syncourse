@@ -5605,14 +5605,37 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /** /stats — admin platform dashboard. */
   private async sendStats(chatId: number, threadId?: number | null, editMessageId?: number, userId?: number) {
-    const [courses, users, links, downloads, lessons, reviews] = await Promise.all([
-      this.prisma.course.count({ where: { deletedAt: null } }),
-      this.prisma.user.count(),
-      this.prisma.telegramCourseLink.count({ where: HAS_BYTES_WHERE }),
-      this.prisma.downloadEvent.count(),
-      this.prisma.lesson.count(),
-      this.prisma.review.count(),
-    ]);
+    const [courses, users, links, downloads, lessons, reviews, courseStatus, mediaStatus, lastScan] =
+      await Promise.all([
+        this.prisma.course.count({ where: { deletedAt: null } }),
+        this.prisma.user.count(),
+        this.prisma.telegramCourseLink.count({ where: HAS_BYTES_WHERE }),
+        this.prisma.downloadEvent.count(),
+        this.prisma.lesson.count(),
+        this.prisma.review.count(),
+        this.prisma.telegramCourseLink.groupBy({ by: ['scanStatus'], _count: { _all: true } }),
+        this.prisma.resourceMedia.groupBy({ by: ['scanStatus'], _count: { _all: true } }),
+        this.prisma.telegramCourseLink.aggregate({ _max: { scannedAt: true } }),
+      ]);
+    // The cleaning queue is the part of the pipeline an operator cannot see
+    // from the catalogue. Show whether it is moving, empty, or stuck.
+    const tally = (
+      rows: Array<{ scanStatus: string; _count: { _all: number } }>,
+      key: string,
+    ) => rows.find((r) => r.scanStatus === key)?._count._all ?? 0;
+    const pending = tally(courseStatus, 'pending') + tally(mediaStatus, 'pending');
+    const processing = tally(courseStatus, 'processing') + tally(mediaStatus, 'processing');
+    const failed = tally(courseStatus, 'failed') + tally(mediaStatus, 'failed');
+    const tooLarge = tally(courseStatus, 'too-large') + tally(mediaStatus, 'too-large');
+    const waiting = pending + tooLarge + failed;
+    const lastAt = lastScan._max.scannedAt;
+    const sinceMin = lastAt ? Math.floor((Date.now() - lastAt.getTime()) / 60_000) : null;
+    const workerLine =
+      waiting === 0 && processing === 0
+        ? '⚪ idle — queue empty'
+        : processing > 0 || (sinceMin !== null && sinceMin <= 20)
+          ? `🟢 working — ${pending + tooLarge} queued, ${processing} processing${failed ? `, ${failed} retrying` : ''}`
+          : `🔴 failed/stalled — ${waiting} waiting${sinceMin === null ? ' for its first run' : `, last finished ${sinceMin} min ago`}`;
     // distinct courses — a 35-part import would otherwise fill this with one title
     const recentCourses = await this.prisma.course.findMany({
       where: { deletedAt: null, ...HAS_FILES_WHERE },
@@ -5640,6 +5663,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `⬇️ <b>${downloads}</b> bot downloads\n` +
       `🎬 <b>${lessons}</b> lessons\n` +
       `⭐ <b>${reviews}</b> reviews\n` +
+      `🛠 <b>Worker:</b> ${workerLine}\n` +
       `${DIV}\n` +
       `<b>Recently linked:</b>\n${recent}\n` +
       `${DIV}\n` +
@@ -7312,6 +7336,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.prisma.telegramCourseLink
           .update({ where: { id: f.id }, data: { scanPriorityAt: new Date() } })
           .catch(() => undefined);
+        // Moving the row to the front is not enough: something has to start
+        // the worker. Ask for the MTProto runner directly (a null size may be
+        // an unresolved large link), and let small files use the normal kick.
+        this.pipeline.dispatchLargeGuard('delivery-hold');
+        if ((f.fileSizeMb ?? 0) < 19) {
+          this.pipeline.kick('delivery-hold');
+        }
       }
       return { status: 'preparing' };
     }

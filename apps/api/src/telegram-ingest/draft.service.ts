@@ -129,6 +129,8 @@ export interface ApproveResult {
   mediaAdded?: number;
   created?: boolean;
   categories?: string[];
+  /** Set when a resource draft was published as a course; the old page slug. */
+  reclassifiedFrom?: string | null;
 }
 
 @Injectable()
@@ -671,17 +673,53 @@ export class IngestDraftService {
     if ((payload.kind ?? 'course') !== 'resource') return false;
     if (!isArchiveFile(file)) return false;
     if (payload.signals.includes('explicit-resource')) return false;
-    // Prose means a real resource with an archive attachment (a ZIP of
-    // examples); an empty body plus module ZIPs means a course. Hashtags,
-    // links and emoji are not prose — "Claude Code for Professional
-    // Developers 🔥👇🏼 #claude_code_devs" is a course title, not a body.
-    if (hasMeaningfulProse(payload.fields?.description ?? payload.announcement.description)) {
-      return false;
-    }
     // An already-approved resource can still be converted while it is fresh
     // and auto-published, but never after an operator approved it.
     if (row.status === 'approved' && !payload.autoPublished) return false;
+
+    // A course caption is allowed to have a real description. Prose alone is
+    // not proof that this is a Resource: the old rule kept every Udemy-style
+    // course as a resource because it had a two-line blurb, even after 20 or 50
+    // module ZIPs arrived. Structure and metadata decide first, prose only
+    // decides the ambiguous case.
+    const archives = (payload.files ?? []).filter((f) => isArchiveFile(f)).length;
+    if (archives >= 1 && this.looksLikeCourseBundle(payload)) return true;
+
+    // Prose means a real resource with an archive attachment (a ZIP of
+    // examples); an empty body plus module ZIPs means a course. Hashtags,
+    // links and emoji are not prose.
+    if (hasMeaningfulProse(payload.fields?.description ?? payload.announcement.description)) {
+      return false;
+    }
     return true;
+  }
+
+  /**
+   * A course fingerprint that survives a caption having a description.
+   *
+   * `Taught By` + `Original Price`/`Rating` is the Udemy card; a structured
+   * announcement (rating, price, lecturer) is the same claim. Numbered module
+   * names (`01.`, `Part 03`, `Module 4`) are the other strong hint, because a
+   * resource ZIP bundle is rarely a numbered curriculum.
+   */
+  private looksLikeCourseBundle(payload: DraftPayload): boolean {
+    const text = `${payload.announcement.title}\n${
+      payload.fields?.description ?? payload.announcement.description ?? ''
+    }`;
+    const structured =
+      payload.announcement.ratingAvg !== null ||
+      payload.announcement.originalPrice !== null ||
+      (payload.announcement.lecturerNames?.length ?? 0) > 0 ||
+      (/\bTaught By\s*:/i.test(text) &&
+        (/(?:Original Price|Price)\s*:/i.test(text) || /(?:⭐|🌟)\s*Rating\s*:/i.test(text)));
+    if (structured) return true;
+
+    const numbered = (payload.files ?? []).filter(
+      (f) =>
+        isArchiveFile(f) &&
+        /^\s*(?:\d{1,2}[.\-_\s]|part\s*\d+|module\s*\d+|section\s*\d+)/i.test(f.fileName ?? ''),
+    ).length;
+    return numbered >= 2;
   }
 
   /**
@@ -1126,6 +1164,169 @@ export class IngestDraftService {
 
   async get(idOrPrefix: string) {
     return this.serialize(await this.find(idOrPrefix));
+  }
+
+  /**
+   * Turn a resource draft that is really a course back into a course.
+   *
+   * The watcher can read a post as a resource before the module ZIPs arrive, or
+   * before the announcement format is understood. Re-uploading the post would
+   * download gigabytes again and lose the thread it came from, so this method
+   * rewrites the stored draft in place, re-reads the original caption with the
+   * current parser (rating, price, lecturer, clean description) and publishes
+   * it through the normal `approve()` path. The resource row is deleted only
+   * after the course exists.
+   *
+   * Safe to call on a draft that is already a course: it just approves it.
+   */
+  async reclassifyAsCourse(
+    idOrPrefix: string,
+    actor?: { telegramId?: number | null; userId?: string | null },
+  ): Promise<ApproveResult> {
+    const draft = await this.find(idOrPrefix);
+    const payload = draft.payload as unknown as DraftPayload;
+    if (!payload?.announcement) throw new BadRequestException('Draft has no announcement');
+
+    if ((payload.kind ?? 'course') !== 'resource') {
+      return this.approve(draft.id, actor);
+    }
+    if ((payload.files ?? []).length === 0) {
+      throw new BadRequestException('Draft has no files, so it cannot become a course');
+    }
+
+    const oldResourceSlug = payload.approvedCourseSlug ?? null;
+    const oldResource = oldResourceSlug
+      ? await this.prisma.resource.findUnique({
+          where: { slug: oldResourceSlug },
+          select: { id: true, coverUrl: true },
+        })
+      : null;
+    // The cover caption is the original post, including the metadata lines the
+    // old parser kept in the description.
+    const sourceText =
+      (payload.images ?? []).find((i) => i.role === 'cover')?.caption?.trim() ||
+      `${payload.announcement.title}\n${payload.fields?.description ?? payload.announcement.description ?? ''}`.trim();
+
+    const parsed = parseAnnouncement({
+      text: sourceText,
+      postedAt: payload.announcement.postedAt ? new Date(payload.announcement.postedAt) : null,
+      links: [],
+    });
+
+    // `parseAnnouncement` is the current, shared course reader. The regex
+    // fallbacks keep a hand-run reclassification working if a future card is
+    // rejected; they never override a successful parse.
+    const ratingMatch = sourceText.match(/(?:🌟|⭐)\uFE0F?\s*Rating\s*:?\s*([\d.]+)/i);
+    const priceMatch = sourceText.match(/(?:Original Price|Price)\s*:?\s*\$?\s*([\d.]+)/i);
+    const taughtMatch = sourceText.match(/^\s*(?:👤|🎓|🎙|🔊|🌐)\s*(?:Taught By|Author|Instructor)\s*:?\s*([^\n]+)/im);
+
+    const title = (payload.fields?.title ?? payload.announcement.title ?? parsed?.title ?? '').trim();
+    if (!title) throw new BadRequestException('Draft has no title');
+
+    const description =
+      parsed?.description?.trim() ||
+      (payload.announcement.description ?? payload.fields?.description ?? '')
+        .split(/\r?\n/)
+        .filter((l) => !/^\s*(?:🌟|⭐|💰|💳|👤|🎓|📁|📚|┌|└)/.test(l))
+        .join('\n')
+        .trim();
+
+    const lecturerNames =
+      parsed?.taughtBy?.length
+        ? parsed.taughtBy
+        : taughtMatch
+          ? [taughtMatch[1].trim()]
+          : payload.fields?.lecturerNames ?? payload.announcement.lecturerNames ?? [];
+
+    const hashtags = Array.from(
+      new Set([...(payload.announcement.hashtags ?? []), ...(parsed?.hashtags ?? [])]),
+    );
+    const ratingAvg = parsed?.ratingAvg ?? payload.announcement.ratingAvg ?? (ratingMatch ? Number(ratingMatch[1]) : null);
+    const ratingCount = parsed?.ratingCount ?? payload.announcement.ratingCount ?? null;
+    const originalPrice =
+      parsed?.originalPrice ?? payload.announcement.originalPrice ?? (priceMatch ? Number(priceMatch[1]) : null);
+
+    const fileNames = (payload.files ?? []).map((f) => f.fileName ?? '');
+    const existingCategories = payload.fields?.categorySlugs?.length
+      ? payload.fields.categorySlugs
+      : payload.categorySlugs ?? [];
+    const categories = Array.from(
+      new Set([
+        ...existingCategories,
+        ...categorize({ title, description, hashtags, fileNames }),
+      ]),
+    ).slice(0, 3);
+
+    const contentType =
+      payload.fields?.contentType ??
+      courseKindFrom({
+        text: description,
+        title,
+        durationMin: payload.announcement.durationMin ?? parsed?.durationMin ?? null,
+        lessonCount: payload.announcement.lessonCount ?? parsed?.lessonCount ?? null,
+        fileCount: (payload.files ?? []).length,
+        declared: null,
+      });
+
+    payload.kind = 'course';
+    payload.autoPublished = false;
+    payload.approvedCourseSlug = undefined;
+    payload.announcement = {
+      ...payload.announcement,
+      title,
+      description,
+      hashtags,
+      lecturerNames,
+      ratingAvg,
+      ratingCount,
+      originalPrice,
+      durationMin: payload.announcement.durationMin ?? parsed?.durationMin ?? null,
+      lessonCount: payload.announcement.lessonCount ?? parsed?.lessonCount ?? null,
+      sourceUrl: payload.announcement.sourceUrl ?? parsed?.sourceUrl ?? null,
+    };
+    payload.categorySlugs = categories;
+    payload.signals = (payload.signals ?? []).filter(
+      (s) => s !== 'resource' && !s.startsWith('resource:') && s !== 'auto-published-notice',
+    );
+    if (!payload.signals.includes('reclassified-course')) payload.signals.push('reclassified-course');
+    payload.confidence = Math.max(payload.confidence ?? 0, 0.85);
+
+    const fields: DraftFields = { ...(payload.fields ?? {}) };
+    delete fields.resourceType;
+    delete fields.resourceSummary;
+    fields.title = title;
+    fields.description = description;
+    fields.contentType = contentType;
+    if (oldResource?.coverUrl) fields.coverUrl = oldResource.coverUrl;
+    if (lecturerNames.length > 0) fields.lecturerNames = lecturerNames;
+    if (originalPrice !== null) fields.originalPrice = originalPrice;
+    fields.categorySlugs = categories;
+    payload.fields = fields;
+
+    // Reset the row so `approve()` takes the course-creation branch. The draft
+    // keeps its id, so the chat card and imported files stay attached to it.
+    await this.prisma.ingestDraft.update({
+      where: { id: draft.id },
+      data: {
+        status: 'pending',
+        approvedCourseId: null,
+        error: null,
+        payload: payload as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    const result = await this.approve(draft.id, actor);
+
+    // Only now is it safe to remove the old resource page (its media rows
+    // cascade). If the course publish fails, the resource stays intact.
+    if (oldResource) {
+      await this.prisma.resource.delete({ where: { id: oldResource.id } }).catch((err) => {
+        this.logger.warn(`reclassify ${draft.id}: could not remove resource ${oldResourceSlug}: ${(err as Error).message}`);
+      });
+    }
+
+    this.logger.log(`draft ${draft.id} reclassified resource → course (${result.course?.slug ?? 'unknown'})`);
+    return { ...result, reclassifiedFrom: oldResourceSlug };
   }
 
   /**
@@ -1593,7 +1794,7 @@ export class IngestDraftService {
       if (url) mirrored.set(file.fileId, url);
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const added = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.resourceMedia.findMany({
         where: { resourceId },
         select: { telegramFileId: true, fileName: true, url: true },
@@ -1661,6 +1862,10 @@ export class IngestDraftService {
       if (rows.length > 0) await tx.resourceMedia.createMany({ data: rows });
       return rows.length;
     }, { timeout: 30_000 });
+    // Resource attachments take the same vault → scan → channel path. The bot
+    // upload is the only reliable trigger; a cron may be hours late.
+    if (added > 0) this.pipeline.kick('resource-media');
+    return added;
   }
 
   /** Keep the row: a discarded post must never be proposed a second time. */

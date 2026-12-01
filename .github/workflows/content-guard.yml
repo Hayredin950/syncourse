@@ -1,15 +1,15 @@
 name: content-guard
 
-# Two minutes of upkeep every ten minutes: copy the next attachments into the
+# A few minutes of upkeep every ten minutes: copy the next attachments into the
 # private vault, then open the oldest ones and look for other channels' ad
 # links and `.url` shortcuts. Flagged ZIPs are re-uploaded without those
 # entries; the original vault copy is never deleted.
 #
 # Kept small on purpose. A serverless request has a short wall clock, and the
 # Bot API only downloads files up to 20 MB, so the queue drains a few at a time
-# (`limit: 2`). Larger files are recorded as `too-large`; the separate
-# content-guard-large workflow opens those over MTProto and uploads cleaned
-# copies.
+# (`limit: 2` per pass, four passes per run). Larger files are recorded as
+# `too-large`; the separate content-guard-large workflow opens those over MTProto
+# and uploads cleaned copies.
 #
 # Requires the same TELEGRAM_SCAN_SECRET repository secret as telegram-scan,
 # and TELEGRAM_VAULT_CHAT_ID on the API (private channel, bot as admin).
@@ -20,6 +20,8 @@ on:
 
 permissions:
   contents: read
+  # The fallback that wakes content-guard-large when a >19 MB pack is waiting.
+  actions: write
 
 concurrency:
   group: content-guard
@@ -28,21 +30,76 @@ concurrency:
 jobs:
   guard:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 10
     steps:
       - name: Vault + scan the next files
+        id: scan
         env:
           API_URL: https://syncourse-api.vercel.app
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
         run: |
-          set -euo pipefail
-          # One call vaults a batch and scans two files. A second call keeps the
-          # queue moving without turning this into a long-running job.
-          for pass in 1 2; do
-            body=$(curl -sS --max-time 90 -X POST "$API_URL/api/telegram/guard/scan/cron" \
+          set -uo pipefail
+          # One call vaults a batch and scans two files. Four passes keep a
+          # course's worth of small ZIPs moving without turning this into a
+          # long-running job. A failed pass is reported but must not hide the
+          # large-worker wake-up below.
+          large=0
+          ok=1
+          for pass in 1 2 3 4; do
+            if ! body=$(curl -sS --max-time 90 -X POST "$API_URL/api/telegram/guard/scan/cron" \
               -H 'content-type: application/json' \
               -H "x-scan-secret: $SCAN_SECRET" \
-              -d '{"limit":2,"clean":true}')
+              -d '{"limit":2,"clean":true}'); then
+              echo "pass $pass: request failed"
+              ok=0
+              continue
+            fi
             echo "pass $pass: $body"
-            echo "$body" | grep -q '"scanned"'
+            if ! echo "$body" | grep -q '"scanned"'; then ok=0; fi
+            # The API reports how many archives are above the Bot API ceiling.
+            # Read the max across passes; a later pass may settle one.
+            n=$(printf '%s' "$body" | jq -r '.largePending // 0' 2>/dev/null || echo 0)
+            if [ "$n" -gt "$large" ] 2>/dev/null; then large=$n; fi
           done
+          echo "large_pending=$large" >> "$GITHUB_OUTPUT"
+          if [ "$ok" -eq 0 ]; then
+            echo "::warning::one or more guard passes failed; the large-worker check still ran"
+            exit 1
+          fi
+
+      # The hourly `content-guard-large` schedule is best-effort and can be
+      # hours late. The small guard runs every ten minutes, so use it as a
+      # watchdog: start the bot shard when a >19 MB archive is waiting, and add
+      # the second (dedicated-account) shard when there is a real backlog. Each
+      # shard has its own workflow slot, so they work in parallel without ever
+      # claiming the same file.
+      - name: Wake the large worker if a big file is waiting
+        if: always() && steps.scan.outputs.large_pending != '0' && steps.scan.outputs.large_pending != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LARGE_PENDING: ${{ steps.scan.outputs.large_pending }}
+        run: |
+          set -euo pipefail
+          echo "largePending=$LARGE_PENDING"
+          runs=$(gh run list --workflow=content-guard-large.yml --limit 30 \
+            --json status,name --jq '[.[] | select(.status == "queued" or .status == "in_progress")]')
+          active_bot=$(printf '%s' "$runs" | jq '[.[] | select(.name | contains("[bot]"))] | length')
+          active_user=$(printf '%s' "$runs" | jq '[.[] | select(.name | contains("[user]"))] | length')
+          # Untagged runs are the old workflow version; treat them as the bot
+          # shard so a deployment transition cannot start a duplicate.
+          untagged=$(printf '%s' "$runs" | jq '[.[] | select(.name | contains("[") | not)] | length')
+          if [ "$active_bot" -gt 0 ] || [ "$untagged" -gt 0 ]; then
+            echo "bot shard already active; leaving it alone"
+          else
+            gh workflow run content-guard-large.yml \
+              -f limit=24 -f min_mb=19 -f max_mb=1900 -f clean=true -f shard=bot
+            echo "dispatched content-guard-large [bot]"
+          fi
+          # A second shard only pays for itself when the queue is deep. Keep the
+          # dedicated account out of the way for a single fresh upload.
+          if [ "$LARGE_PENDING" -gt 24 ] 2>/dev/null && [ "$active_user" -eq 0 ]; then
+            gh workflow run content-guard-large.yml \
+              -f limit=24 -f min_mb=19 -f max_mb=1900 -f clean=true -f shard=user
+            echo "dispatched content-guard-large [user]"
+          fi

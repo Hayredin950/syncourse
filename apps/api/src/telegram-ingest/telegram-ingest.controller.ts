@@ -119,6 +119,18 @@ export class TelegramIngestController {
     return this.drafts.approve(id, { userId: user.id });
   }
 
+  /**
+   * Convert a draft the watcher read as a resource into a course, in place.
+   * Used when module ZIPs (or a clearer announcement) prove it was a course.
+   * Keeps the draft id and imported files; removes the old resource page only
+   * after the course is published.
+   */
+  @Post('drafts/:id/reclassify-course')
+  async reclassifyDraft(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    await this.assertStaff(user);
+    return this.drafts.reclassifyAsCourse(id, { userId: user.id });
+  }
+
   @Post('drafts/:id/discard')
   async discardDraft(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     await this.assertStaff(user);

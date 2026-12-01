@@ -10,11 +10,12 @@ name: content-guard-bulk
 # Public repo → Actions minutes are free. Bandwidth comes from Telegram.
 
 on:
-  # Hourly with a per-band concurrency group: a run that is still going holds
-  # the slot, and the next hourly run starts as soon as it finishes, so the
-  # queue drains continuously instead of for ten minutes an hour.
+  # The backlog burst is finished; the self-chaining large workflow now handles
+  # steady state. Keep one daily sweep for a large manual backlog, and leave
+  # workflow_dispatch for on-demand use. Ten parallel runners sharing one bot
+  # account was the throttling cause, so this no longer runs hourly.
   schedule:
-    - cron: '23 * * * *'
+    - cron: '23 3 * * *'
   workflow_dispatch:
     inputs:
       limit:
@@ -38,6 +39,11 @@ jobs:
       cancel-in-progress: false
     strategy:
       fail-fast: false
+      # Telegram throttles per account, not per file. Ten simultaneous runners
+      # sharing one bot session collapsed throughput to tens of KB/s and made
+      # 80 MB archives time out. Two bands at a time keeps the shared account
+      # under the limit; the per-band concurrency groups still prevent overlap.
+      max-parallel: 2
       matrix:
         include:
           - { band: '0-19', min: 0, max: 19 }
@@ -101,7 +107,8 @@ jobs:
           MAX_MB: ${{ matrix.max }}
         run: |
           npx tsx apps/api/prisma/large-guard-worker.ts \
-            --limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB" --clean
+            --limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB" \
+            --concurrency 2 --clean
 
       - name: Free disk after the run
         if: always()

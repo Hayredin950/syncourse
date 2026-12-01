@@ -94,6 +94,14 @@ const FRESH_MS = 24 * 60 * 60 * 1000;
 /** A single file that hangs is abandoned so the runner can move on. */
 const FILE_BUDGET_MS = 45 * 60 * 1000;
 /**
+ * The download half gets a shorter budget than the whole file. An abandoned
+ * `withTimeout` race does not stop the promise it wraps: without a deadline
+ * the chunk workers kept downloading after the file was marked failed, so each
+ * wave added more stalled streams and split the available bandwidth. Checking
+ * this inside the loop makes a timed-out download actually stop.
+ */
+const DOWNLOAD_BUDGET_MS = 30 * 60 * 1000;
+/**
  * Telegram keeps a document filename exactly as sent up to this many
  * characters. Beyond it, both the Bot API and MTProto rewrite the name
  * (spaces and parentheses become underscores, `&` is dropped or spaced), so
@@ -122,6 +130,8 @@ interface Args {
   reclean: boolean;
   /** Re-open only the packs sitting in the "needs review" queue. */
   reviewNeeded: boolean;
+  /** Print how many eligible files are still queued, then exit. */
+  remaining: boolean;
   limit: number;
   minMb: number;
   maxMb: number;
@@ -159,6 +169,7 @@ function parseArgs(argv: string[]): Args {
     force: false,
     reclean: false,
     reviewNeeded: false,
+    remaining: false,
     limit: DEFAULT_LIMIT,
     minMb: DEFAULT_MIN_MB,
     maxMb: HARD_MAX_MB,
@@ -181,6 +192,7 @@ function parseArgs(argv: string[]): Args {
       case '--force': args.force = true; break;
       case '--reclean': args.reclean = true; break;
       case '--review-needed': args.reviewNeeded = true; break;
+      case '--remaining': args.remaining = true; break;
       case '--join-split': args.joinSplit = true; break;
       case '--rename-split': args.renameSplit = true; break;
       case '--user-session': args.userSession = true; break;
@@ -494,6 +506,15 @@ async function downloadToFile(
   let next = 0;
   let received = 0;
   let lastPct = -1;
+  const deadline = Date.now() + DOWNLOAD_BUDGET_MS;
+  const checkDeadline = () => {
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `download exceeded ${Math.round(DOWNLOAD_BUDGET_MS / 60_000)} min ` +
+          `(${Math.round(received / 1024 / 1024)} of ${Math.round(size / 1024 / 1024)} MB)`,
+      );
+    }
+  };
 
   const handle = await open(dest, 'w');
   try {
@@ -501,6 +522,7 @@ async function downloadToFile(
       for (;;) {
         const index = next++;
         if (index >= total) return;
+        checkDeadline();
         const offset = index * DOWNLOAD_CHUNK;
         // `limit` must stay a multiple of 4096; the API returns a short read for
         // the final chunk, which is how we detect the end.
@@ -535,6 +557,7 @@ async function downloadToFile(
             break;
           } catch (err) {
             if (attempt === 5) throw err;
+            checkDeadline();
             await sleep(retryDelayMs(err, attempt));
           }
         }
@@ -975,6 +998,33 @@ async function releaseBatch(batch: WorkItem[]): Promise<void> {
         })
       : Promise.resolve(),
   ]).catch(() => undefined);
+}
+
+/**
+ * Count the files this run could still claim, including fresh uploads. Used by
+ * the workflow to chain another batch immediately instead of waiting for the
+ * ten-minute watchdog, and to stop chaining once the queue is empty.
+ */
+async function remainingCount(args: Args): Promise<{ links: number; media: number }> {
+  const size = { fileSizeMb: { gte: args.minMb, lte: args.maxMb } };
+  const scanStatus = { in: ['pending', 'too-large', 'failed'] };
+  const [links, media] = await Promise.all([
+    prisma.telegramCourseLink.count({
+      where: {
+        scanStatus,
+        ...size,
+        ...(args.course ? { course: { slug: args.course } } : {}),
+      },
+    }),
+    prisma.resourceMedia.count({
+      where: {
+        scanStatus,
+        ...size,
+        ...(args.course ? { resource: { slug: args.course } } : {}),
+      },
+    }),
+  ]);
+  return { links, media };
 }
 
 /** How much work each half of the queue has, so a deep course backlog cannot
@@ -2381,6 +2431,12 @@ async function main() {
     return;
   }
 
+  if (args.remaining) {
+    const left = await remainingCount(args);
+    console.log(JSON.stringify(left));
+    return;
+  }
+
   if (args.probe) {
     const client = await connect(args.userSession);
     try {
@@ -2596,10 +2652,18 @@ async function main() {
       : client;
   const tally: Record<string, number> = {};
   try {
-    const concurrency = Math.min(args.concurrency, batch.length);
-    console.log(`\nprocessing with ${concurrency} parallel worker(s)`);
+    const maxConcurrency = Math.max(1, Math.min(args.concurrency, batch.length));
+    // Start conservatively and add a file only after two quick successes. A
+    // timeout or FloodWait drops straight back. This finds the fastest rate the
+    // account will sustain without hard-coding one number that is too slow on a
+    // good day and gets throttled on a busy one.
+    let limit = Math.max(1, Math.min(2, maxConcurrency));
+    let busy = 0;
     let cursor = 0;
-    const runOne = async (item: WorkItem, index: number) => {
+    let finished = 0;
+    let successStreak = 0;
+    console.log(`\nprocessing up to ${maxConcurrency} file(s) at a time (starting ${limit})`);
+    const runOne = async (item: WorkItem, index: number): Promise<GuardStatus> => {
       console.log(`\n[${index + 1}/${batch.length}]`);
       const label = item.row.fileName ?? item.row.id;
       const status = await withTimeout(
@@ -2620,16 +2684,41 @@ async function main() {
         return 'failed' as GuardStatus;
       });
       tally[status] = (tally[status] ?? 0) + 1;
+      return status;
     };
-    await Promise.all(
-      Array.from({ length: concurrency }, async () => {
-        for (;;) {
+    await new Promise<void>((resolve, reject) => {
+      const pump = () => {
+        while (busy < limit && cursor < batch.length) {
           const index = cursor++;
-          if (index >= batch.length) return;
-          await runOne(batch[index], index);
+          busy++;
+          void runOne(batch[index], index)
+            .then((status) => {
+              busy--;
+              finished++;
+              if (status === 'failed') {
+                // Back off: the account is unhappy, so a wider batch would only
+                // turn one timeout into several.
+                if (limit > 1) {
+                  limit--;
+                  console.log(`  concurrency -> ${limit} (backing off after a failure)`);
+                }
+                successStreak = 0;
+              } else {
+                successStreak++;
+                if (successStreak >= 2 && limit < maxConcurrency) {
+                  limit++;
+                  successStreak = 0;
+                  console.log(`  concurrency -> ${limit} (ramping up)`);
+                }
+              }
+              pump();
+            })
+            .catch(reject);
         }
-      }),
-    );
+        if (finished >= batch.length) resolve();
+      };
+      pump();
+    });
   } finally {
     await client.destroy().catch(() => undefined);
     if (uploadClient !== client) {
