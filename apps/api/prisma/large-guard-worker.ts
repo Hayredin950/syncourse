@@ -706,7 +706,11 @@ async function uploadSinkFor(
   }
   const username = (process.env.TELEGRAM_BOT_USERNAME || 'syncourse_bot').trim();
   // Fail before touching a file if the account cannot reach the bot at all.
-  await client.getInputEntity(username);
+  const entity = await client.getInputEntity(username);
+  const botId = Number((entity as { userId?: bigint | number }).userId ?? 0);
+  console.log(
+    `upload staging: @${username}${botId ? ` (id ${botId})` : ''} via account ${id}`,
+  );
   return { client, staging: username, forwardFrom: id, extraTargets: [] };
 }
 
@@ -847,7 +851,21 @@ async function uploadCleaned(
     2,
   );
 
-  const direct = await botForward(sink.forwardFrom, sent.id, vault);
+  let direct = await botForward(sink.forwardFrom, sent.id, vault);
+  if (!direct && typeof sink.staging === 'string') {
+    // The Bot API can lag a moment behind the MTProto send. Report whether the
+    // staged message is actually there before retrying; that separates "the
+    // upload never landed" from "the bot reading it is a different account".
+    await sleep(3000);
+    const seen = await sink.client
+      .getMessages(await entityFor(sink.client, sink.staging), { ids: [sent.id] })
+      .catch(() => []);
+    console.log(
+      `  staged message ${sent.id}: ${seen.length ? 'present' : 'gone'} ` +
+        `(chat ${seen[0]?.chatId ?? '?'})`,
+    );
+    direct = await botForward(sink.forwardFrom, sent.id, vault);
+  }
   if (direct) {
     await dropUnprotected(sink.client, entity, sent.id);
     return direct;
