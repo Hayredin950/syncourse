@@ -24,7 +24,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: vault-group
+  # The dedicated account's auth key can only be connected from one process.
+  group: telegram-user-account
   cancel-in-progress: false
 
 jobs:

@@ -5,10 +5,12 @@ run-name: content-guard-large [${{ inputs.shard || 'bot' }}]
 
 # The content guard's second half: archives the Bot API will not serve (> 20 MB).
 #
-# Logs into MTProto as @syncourse_bot, downloads one archive at a time, runs the
-# same ad-link rules as the API guard, and re-uploads a cleaned copy to the
-# vault when asked. Media passes as `clean` without a download, so the runner's
-# bandwidth goes to the ZIPs that can actually carry an ad.
+# `shard=bot` logs into MTProto as @syncourse_bot. `shard=user` logs in as the
+# dedicated account instead, which may download up to ~4 GB, and stages any
+# upload over 49 MB in its own DM with the bot (the bot's HTTP API forwards
+# that copy into the vault). Each shard holds only its own account's auth key,
+# so the two can run in parallel; Telegram rejects two connections that share
+# one key with AUTH_KEY_DUPLICATED.
 #
 # Public repo → Actions minutes are free. Bandwidth comes from Telegram, not
 # from us. Every finished file is marked in the database, so the next run
@@ -94,9 +96,12 @@ on:
         default: '0'
 
 concurrency:
-  # Telegram limits each account, not each workflow. Two shards on two accounts
-  # may run together; two runs of the same shard queue instead of competing.
-  group: content-guard-large-${{ inputs.shard || 'bot' }}
+  # Telegram allows one connection per auth key: a second one is rejected with
+  # AUTH_KEY_DUPLICATED and takes the first one down with it. The shard input
+  # names the account, so the group is per account, not per shard. The user
+  # shard only holds the dedicated account (the bot is reached over HTTP), and
+  # every other workflow that logs in has to use these same group names.
+  group: ${{ (inputs.shard || 'bot') == 'user' && 'telegram-user-account' || 'telegram-bot-account' }}
   cancel-in-progress: false
 
 permissions:

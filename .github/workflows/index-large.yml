@@ -47,7 +47,9 @@ on:
         default: false
 
 concurrency:
-  group: index-large-files
+  # One connection per auth key: pick the group that matches the account this
+  # run logs in as, so it never overlaps the queue worker on the same session.
+  group: ${{ inputs.user_session && 'telegram-user-account' || 'telegram-bot-account' }}
   cancel-in-progress: false
 
 permissions:

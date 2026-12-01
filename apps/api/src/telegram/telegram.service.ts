@@ -890,6 +890,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // Persisted to Postgres so API restarts (Render free tier) don't lose it.
     const msgDoc = msg.document ?? msg.video ?? msg.audio;
     const fromId = msg.from?.id ?? chatId;
+    // The vault cleaner stages archives over the Bot API ceiling in its own DM
+    // with the bot. Telegram still delivers those updates here, but they are
+    // machinery, not a reader: never cache them or send a join gate back.
+    if (msg.chat.type === 'private' && fromId === automationUserId()) return;
     // The join gate runs before anything else in a private chat: no catalogue,
     // no file and no wizard until the reader is in the channel(s) the owner
     // marked as required. Staff bypass it (they must be able to run the bot).
@@ -8868,6 +8872,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       })),
     };
   }
+}
+
+/**
+ * The dedicated vault/cleaner account (never the owner's main account). The
+ * worker uses its DM with the bot to stage uploads the Bot API must forward.
+ */
+function automationUserId(): number {
+  const raw = (process.env.TELEGRAM_AUTOMATION_USER_ID ?? '8935285901').trim();
+  const id = Number(raw);
+  return Number.isFinite(id) && id !== 0 ? id : 8935285901;
 }
 
 /**

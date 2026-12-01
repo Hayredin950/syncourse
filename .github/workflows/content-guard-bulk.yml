@@ -35,15 +35,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     concurrency:
-      group: content-guard-bulk-${{ matrix.band }}
+      # One runner per bot auth key. Two matrix jobs sharing the session were
+      # the source of the AUTH_KEY_DUPLICATED batch, so bands queue even though
+      # the matrix is large. The group name is shared with the large worker.
+      group: telegram-bot-account
       cancel-in-progress: false
     strategy:
       fail-fast: false
-      # Telegram throttles per account, not per file. Ten simultaneous runners
-      # sharing one bot session collapsed throughput to tens of KB/s and made
-      # 80 MB archives time out. Two bands at a time keeps the shared account
-      # under the limit; the per-band concurrency groups still prevent overlap.
-      max-parallel: 2
+      # A band is one process. Telegram rejects a second connection using the
+      # same auth key, so two bands must never run together even though they
+      # claim disjoint files. The adaptive worker already parallelises inside
+      # one band; this keeps the account within its measured budget.
+      max-parallel: 1
       matrix:
         include:
           - { band: '0-19', min: 0, max: 19 }

@@ -70,9 +70,9 @@ jobs:
       # The hourly `content-guard-large` schedule is best-effort and can be
       # hours late. The small guard runs every ten minutes, so use it as a
       # watchdog: start the bot shard when a >19 MB archive is waiting, and add
-      # the second (dedicated-account) shard when there is a real backlog. Each
-      # shard has its own workflow slot, so they work in parallel without ever
-      # claiming the same file.
+      # the dedicated-account shard when there is a real backlog. Each shard
+      # holds its own account's auth key and claims files atomically, so they
+      # work in parallel without sharing a session or downloading twice.
       - name: Wake the large worker if a big file is waiting
         if: always() && steps.scan.outputs.large_pending != '0' && steps.scan.outputs.large_pending != ''
         env:

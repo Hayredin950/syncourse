@@ -593,6 +593,26 @@ interface StoredRef {
   fileId: string;
 }
 
+/**
+ * How a cleaned archive becomes a vault message.
+ *
+ * Telegram invalidates an auth key used from two connections at once
+ * (`AUTH_KEY_DUPLICATED`), so a runner must never open the bot's MTProto session
+ * while the bot shard is using it. The bot shard stages the upload in an
+ * operator DM; the dedicated account instead stages it in its own DM with the
+ * bot and lets the Bot API forward that copy into the vault. Both paths mint the
+ * same protected `file_id`, but only the bot shard ever owns the bot session.
+ */
+interface UploadSink {
+  client: TelegramClient;
+  /** Unprotected chat the MTProto upload lands in (id, or a bot username). */
+  staging: number | string;
+  /** Chat id the Bot API reads those staged messages from. */
+  forwardFrom: number;
+  /** Additional chats a staged message may be forwarded into. */
+  extraTargets: number[];
+}
+
 function token(): string {
   return process.env.TELEGRAM_BOT_TOKEN || '';
 }
@@ -660,8 +680,41 @@ async function resolveVault(): Promise<number | null> {
   return null;
 }
 
+/** Stage in an operator DM the bot can read, then let the bot forward it. */
+function botUploadSink(client: TelegramClient, vault: number): UploadSink {
+  const staging = adminIds().find((id) => id !== vault) ?? vault;
+  return { client, staging, forwardFrom: staging, extraTargets: adminIds() };
+}
+
+/**
+ * Pick the upload path for this run. The bot shard and the dedicated-account
+ * shard must never share an auth key, so the latter uploads into its own DM
+ * with the bot; the Bot API forward from there is what creates the vault copy.
+ */
+async function uploadSinkFor(
+  client: TelegramClient,
+  vault: number | null,
+  args: Args,
+): Promise<UploadSink> {
+  if (!(args.userSession && hasUserSession()) || vault == null) {
+    return botUploadSink(client, vault ?? adminIds()[0] ?? 0);
+  }
+  const me = (await client.getMe()) as unknown as { id?: bigint | number } | null;
+  const id = Number(me?.id ?? 0);
+  if (!Number.isFinite(id) || id === 0) {
+    throw new Error('could not read the dedicated account id');
+  }
+  const username = (process.env.TELEGRAM_BOT_USERNAME || 'syncourse_bot').trim();
+  // Fail before touching a file if the account cannot reach the bot at all.
+  await client.getInputEntity(username);
+  return { client, staging: username, forwardFrom: id, extraTargets: [] };
+}
+
 /** GramJS needs an access hash; recent dialogs populate its entity cache. */
-async function entityFor(client: TelegramClient, chatId: number) {
+async function entityFor(client: TelegramClient, chatId: number | string) {
+  // A username needs no dialogs: Telegram resolves it by itself. The dedicated
+  // account uses this to reach the bot's DM even before the first upload.
+  if (typeof chatId === 'string') return client.getInputEntity(chatId);
   try {
     await client.getDialogs({ limit: 100 });
   } catch {
@@ -758,7 +811,7 @@ async function botForward(
  * the Bot API is what turns it into the file_id deliveries use.
  */
 async function uploadCleaned(
-  client: TelegramClient,
+  sink: UploadSink,
   vault: number,
   path: string,
   name: string,
@@ -772,16 +825,15 @@ async function uploadCleaned(
   // The vault is a forum with "Restrict saving content" on, so a message
   // *inside* it cannot be forwarded — not even by the bot that sent it. That
   // made every cleaned archive over 49 MB fail with "message has protected
-  // content and can't be forwarded". Stage the upload in an unprotected
-  // operator DM instead, then forward that copy into the vault; the forward is
-  // what mints the Bot API file_id deliveries use.
-  const staging = adminIds().find((id) => id !== vault) ?? vault;
-  const entity = await entityFor(client, staging);
+  // content and can't be forwarded". Stage the upload in an unprotected DM
+  // instead, then forward that copy into the vault; the forward is what mints
+  // the Bot API file_id deliveries use.
+  const entity = await entityFor(sink.client, sink.staging);
   const sent = await withRetry(
     'upload',
     () =>
       withTimeout(
-        client.sendFile(entity, {
+        sink.client.sendFile(entity, {
           file: path,
           forceDocument: true,
           caption: `Syncourse cleaned copy · ${name}`,
@@ -795,37 +847,27 @@ async function uploadCleaned(
     2,
   );
 
-  const direct = await botForward(staging, sent.id, vault);
+  const direct = await botForward(sink.forwardFrom, sent.id, vault);
   if (direct) {
-    await dropUnprotected(client, entity, sent.id);
+    await dropUnprotected(sink.client, entity, sent.id);
     return direct;
-  }
-
-  // Older vaults without protected content allow a same-chat forward; keep
-  // that path working when no operator DM is configured.
-  if (staging !== vault) {
-    const viaVault = await botForward(vault, sent.id);
-    if (viaVault) {
-      await dropUnprotected(client, entity, sent.id);
-      return viaVault;
-    }
   }
 
   // Some chats refuse a forward to themselves; another operator DM is the next
   // best home. The file_id is valid from any chat, so delivery does not care.
-  for (const admin of adminIds()) {
-    if (admin === vault || admin === staging) continue;
-    const ref = await botForward(staging, sent.id, admin);
+  for (const target of sink.extraTargets) {
+    if (target === vault) continue;
+    const ref = await botForward(sink.forwardFrom, sent.id, target);
     if (ref) {
-      await dropUnprotected(client, entity, sent.id);
+      await dropUnprotected(sink.client, entity, sent.id);
       return ref;
     }
   }
 
   // No protected copy exists, so the raw MTProto message is the only copy —
-  // and it is forwardable. Delete it rather than leave a leak in the vault; the
-  // row stays flagged and the next run re-downloads the source.
-  await dropUnprotected(client, entity, sent.id);
+  // and it is forwardable. Delete it rather than leave a leak; the row stays
+  // flagged and the next run re-downloads the source.
+  await dropUnprotected(sink.client, entity, sent.id);
   return null;
 }
 
@@ -1443,7 +1485,7 @@ async function scanDownloaded(
  * same module. Returns the part count, or null when an upload failed.
  */
 async function uploadSplitPack(
-  client: TelegramClient,
+  sink: UploadSink,
   vault: number,
   cleanedPath: string,
   name: string,
@@ -1474,7 +1516,7 @@ async function uploadSplitPack(
       const path = join(work, part);
       const sizeMb = (await stat(path)).size / 1024 / 1024;
       console.log(`↑ ${partName} (${sizeMb.toFixed(0)} MB)`);
-      const ref = await uploadCleaned(client, vault, path, partName);
+      const ref = await uploadCleaned(sink, vault, path, partName);
       if (!ref) return null;
       uploaded.push({ name: partName, sizeMb, ref });
     }
@@ -1541,7 +1583,7 @@ async function uploadSplitPack(
       }
     }
     // The original pack is now represented by its cleaned parts.
-    await dropOldVaultCopy(client, base);
+    await dropOldVaultCopy(sink.client, base);
     return uploaded.length;
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
@@ -1550,7 +1592,7 @@ async function uploadSplitPack(
 
 async function processLink(
   client: TelegramClient,
-  uploadClient: TelegramClient,
+  sink: UploadSink,
   link: LinkRow,
   args: Args,
   vault: number | null,
@@ -1656,7 +1698,7 @@ async function processLink(
         const cleanMb = (await stat(dest)).size / 1024 / 1024;
         if (cleanMb > HARD_MAX_MB) {
           const parts = await uploadSplitPack(
-            uploadClient,
+            sink,
             vault,
             dest,
             name,
@@ -1672,7 +1714,7 @@ async function processLink(
           console.warn(`  clean copy could not be uploaded; queued to retry`);
           return 'failed';
         }
-        const ref = await uploadCleaned(uploadClient, vault, dest, name);
+        const ref = await uploadCleaned(sink, vault, dest, name);
         if (ref) {
           await record(link.id, 'clean', [], ref);
           await dropOldVaultCopy(client, link);
@@ -1694,7 +1736,7 @@ async function processLink(
       const cleanedMb = (await stat(cleanedPath)).size / 1024 / 1024;
       if (cleanedMb > HARD_MAX_MB) {
         const parts = await uploadSplitPack(
-          uploadClient,
+          sink,
           vault,
           cleanedPath,
           name,
@@ -1714,9 +1756,9 @@ async function processLink(
         return 'failed';
       }
 
-      // Upload with the bot even when the download used the dedicated account:
-      // the vault is the operator's DM, which only the bot can post into.
-      const ref = await uploadCleaned(uploadClient, vault, cleanedPath, name);
+      // Upload through the bot's API: the vault only accepts posts from it.
+      // The dedicated account stages in its own DM and the bot forwards that.
+      const ref = await uploadCleaned(sink, vault, cleanedPath, name);
       if (ref) {
         await record(link.id, 'cleaned', residual, ref, {
           reviewNeeded: residual.length > 0,
@@ -1777,7 +1819,7 @@ async function dropOldVaultCopy(client: TelegramClient, link: LinkRow): Promise<
  */
 async function processMedia(
   client: TelegramClient,
-  uploadClient: TelegramClient,
+  sink: UploadSink,
   media: MediaRow,
   args: Args,
   vault: number | null,
@@ -1910,7 +1952,7 @@ async function processMedia(
         console.warn(`  cleaned copy is ${cleanedMb.toFixed(0)} MB, over the delivery ceiling`);
         return 'too-large';
       }
-      const ref = await uploadCleaned(uploadClient, vault, cleanedPath, name);
+      const ref = await uploadCleaned(sink, vault, cleanedPath, name);
       if (ref) {
         await recordMedia(media.id, 'cleaned', residual, ref, {
           reviewNeeded: residual.length > 0,
@@ -2152,7 +2194,7 @@ async function joinSplitZip(args: Args): Promise<void> {
       const path = join(work, part);
       const sizeMb = (await stat(path)).size / 1024 / 1024;
       console.log(`↑ ${name} (${sizeMb.toFixed(0)} MB)`);
-      const ref = await uploadCleaned(client, vault, path, name);
+      const ref = await uploadCleaned(botUploadSink(client, vault), vault, path, name);
       if (!ref) throw new Error(`upload failed for ${name}`);
       // The first N parts update the rows that already exist; any beyond that
       // are created below, so the placeholder is only a shape to type against.
@@ -2380,7 +2422,7 @@ async function renameSplitPacks(args: Args): Promise<void> {
         try {
           const size = await downloadRow(client, row, dest);
           console.log(`↓ ${row.fileName} (${(size / 1024 / 1024).toFixed(0)} MB)`);
-          const ref = await uploadCleaned(client, vault, dest, newName);
+          const ref = await uploadCleaned(botUploadSink(client, vault), vault, dest, newName);
           if (!ref) {
             console.warn(`✗ ${newName}: upload failed, keeping the old copy`);
             continue;
@@ -2637,19 +2679,19 @@ async function main() {
     await releaseBatch(batch);
     return process.exit(1);
   });
-  // The dedicated account can fetch big files but cannot post into the bot's
-  // operator DM, so uploads always go through the bot. When no user session is
-  // in play the same client serves both roles.
-  const uploadClient =
-    args.userSession && hasUserSession()
-      ? await withTimeout(connectBot(), 10 * 60 * 1000, 'connect (upload)').catch(
-          async (err) => {
-            console.error(`${(err as Error).message}; releasing claims and exiting`);
-            await releaseBatch(batch);
-            return process.exit(1);
-          },
-        )
-      : client;
+  // Only one runner may hold the bot's MTProto auth key at a time. A shard on
+  // the dedicated account therefore never connects it: it stages the upload in
+  // its own DM with the bot and lets the Bot API forward that copy into the
+  // vault. The bot shard keeps using an operator DM as before.
+  const sink = await withTimeout(
+    uploadSinkFor(client, vault, args),
+    2 * 60 * 1000,
+    'prepare upload sink',
+  ).catch(async (err) => {
+    console.error(`${(err as Error).message}; releasing claims and exiting`);
+    await releaseBatch(batch);
+    return process.exit(1);
+  });
   const tally: Record<string, number> = {};
   try {
     const maxConcurrency = Math.max(1, Math.min(args.concurrency, batch.length));
@@ -2668,8 +2710,8 @@ async function main() {
       const label = item.row.fileName ?? item.row.id;
       const status = await withTimeout(
         item.kind === 'link'
-          ? processLink(client, uploadClient, item.row, args, vault)
-          : processMedia(client, uploadClient, item.row, args, vault),
+          ? processLink(client, sink, item.row, args, vault)
+          : processMedia(client, sink, item.row, args, vault),
         FILE_BUDGET_MS,
         `file ${label}`,
       ).catch(async (err) => {
@@ -2721,9 +2763,6 @@ async function main() {
     });
   } finally {
     await client.destroy().catch(() => undefined);
-    if (uploadClient !== client) {
-      await uploadClient.destroy().catch(() => undefined);
-    }
   }
 
   console.log(

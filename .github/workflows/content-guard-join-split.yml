@@ -36,7 +36,8 @@ on:
         default: true
 
 concurrency:
-  group: content-guard-join-split
+  # This job logs in as the bot; it must never run beside the queue worker.
+  group: telegram-bot-account
   cancel-in-progress: false
 
 permissions:

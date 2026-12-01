@@ -32,7 +32,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: vault-login-phone
+  # Same account and the same login flow as vault-login.
+  group: telegram-user-account
   cancel-in-progress: true
 
 jobs:
