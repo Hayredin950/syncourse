@@ -16,11 +16,46 @@ export interface Plan {
   isBestValue: boolean;
 }
 
-export const PLANS: Plan[] = [
+/**
+ * The shipped prices. These are the fallback, not the truth: an owner can
+ * change any tier from the dashboard, and the change is stored in `PlanPricing`
+ * (see PricingService). `livePlans` below is what every runtime path reads.
+ *
+ * Names and durations stay code-owned on purpose — they describe what a pass
+ * grants, not what it costs, and letting an edit silently change entitlement
+ * length is how a "price change" would hand out free months.
+ */
+export const DEFAULT_PLANS: Plan[] = [
   { id: '1m', name: '1 Month', durationDays: 30, priceEtb: 149, priceUsd: 1.99, weeklyEtb: 35, isBestValue: false },
   { id: '3m', name: '3 Months', durationDays: 90, priceEtb: 349, priceUsd: 3.99, weeklyEtb: 27, isBestValue: false },
   { id: '6m', name: '6 Months', durationDays: 182, priceEtb: 549, priceUsd: 5.99, weeklyEtb: 21, isBestValue: true },
 ];
+
+/** Kept for tests and callers that want the shipped list, never the live one. */
+export const PLANS = DEFAULT_PLANS;
+
+/**
+ * What the running process actually charges.
+ *
+ * Every pricing path (`planForId`, checkout, proration, activation) reads this
+ * array, so a dashboard save applies to the API, the web and the app at once —
+ * not just to the page that rendered the price. It starts as the defaults and
+ * is replaced by PricingService after the overrides load, which also means a
+ * database hiccup degrades to the last known good prices instead of failing.
+ */
+let livePlans: Plan[] = DEFAULT_PLANS.map((p) => ({ ...p }));
+
+export function plansList(): Plan[] {
+  return livePlans;
+}
+
+export function setPlans(next: Plan[]): void {
+  livePlans = next.length ? next.map((p) => ({ ...p })) : DEFAULT_PLANS.map((p) => ({ ...p }));
+}
+
+export function resetPlans(): void {
+  livePlans = DEFAULT_PLANS.map((p) => ({ ...p }));
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -41,7 +76,7 @@ const PLAN_ALIASES: Record<string, string> = {
 export function planForId(id: string | null | undefined): Plan | undefined {
   if (!id) return undefined;
   const key = PLAN_ALIASES[id] ?? id;
-  return PLANS.find((p) => p.id === key);
+  return livePlans.find((p) => p.id === key);
 }
 
 /** Longest plan wins: a tier can only be replaced by a longer one. */

@@ -14,9 +14,10 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { pdfText } from '../common/pdf-text';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
-import { PLANS, planChange, planForId, premiumExpiresAt } from './plans';
+import { planChange, planForId, plansList, premiumExpiresAt } from './plans';
 import { expirePremium, type PremiumExpiryResult } from './premium-expiry';
 import { TikurPayClient } from './tikurpay.client';
+import { PricingService } from './pricing.service';
 
 /**
  * Kept as a re-export so callers that import plans from the service keep
@@ -33,10 +34,15 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly email: EmailService,
     private readonly tikur: TikurPayClient,
+    private readonly pricing: PricingService,
   ) {}
 
-  plans() {
-    return PLANS;
+  /**
+   * The live price list. Dashboard edits are stored, so the web and the app
+   * both read the same numbers the checkout will charge.
+   */
+  async plans() {
+    return this.pricing.list();
   }
 
   /**
@@ -48,6 +54,7 @@ export class PaymentsService {
    * (with the unused time credited) or refused until the current pass ends.
    */
   async planStatus(userId: string) {
+    await this.pricing.ensureFresh();
     const now = new Date();
     const active = await this.activePlan(userId, now);
     return {
@@ -58,7 +65,7 @@ export class PaymentsService {
             expiresAt: active.periodEnd,
           }
         : null,
-      quotes: PLANS.map((plan) => {
+      quotes: plansList().map((plan) => {
         const change = planChange(active?.planId, active?.periodEnd, plan.id, now);
         return {
           planId: plan.id,
@@ -360,7 +367,8 @@ export class PaymentsService {
    * plan or a different account.
    */
   async tikurCheckout(userId: string, planId: string) {
-    const plan = PLANS.find((p) => p.id === planId);
+    await this.pricing.ensureFresh();
+    const plan = planForId(planId);
     if (!plan) throw new BadRequestException('Unknown plan');
     if (!this.tikur.configured) {
       throw new ServiceUnavailableException(
@@ -839,7 +847,7 @@ export class PaymentsService {
       take: 50,
     });
     return rows.map((s) => {
-      const plan = PLANS.find((p) => p.id === s.planName);
+      const plan = planForId(s.planName);
       return {
         id: s.id,
         planName: plan?.name ?? s.planName,
@@ -865,7 +873,7 @@ export class PaymentsService {
     });
     if (!sub) throw new NotFoundException('Receipt not found');
 
-    const plan = PLANS.find((p) => p.id === sub.planName);
+    const plan = planForId(sub.planName);
     const pdf = await PDFDocument.create();
     const page = pdf.addPage([595, 842]);
     const { width, height } = page.getSize();
@@ -1048,7 +1056,11 @@ export class PaymentsService {
       currency?: string | null;
     },
   ): Promise<boolean> {
-    const plan = PLANS.find((p) => p.id === sub.planName);
+    // A payment can settle on a container that never served the plans page.
+    // Load the overrides before computing the grant so the notification and
+    // the receipt name the tier the reader actually bought.
+    await this.pricing.ensureFresh();
+    const plan = planForId(sub.planName);
     const now = new Date();
 
     const activated = await this.prisma.$transaction(async (tx) => {

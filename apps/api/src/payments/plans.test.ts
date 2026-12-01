@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PLANS, planChange, planForId, premiumExpiresAt } from './plans';
+import { DEFAULT_PLANS, PLANS, planChange, planForId, premiumExpiresAt, resetPlans, setPlans } from './plans';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-11-18T12:00:00.000Z');
@@ -73,4 +73,21 @@ test('stacked time beyond one plan is carried over, not thrown away', () => {
   assert.equal(change.creditEtb, 149);
   // 90 days of the new plan plus the 15 extra days already paid for.
   assert.equal(change.targetExpiry.toISOString(), daysFrom(NOW, 105).toISOString());
+});
+
+test('a dashboard price change reaches every pricing path', () => {
+  // The banner price is not just a display value: checkout, receipts and
+  // proration all resolve the tier through planForId. Proving the override is
+  // visible there is what makes "applies everywhere" true.
+  setPlans(DEFAULT_PLANS.map((p) => (p.id === '1m' ? { ...p, priceEtb: 199 } : { ...p })));
+  try {
+    assert.equal(planForId('1m')?.priceEtb, 199);
+    const change = planChange('1m', daysFrom(NOW, 30), '3m', NOW);
+    assert.equal(change.kind, 'upgrade');
+    if (change.kind === 'upgrade') assert.equal(change.creditEtb, 199);
+    assert.equal(planForId('3m')?.priceEtb, 349);
+  } finally {
+    resetPlans();
+  }
+  assert.equal(planForId('1m')?.priceEtb, 149);
 });

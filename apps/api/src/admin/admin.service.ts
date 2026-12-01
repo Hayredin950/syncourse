@@ -12,7 +12,8 @@ import { parseChatRef, TelegramService } from '../telegram/telegram.service';
 import { ContentGuardService } from '../telegram/content-guard.service';
 import { PipelineService } from '../pipeline/pipeline.service';
 import { SupportService, type SupportSettingsInput } from '../support/support.service';
-import { PLANS, premiumExpiresAt } from '../payments/plans';
+import { planForId, plansList, premiumExpiresAt } from '../payments/plans';
+import { PricingService } from '../payments/pricing.service';
 import { HAS_BYTES_WHERE } from '../common/file-rules';
 import { bumpVersion, legalTitle } from '../legal/legal.constants';
 import { matchRows } from '../common/match-rows';
@@ -195,6 +196,7 @@ export class AdminService {
     private readonly guard: ContentGuardService,
     private readonly support: SupportService,
     private readonly pipeline: PipelineService,
+    private readonly pricing: PricingService,
   ) {}
 
   /**
@@ -1117,6 +1119,33 @@ export class AdminService {
     }));
   }
 
+  // --- Premium pricing ---
+
+  /** The current price of every tier plus its shipped default. */
+  async planPricing(userId: string) {
+    await this.assertStaff(userId);
+    return this.pricing.overview();
+  }
+
+  /**
+   * Change what a tier costs. This writes the override the checkout reads, so
+   * the new price applies to the API, the web and the app — not just to the
+   * admin page that saved it.
+   */
+  async updatePlanPricing(
+    userId: string,
+    planId: string,
+    patch: { priceEtb?: number; priceUsd?: number; weeklyEtb?: number; isBestValue?: boolean },
+  ) {
+    await this.assertStaff(userId);
+    return this.pricing.update(userId, planId, patch);
+  }
+
+  async resetPlanPricing(userId: string, planId: string) {
+    await this.assertStaff(userId);
+    return this.pricing.reset(userId, planId);
+  }
+
   /** Approve/reject a payment. Approving also upgrades the user to premium. */
   async reviewPayment(userId: string, subscriptionId: string, status: 'approved' | 'rejected') {
     await this.assertStaff(userId);
@@ -1140,7 +1169,7 @@ export class AdminService {
     // used `1_month`/`3_months`/`6_months`, which never matched, so every plan
     // granted 30 days. Remaining time is preserved (stacked), as in
     // PaymentsService.activate — resetting it silently stole paid days.
-    const plan = PLANS.find((p) => p.id === sub.planName);
+    const plan = planForId(sub.planName);
     const now = new Date();
     const expiresAt = premiumExpiresAt(sub.user.planExpiresAt, sub.planName, now);
 
@@ -1215,7 +1244,7 @@ export class AdminService {
     input: { planName: string; maxUses?: number; expiresAt?: string | null; code?: string },
   ) {
     await this.assertStaff(userId);
-    if (!PLANS.some((p) => p.id === input.planName)) {
+    if (!plansList().some((p) => p.id === input.planName)) {
       throw new BadRequestException('Pick a real plan (1m, 3m or 6m).');
     }
     const maxUses = Math.max(1, Math.min(1000, Math.trunc(input.maxUses ?? 1)));

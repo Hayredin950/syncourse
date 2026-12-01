@@ -503,6 +503,30 @@ class BatchApplyDto {
   courseIds: string[];
 }
 
+class AdminPlanPricingDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(1_000_000)
+  priceEtb?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100_000)
+  priceUsd?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  weeklyEtb?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isBestValue?: boolean;
+}
+
 @Controller('admin')
 @UseInterceptors(AdminAuditInterceptor)
 export class AdminController {
@@ -662,6 +686,27 @@ export class AdminController {
     @Body() dto: AdminPaymentActionDto,
   ) {
     return this.admin.reviewPayment(user.id, id, dto.status);
+  }
+
+  // --- Premium pricing ---
+
+  @Get('plan-pricing')
+  planPricing(@CurrentUser() user: AuthUser) {
+    return this.admin.planPricing(user.id);
+  }
+
+  @Patch('plan-pricing/:planId')
+  updatePlanPricing(
+    @CurrentUser() user: AuthUser,
+    @Param('planId') planId: string,
+    @Body() dto: AdminPlanPricingDto,
+  ) {
+    return this.admin.updatePlanPricing(user.id, planId, dto);
+  }
+
+  @Post('plan-pricing/:planId/reset')
+  resetPlanPricing(@CurrentUser() user: AuthUser, @Param('planId') planId: string) {
+    return this.admin.resetPlanPricing(user.id, planId);
   }
 
   // --- Gift passes ---

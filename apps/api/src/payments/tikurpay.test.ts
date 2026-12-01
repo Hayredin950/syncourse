@@ -200,6 +200,10 @@ class FakeDb {
     },
   };
 
+  notification = {
+    create: async ({ data }: { data: unknown }) => ({ id: 'n1', ...(data as object) }),
+  };
+
   paymentReference = {
     findFirst: async ({ where }: { where: { reference: { in: string[] }; NOT?: { subscriptionId: string } } }) => {
       const wanted = where.reference.in.map((r) => r.toLowerCase());
@@ -309,6 +313,7 @@ function setup() {
     db as unknown as PrismaService,
     email as unknown as EmailService,
     tikur as unknown as TikurPayClient,
+    { ensureFresh: async () => undefined, list: async () => [] } as never,
   );
   return { db, tikur, service };
 }

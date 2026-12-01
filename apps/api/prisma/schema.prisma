@@ -967,6 +967,22 @@ model AppVersion {
   releasedAt  DateTime @default(now())
 }
 
+/// Overrides for the premium price list.
+///
+/// Only prices live here; the plan id, name and duration stay in code so an
+/// edit can never change what a pass actually grants. A missing row means
+/// "charge the shipped default", so this table starts empty and deleting a
+/// row is a valid reset.
+model PlanPricing {
+  planId      String   @id
+  priceEtb    Int
+  priceUsd    Float
+  weeklyEtb   Int
+  isBestValue Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+  updatedBy   String?
+}
+
 // ---------------------------------------------------------------
 // Telegram bot — group topic → course file serving
 // ---------------------------------------------------------------

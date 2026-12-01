@@ -114,6 +114,7 @@ function setup() {
     db as unknown as PrismaService,
     email as unknown as EmailService,
     { configured: false } as never,
+    { ensureFresh: async () => undefined, list: async () => [] } as never,
   );
   return { db, service, receipts };
 }

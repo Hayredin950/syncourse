@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BadgeCheck, CheckCheck, CreditCard, Search } from "lucide-react";
-import { get, patch } from "@/lib/api";
+import { BadgeCheck, CheckCheck, CreditCard, RotateCcw, Search } from "lucide-react";
+import { get, patch, post } from "@/lib/api";
 import type { AdminPaymentRow } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 import { moneyByCurrency, relativeTime } from "@/lib/metrics";
@@ -11,6 +11,29 @@ import { useAdminToast } from "@/components/admin/AdminToast";
 import AdminEmpty from "@/components/admin/AdminEmpty";
 import ConfirmButton from "@/components/admin/ConfirmButton";
 import Pagination, { clampPage } from "@/components/admin/Pagination";
+
+
+type PlanPrice = {
+  id: string;
+  name: string;
+  durationDays: number;
+  priceEtb: number;
+  priceUsd: number;
+  weeklyEtb: number;
+  isBestValue: boolean;
+  defaultPriceEtb: number;
+  defaultPriceUsd: number;
+  defaultWeeklyEtb: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+};
+
+type PlanDraft = {
+  priceEtb: string;
+  priceUsd: string;
+  weeklyEtb: string;
+  isBestValue: boolean;
+};
 
 export default function AdminPayments() {
   const toast = useAdminToast();
@@ -21,6 +44,72 @@ export default function AdminPayments() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(25);
+  const [pricing, setPricing] = useState<PlanPrice[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, PlanDraft>>({});
+  const [pricingBusy, setPricingBusy] = useState<string | null>(null);
+  const [pricingError, setPricingError] = useState("");
+
+  const applyPricing = (rows: PlanPrice[]) => {
+    setPricing(rows);
+    setDrafts(
+      Object.fromEntries(
+        rows.map((row) => [
+          row.id,
+          {
+            priceEtb: String(row.priceEtb),
+            priceUsd: String(row.priceUsd),
+            weeklyEtb: String(row.weeklyEtb),
+            isBestValue: row.isBestValue,
+          },
+        ]),
+      ),
+    );
+  };
+
+  useEffect(() => {
+    get<{ plans: PlanPrice[] }>("/admin/plan-pricing")
+      .then((res) => applyPricing(res.plans))
+      .catch((e) => setPricingError(e instanceof Error ? e.message : "Could not load prices"));
+  }, []);
+
+  const savePrice = async (row: PlanPrice) => {
+    const draft = drafts[row.id];
+    if (!draft) return;
+    setPricingBusy(row.id);
+    setPricingError("");
+    try {
+      const res = await patch<{ plans: PlanPrice[] }>(`/admin/plan-pricing/${row.id}`, {
+        priceEtb: Number(draft.priceEtb),
+        priceUsd: Number(draft.priceUsd),
+        weeklyEtb: Number(draft.weeklyEtb),
+        isBestValue: draft.isBestValue,
+      });
+      applyPricing(res.plans);
+      toast.success(`${row.name} now costs ${Number(draft.priceEtb).toLocaleString("en-US")} ETB — live everywhere.`);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Could not save the price";
+      setPricingError(message);
+      toast.error(message);
+    } finally {
+      setPricingBusy(null);
+    }
+  };
+
+  const resetPrice = async (row: PlanPrice) => {
+    setPricingBusy(row.id);
+    setPricingError("");
+    try {
+      const res = await post<{ plans: PlanPrice[] }>(`/admin/plan-pricing/${row.id}/reset`);
+      applyPricing(res.plans);
+      toast.info(`${row.name} is back to the default price.`);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Could not reset the price";
+      setPricingError(message);
+      toast.error(message);
+    } finally {
+      setPricingBusy(null);
+    }
+  };
 
   useEffect(() => {
     get<AdminPaymentRow[]>("/admin/payments")
@@ -82,6 +171,112 @@ export default function AdminPayments() {
               : `${counts.pending} awaiting confirmation. Approving upgrades the account to Premium automatically.`}
           </p>
         </div>
+      </div>
+
+      <div className="admin-section-head" style={{ marginTop: 4 }}>
+        <h2>Premium pricing</h2>
+        <span className="admin-section-head__hint">
+          What every member is charged. Saving applies to the web, the app and the checkout at once — no deploy.
+        </span>
+      </div>
+      <div className="admin-card" style={{ padding: 16, marginBottom: 18 }}>
+        {pricingError && (
+          <p className="admin-dim" style={{ marginTop: 0, color: "var(--destructive, #d9534f)" }} role="alert">
+            {pricingError}
+          </p>
+        )}
+        {pricing.length === 0 && !pricingError && <span className="admin-skeleton" style={{ height: 90, display: "block" }} />}
+        <div className="admin-grid" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))" }}>
+          {pricing.map((row) => {
+            const draft = drafts[row.id];
+            if (!draft) return null;
+            const changed =
+              row.priceEtb !== row.defaultPriceEtb ||
+              row.priceUsd !== row.defaultPriceUsd ||
+              row.weeklyEtb !== row.defaultWeeklyEtb;
+            const busy = pricingBusy === row.id;
+            return (
+              <div key={row.id} className="admin-card admin-card--flush" style={{ padding: 14 }}>
+                <div className="admin-inline" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                  <strong>{row.name}</strong>
+                  <span className="admin-dim">{row.durationDays} days</span>
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label" htmlFor={`etb-${row.id}`}>
+                    Price (ETB)
+                  </label>
+                  <input
+                    id={`etb-${row.id}`}
+                    className="admin-input"
+                    type="number"
+                    min={1}
+                    value={draft.priceEtb}
+                    onChange={(e) => setDrafts((d) => ({ ...d, [row.id]: { ...draft, priceEtb: e.target.value } }))}
+                  />
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label" htmlFor={`usd-${row.id}`}>
+                    Price (USD)
+                  </label>
+                  <input
+                    id={`usd-${row.id}`}
+                    className="admin-input"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={draft.priceUsd}
+                    onChange={(e) => setDrafts((d) => ({ ...d, [row.id]: { ...draft, priceUsd: e.target.value } }))}
+                  />
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label" htmlFor={`weekly-${row.id}`}>
+                    Works out to (ETB / week)
+                  </label>
+                  <input
+                    id={`weekly-${row.id}`}
+                    className="admin-input"
+                    type="number"
+                    min={0}
+                    value={draft.weeklyEtb}
+                    onChange={(e) => setDrafts((d) => ({ ...d, [row.id]: { ...draft, weeklyEtb: e.target.value } }))}
+                  />
+                </div>
+                <label className="admin-inline" style={{ gap: 8, margin: "6px 0 10px", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={draft.isBestValue}
+                    onChange={(e) =>
+                      setDrafts((d) => ({
+                        ...d,
+                        [row.id]: { ...draft, isBestValue: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>Show “best value” badge</span>
+                </label>
+                <div className="admin-inline" style={{ justifyContent: "space-between", gap: 8 }}>
+                  <button type="button" className="admin-btn admin-btn--primary admin-btn--sm" disabled={busy} onClick={() => savePrice(row)}>
+                    {busy ? "Saving…" : "Save price"}
+                  </button>
+                  {changed && (
+                    <button type="button" className="admin-btn admin-btn--ghost admin-btn--sm" disabled={busy} onClick={() => resetPrice(row)}>
+                      <RotateCcw size={12} /> Default
+                    </button>
+                  )}
+                </div>
+                <p className="admin-dim" style={{ margin: "8px 0 0", fontSize: 11 }}>
+                  {changed ? "Changed from " : "Default "}
+                  {row.defaultPriceEtb.toLocaleString("en-US")} ETB
+                  {row.updatedAt ? ` · saved ${relativeTime(row.updatedAt)}` : ""}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+        <p className="admin-section-head__hint" style={{ margin: "12px 0 0", maxWidth: 760, lineHeight: 1.6 }}>
+          Plan names and lengths are fixed. Only prices and the badge change here. A new price is used for the next
+          checkout; existing passes keep the period they already paid for.
+        </p>
       </div>
 
       <div className="admin-minitiles" style={{ marginBottom: 14 }}>
