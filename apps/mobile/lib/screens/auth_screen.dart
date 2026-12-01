@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
@@ -23,6 +26,10 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _resendBusy = false;
   bool _googleBusy = false;
   bool? _googleEnabled;
+  /// The Web client id the native account picker must ask Google for.
+  String? _googleClientId;
+  /// `GoogleSignIn.initialize` is once per process, not per tap.
+  bool _googleReady = false;
   bool _githubBusy = false;
   bool? _githubEnabled;
 
@@ -40,8 +47,13 @@ class _AuthScreenState extends State<AuthScreen> {
       final providers = await Api.authProviders();
       if (mounted) {
         setState(() {
-          _googleEnabled = providers['google'] == true;
           _githubEnabled = providers['github'] == true;
+          final id = providers['googleClientId'];
+          _googleClientId = id is String && id.trim().isNotEmpty ? id.trim() : null;
+          // Native Android sign-in only needs the Web client id; the browser
+          // flow needs the client secret too.
+          _googleEnabled =
+              providers['google'] == true || (_googleClientId != null && Platform.isAndroid);
         });
       }
     } catch (_) {
@@ -49,32 +61,81 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  /// Google, the native way: Android's account picker hands us an ID token and
+  /// no browser is opened at all. If this build is not registered with Google
+  /// yet (the Android OAuth client needs the release signing SHA-1), fall back
+  /// to the secure browser flow so sign-in still works.
   Future<void> _startGoogle() async {
+    final clientId = _googleClientId;
+    if (Platform.isAndroid && clientId != null && await _nativeGoogle(clientId)) {
+      return;
+    }
+    await _openOauth('google', 'Google', google: true);
+  }
+
+  Future<bool> _nativeGoogle(String clientId) async {
     setState(() => _googleBusy = true);
-    final redirect = Uri.encodeComponent('syncourse://auth');
-    final url = '$apiBase/api/auth/google?redirect=$redirect';
-    final opened =
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-    if (!mounted) return;
-    setState(() => _googleBusy = false);
-    if (!opened) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the browser for Google')),
+    try {
+      final signIn = GoogleSignIn.instance;
+      if (!_googleReady) {
+        await signIn.initialize(serverClientId: clientId);
+        _googleReady = true;
+      }
+      final account = await signIn.authenticate();
+      final idToken = account.authentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw StateError('Google returned no ID token');
+      }
+      await Api.googleIdToken(idToken);
+      if (!mounted) return true;
+      // Capture the messenger before the route closes: after pop this widget's
+      // context is being torn down and looking it up again is not safe.
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Welcome back!')),
       );
+      return true;
+    } on GoogleSignInException catch (e) {
+      // Closing the account sheet is not a failure and must not bounce the
+      // reader into a browser window.
+      if (e.code == GoogleSignInExceptionCode.canceled) return true;
+      return false;
+    } catch (_) {
+      return false;
+    } finally {
+      if (mounted) setState(() => _googleBusy = false);
     }
   }
 
-  Future<void> _startGithub() async {
-    setState(() => _githubBusy = true);
+  /// GitHub has no native SDK and refuses to run OAuth inside an embedded
+  /// WebView. The closest thing to staying in the app is a Chrome Custom Tab
+  /// (Android) / Safari sheet (iOS), which returns through `syncourse://auth`
+  /// automatically. Google uses the same path only as a fallback.
+  Future<void> _startGithub() => _openOauth('github', 'GitHub');
+
+  Future<void> _openOauth(String provider, String label, {bool google = false}) async {
+    final setBusy = google
+        ? (bool value) => setState(() => _googleBusy = value)
+        : (bool value) => setState(() => _githubBusy = value);
+    setBusy(true);
     final redirect = Uri.encodeComponent('syncourse://auth');
-    final url = '$apiBase/api/auth/github?redirect=$redirect';
-    final opened =
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    final url = '$apiBase/api/auth/$provider?redirect=$redirect';
+    var opened = false;
+    try {
+      opened = await launchUrl(Uri.parse(url), mode: LaunchMode.inAppBrowserView);
+      // A device without a Custom Tabs provider still needs a way in.
+      if (!opened) {
+        opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      }
+    } catch (_) {
+      opened = false;
+    }
     if (!mounted) return;
-    setState(() => _githubBusy = false);
+    setBusy(false);
     if (!opened) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the browser for GitHub')),
+        SnackBar(content: Text('Could not open the browser for $label')),
       );
     }
   }

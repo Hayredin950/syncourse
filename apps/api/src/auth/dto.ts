@@ -82,6 +82,13 @@ export class GoogleExchangeDto {
   redirectUri?: string;
 }
 
+/** The OpenID Connect ID token returned by the native Android account picker. */
+export class GoogleIdTokenDto {
+  @IsString()
+  @MaxLength(4096)
+  idToken: string;
+}
+
 export class GithubExchangeDto {
   @IsString()
   code: string;

@@ -117,6 +117,12 @@ class Api {
     return data['requiresVerification'] == true;
   }
 
+  /// Native Google sign-in: trade the account picker's ID token for a session.
+  static Future<void> googleIdToken(String idToken) async {
+    final data = await post('/auth/google/id-token', {'idToken': idToken});
+    await setToken(data['accessToken'] as String);
+  }
+
   static Future<void> logout() => setToken(null);
 
   /// Upload a picked image as a data URL and return the hosted URL. The web

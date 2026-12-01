@@ -15,6 +15,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { RegisterDto } from './dto';
+import { googleProfileFromClaims, type GoogleIdClaims } from './google-id-token';
 
 interface GoogleProfile {
   sub: string;
@@ -86,6 +87,9 @@ export class AuthService {
     return {
       google: Boolean(this.googleClientId && this.googleClientSecret),
       github: Boolean(this.githubClientId && this.githubClientSecret),
+      // Public by design: the Android app needs it as `serverClientId` for the
+      // native account picker. It is already embedded in every web sign-in URL.
+      googleClientId: this.googleClientId || null,
     };
   }
 
@@ -124,6 +128,33 @@ export class AuthService {
   /** Exchange a Google auth code and return the auth payload directly (mobile flow). */
   async googleExchange(code: string, redirectUri: string) {
     const profile = await this.exchangeGoogleCode(code, redirectUri || this.googleRedirectUri);
+    const auth = await this.upsertGoogleUser(profile);
+    const token = this.signToken(auth.user, auth.sessionId);
+    return { accessToken: token, user: auth.user };
+  }
+
+  /**
+   * Native Google sign-in: the Android account picker returns an ID token and
+   * the browser is never opened. Google's tokeninfo endpoint checks the
+   * signature and expiry; the audience must be this app's Web client id.
+   */
+  async googleIdToken(idToken: string) {
+    if (!this.googleClientId) {
+      throw new BadRequestException('Google sign-in is not configured');
+    }
+    let claims: GoogleIdClaims;
+    try {
+      const res = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+        { signal: AbortSignal.timeout(5000) },
+      );
+      if (!res.ok) throw new Error('rejected');
+      claims = (await res.json()) as GoogleIdClaims;
+    } catch {
+      throw new UnauthorizedException('Google rejected the sign-in token');
+    }
+    const profile = googleProfileFromClaims(claims, this.googleClientId);
+    if (!profile) throw new UnauthorizedException('Google rejected the sign-in token');
     const auth = await this.upsertGoogleUser(profile);
     const token = this.signToken(auth.user, auth.sessionId);
     return { accessToken: token, user: auth.user };

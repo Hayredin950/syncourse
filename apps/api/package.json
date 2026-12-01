@@ -49,7 +49,8 @@
     "test:qr": "tsx --test src/cloudinary/image-sanitizer.test.ts",
     "test:file-rules": "tsx --test src/common/file-rules.test.ts",
     "test:new-content": "tsx --test src/common/new-content.test.ts",
-    "test:bot-links": "tsx --test src/common/bot-links.test.ts"
+    "test:bot-links": "tsx --test src/common/bot-links.test.ts",
+    "test:google-id": "tsx --test src/auth/google-id-token.test.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

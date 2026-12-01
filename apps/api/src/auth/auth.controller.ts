@@ -13,6 +13,7 @@ import { AuthService } from './auth.service';
 import {
   GithubExchangeDto,
   GoogleExchangeDto,
+  GoogleIdTokenDto,
   LinkTelegramDto,
   LoginDto,
   RegisterDto,
@@ -186,6 +187,18 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   googleExchange(@Body() dto: GoogleExchangeDto) {
     return this.auth.googleExchange(dto.code, dto.redirectUri ?? '');
+  }
+
+  /**
+   * Native Google sign-in: the Android account picker returns an ID token, so
+   * the app never opens a browser. The token is verified before it is trusted.
+   */
+  @Public()
+  @Throttle(LIMIT_LOGIN)
+  @Post('google/id-token')
+  @HttpCode(HttpStatus.OK)
+  googleIdToken(@Body() dto: GoogleIdTokenDto) {
+    return this.auth.googleIdToken(dto.idToken);
   }
 
   /** Step 1 (web + app): bounce the browser to GitHub's consent screen. */
