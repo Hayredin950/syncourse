@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  # The dedicated account's auth key can only be connected from one process.
-  group: telegram-user-account
+  # Only one MTProto connection may exist at a time, whichever account it uses.
+  group: telegram-mtproto
   cancel-in-progress: false
 
 jobs:

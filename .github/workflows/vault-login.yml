@@ -18,7 +18,7 @@ permissions:
 concurrency:
   # Logging in replaces the dedicated account's auth key, so nothing else may
   # be connected with the old one at the same time.
-  group: telegram-user-account
+  group: telegram-mtproto
   cancel-in-progress: true
 
 jobs:

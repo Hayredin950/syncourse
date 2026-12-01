@@ -47,9 +47,8 @@ on:
         default: false
 
 concurrency:
-  # One connection per auth key: pick the group that matches the account this
-  # run logs in as, so it never overlaps the queue worker on the same session.
-  group: ${{ inputs.user_session && 'telegram-user-account' || 'telegram-bot-account' }}
+  # Only one MTProto connection may exist at a time, whichever account it uses.
+  group: telegram-mtproto
   cancel-in-progress: false
 
 permissions:

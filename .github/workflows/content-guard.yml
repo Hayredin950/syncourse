@@ -44,6 +44,7 @@ jobs:
           # long-running job. A failed pass is reported but must not hide the
           # large-worker wake-up below.
           large=0
+          user=0
           ok=1
           for pass in 1 2 3 4; do
             if ! body=$(curl -sS --max-time 90 -X POST "$API_URL/api/telegram/guard/scan/cron" \
@@ -60,8 +61,11 @@ jobs:
             # Read the max across passes; a later pass may settle one.
             n=$(printf '%s' "$body" | jq -r '.largePending // 0' 2>/dev/null || echo 0)
             if [ "$n" -gt "$large" ] 2>/dev/null; then large=$n; fi
+            u=$(printf '%s' "$body" | jq -r '.largeUserPending // 0' 2>/dev/null || echo 0)
+            if [ "$u" -gt "$user" ] 2>/dev/null; then user=$u; fi
           done
           echo "large_pending=$large" >> "$GITHUB_OUTPUT"
+          echo "large_user_pending=$user" >> "$GITHUB_OUTPUT"
           if [ "$ok" -eq 0 ]; then
             echo "::warning::one or more guard passes failed; the large-worker check still ran"
             exit 1
@@ -69,37 +73,40 @@ jobs:
 
       # The hourly `content-guard-large` schedule is best-effort and can be
       # hours late. The small guard runs every ten minutes, so use it as a
-      # watchdog: start the bot shard when a >19 MB archive is waiting, and add
-      # the dedicated-account shard when there is a real backlog. Each shard
-      # holds its own account's auth key and claims files atomically, so they
-      # work in parallel without sharing a session or downloading twice.
+      # watchdog. Both shards hold the same repository-wide MTProto slot, so
+      # start exactly one: the dedicated-account shard when a file above the
+      # bot's ceiling is waiting (only it can fetch those), otherwise the bot
+      # shard. Claims keep the work disjoint across runs either way.
       - name: Wake the large worker if a big file is waiting
         if: always() && steps.scan.outputs.large_pending != '0' && steps.scan.outputs.large_pending != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           LARGE_PENDING: ${{ steps.scan.outputs.large_pending }}
+          USER_PENDING: ${{ steps.scan.outputs.large_user_pending || '0' }}
         run: |
           set -euo pipefail
-          echo "largePending=$LARGE_PENDING"
+          echo "largePending=$LARGE_PENDING userPending=$USER_PENDING"
           runs=$(gh run list --workflow=content-guard-large.yml --limit 30 \
             --json status,name --jq '[.[] | select(.status == "queued" or .status == "in_progress")]')
           active_bot=$(printf '%s' "$runs" | jq '[.[] | select(.name | contains("[bot]"))] | length')
           active_user=$(printf '%s' "$runs" | jq '[.[] | select(.name | contains("[user]"))] | length')
-          # Untagged runs are the old workflow version; treat them as the bot
-          # shard so a deployment transition cannot start a duplicate.
+          # Untagged runs are the old workflow version; treat them as active so
+          # a deployment transition cannot start a duplicate.
           untagged=$(printf '%s' "$runs" | jq '[.[] | select(.name | contains("[") | not)] | length')
-          if [ "$active_bot" -gt 0 ] || [ "$untagged" -gt 0 ]; then
-            echo "bot shard already active; leaving it alone"
+          if [ "$USER_PENDING" -gt 0 ] 2>/dev/null; then
+            if [ "$active_user" -gt 0 ]; then
+              echo "user shard already active; leaving it alone"
+            else
+              gh workflow run content-guard-large.yml \
+                -f limit=24 -f min_mb=19 -f max_mb=3900 -f clean=true \
+                -f shard=user -f user_session=true
+              echo "dispatched content-guard-large [user] for $USER_PENDING file(s) above 1900 MB"
+            fi
+          elif [ "$active_bot" -gt 0 ] || [ "$active_user" -gt 0 ] || [ "$untagged" -gt 0 ]; then
+            echo "large worker already active; leaving it alone"
           else
             gh workflow run content-guard-large.yml \
               -f limit=24 -f min_mb=19 -f max_mb=1900 -f clean=true -f shard=bot
             echo "dispatched content-guard-large [bot]"
-          fi
-          # A second shard only pays for itself when the queue is deep. Keep the
-          # dedicated account out of the way for a single fresh upload.
-          if [ "$LARGE_PENDING" -gt 24 ] 2>/dev/null && [ "$active_user" -eq 0 ]; then
-            gh workflow run content-guard-large.yml \
-              -f limit=24 -f min_mb=19 -f max_mb=1900 -f clean=true -f shard=user
-            echo "dispatched content-guard-large [user]"
           fi

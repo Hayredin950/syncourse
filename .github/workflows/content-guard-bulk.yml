@@ -35,10 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     concurrency:
-      # One runner per bot auth key. Two matrix jobs sharing the session were
-      # the source of the AUTH_KEY_DUPLICATED batch, so bands queue even though
-      # the matrix is large. The group name is shared with the large worker.
-      group: telegram-bot-account
+      # One MTProto connection at a time across the whole repository; a second
+      # connection on the same auth key fails with AUTH_KEY_DUPLICATED.
+      group: telegram-mtproto
       cancel-in-progress: false
     strategy:
       fail-fast: false

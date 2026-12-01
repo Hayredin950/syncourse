@@ -61,6 +61,8 @@ export interface GuardRunResult {
   vaultConfigured: boolean;
   /** Archives at/above the Bot API ceiling still waiting for the MTProto worker. */
   largePending: number;
+  /** Waiting archives only the dedicated account can fetch (> 1900 MB). */
+  largeUserPending: number;
   results: {
     kind: 'course' | 'resource';
     id: string;
@@ -1197,6 +1199,19 @@ export class ContentGuardService {
     ]);
     const largePending = largeLinks + largeMedia;
 
+    // Above the bot's 1900 MB ceiling only the dedicated account can fetch the
+    // file. Count those separately so the watchdog starts the right shard
+    // instead of waking the bot worker forever on a file it cannot open.
+    const userWhere = {
+      fileSizeMb: { gt: 1900, lte: 4000 },
+      OR: pendingWhere.OR,
+    };
+    const [largeUserLinks, largeUserMedia] = await Promise.all([
+      this.prisma.telegramCourseLink.count({ where: userWhere }),
+      this.prisma.resourceMedia.count({ where: userWhere }),
+    ]);
+    const largeUserPending = largeUserLinks + largeUserMedia;
+
     return {
       vaulted,
       scanned,
@@ -1206,6 +1221,7 @@ export class ContentGuardService {
       skipped: Math.max(0, limit - links.length - media.length),
       vaultConfigured,
       largePending,
+      largeUserPending,
       results,
     };
   }

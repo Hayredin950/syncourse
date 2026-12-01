@@ -687,31 +687,21 @@ function botUploadSink(client: TelegramClient, vault: number): UploadSink {
 }
 
 /**
- * Pick the upload path for this run. The bot shard and the dedicated-account
- * shard must never share an auth key, so the latter uploads into its own DM
- * with the bot; the Bot API forward from there is what creates the vault copy.
+ * Pick the upload path for this run. The vault only accepts posts from the bot,
+ * so even a run that downloads with the dedicated account connects a separate
+ * bot client for the upload. Workflow concurrency guarantees no other runner is
+ * using that bot auth key at the same time.
  */
-async function uploadSinkFor(
+function uploadSinkFor(
   client: TelegramClient,
+  uploadClient: TelegramClient,
   vault: number | null,
   args: Args,
-): Promise<UploadSink> {
+): UploadSink {
   if (!(args.userSession && hasUserSession()) || vault == null) {
     return botUploadSink(client, vault ?? adminIds()[0] ?? 0);
   }
-  const me = (await client.getMe()) as unknown as { id?: bigint | number } | null;
-  const id = Number(me?.id ?? 0);
-  if (!Number.isFinite(id) || id === 0) {
-    throw new Error('could not read the dedicated account id');
-  }
-  const username = (process.env.TELEGRAM_BOT_USERNAME || 'syncourse_bot').trim();
-  // Fail before touching a file if the account cannot reach the bot at all.
-  const entity = await client.getInputEntity(username);
-  const botId = Number((entity as { userId?: bigint | number }).userId ?? 0);
-  console.log(
-    `upload staging: @${username}${botId ? ` (id ${botId})` : ''} via account ${id}`,
-  );
-  return { client, staging: username, forwardFrom: id, extraTargets: [] };
+  return botUploadSink(uploadClient, vault);
 }
 
 /** GramJS needs an access hash; recent dialogs populate its entity cache. */
@@ -851,21 +841,7 @@ async function uploadCleaned(
     2,
   );
 
-  let direct = await botForward(sink.forwardFrom, sent.id, vault);
-  if (!direct && typeof sink.staging === 'string') {
-    // The Bot API can lag a moment behind the MTProto send. Report whether the
-    // staged message is actually there before retrying; that separates "the
-    // upload never landed" from "the bot reading it is a different account".
-    await sleep(3000);
-    const seen = await sink.client
-      .getMessages(await entityFor(sink.client, sink.staging), { ids: [sent.id] })
-      .catch(() => []);
-    console.log(
-      `  staged message ${sent.id}: ${seen.length ? 'present' : 'gone'} ` +
-        `(chat ${seen[0]?.chatId ?? '?'})`,
-    );
-    direct = await botForward(sink.forwardFrom, sent.id, vault);
-  }
+  const direct = await botForward(sink.forwardFrom, sent.id, vault);
   if (direct) {
     await dropUnprotected(sink.client, entity, sent.id);
     return direct;
@@ -2697,19 +2673,20 @@ async function main() {
     await releaseBatch(batch);
     return process.exit(1);
   });
-  // Only one runner may hold the bot's MTProto auth key at a time. A shard on
-  // the dedicated account therefore never connects it: it stages the upload in
-  // its own DM with the bot and lets the Bot API forward that copy into the
-  // vault. The bot shard keeps using an operator DM as before.
-  const sink = await withTimeout(
-    uploadSinkFor(client, vault, args),
-    2 * 60 * 1000,
-    'prepare upload sink',
-  ).catch(async (err) => {
-    console.error(`${(err as Error).message}; releasing claims and exiting`);
-    await releaseBatch(batch);
-    return process.exit(1);
-  });
+  // The dedicated account can fetch big files but cannot post into the bot's
+  // operator DM, so uploads always go through the bot. When no user session is
+  // in play the same client serves both roles.
+  const uploadClient =
+    args.userSession && hasUserSession()
+      ? await withTimeout(connectBot(), 10 * 60 * 1000, 'connect (upload)').catch(
+          async (err) => {
+            console.error(`${(err as Error).message}; releasing claims and exiting`);
+            await releaseBatch(batch);
+            return process.exit(1);
+          },
+        )
+      : client;
+  const sink = uploadSinkFor(client, uploadClient, vault, args);
   const tally: Record<string, number> = {};
   try {
     const maxConcurrency = Math.max(1, Math.min(args.concurrency, batch.length));
@@ -2781,6 +2758,9 @@ async function main() {
     });
   } finally {
     await client.destroy().catch(() => undefined);
+    if (uploadClient !== client) {
+      await uploadClient.destroy().catch(() => undefined);
+    }
   }
 
   console.log(

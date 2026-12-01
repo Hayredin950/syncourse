@@ -33,7 +33,7 @@ permissions:
 
 concurrency:
   # Same account and the same login flow as vault-login.
-  group: telegram-user-account
+  group: telegram-mtproto
   cancel-in-progress: true
 
 jobs:

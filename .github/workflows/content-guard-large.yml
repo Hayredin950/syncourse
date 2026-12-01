@@ -6,11 +6,11 @@ run-name: content-guard-large [${{ inputs.shard || 'bot' }}]
 # The content guard's second half: archives the Bot API will not serve (> 20 MB).
 #
 # `shard=bot` logs into MTProto as @syncourse_bot. `shard=user` logs in as the
-# dedicated account instead, which may download up to ~4 GB, and stages any
-# upload over 49 MB in its own DM with the bot (the bot's HTTP API forwards
-# that copy into the vault). Each shard holds only its own account's auth key,
-# so the two can run in parallel; Telegram rejects two connections that share
-# one key with AUTH_KEY_DUPLICATED.
+# dedicated account instead, which may download up to ~4 GB and is the only way
+# to fetch files above the bot's 1900 MB ceiling. Both upload through a bot
+# client, so they take the repository-wide `telegram-mtproto` slot and run one
+# at a time: Telegram allows one connection per auth key, and a second one is
+# rejected with AUTH_KEY_DUPLICATED.
 #
 # Public repo → Actions minutes are free. Bandwidth comes from Telegram, not
 # from us. Every finished file is marked in the database, so the next run
@@ -96,12 +96,12 @@ on:
         default: '0'
 
 concurrency:
-  # Telegram allows one connection per auth key: a second one is rejected with
-  # AUTH_KEY_DUPLICATED and takes the first one down with it. The shard input
-  # names the account, so the group is per account, not per shard. The user
-  # shard only holds the dedicated account (the bot is reached over HTTP), and
-  # every other workflow that logs in has to use these same group names.
-  group: ${{ (inputs.shard || 'bot') == 'user' && 'telegram-user-account' || 'telegram-bot-account' }}
+  # Telegram allows exactly one connection per auth key, and a second one is
+  # rejected with AUTH_KEY_DUPLICATED (which also breaks the first). Every
+  # workflow that logs in to MTProto shares this slot, whatever account it uses,
+  # so two runners can never hold the same key. Parallelism lives inside one
+  # worker: parallel chunk reads and the adaptive file controller.
+  group: telegram-mtproto
   cancel-in-progress: false
 
 permissions:
@@ -279,13 +279,14 @@ jobs:
             echo "chain depth $DEPTH reached; leaving the rest to the watchdog"
             exit 0
           fi
-          # Only look at this shard's runs. The other account's shard may be
-          # working the same queue, and claims (not this check) keep them apart.
+          # One MTProto slot is shared by both shards, so any active large run
+          # (queued or running) already owns it. Queueing another would either
+          # wait for hours or cancel a pending one; let the active run chain.
           active=$(gh run list --workflow=content-guard-large.yml --limit 30 \
             --json status,databaseId,name \
-            --jq "[.[] | select((.status == \"queued\" or .status == \"in_progress\") and (.databaseId != ${{ github.run_id }}) and (.name | contains(\"[$SHARD]\")))] | length")
+            --jq "[.[] | select((.status == \"queued\" or .status == \"in_progress\") and (.databaseId != ${{ github.run_id }}))] | length")
           if [ "$active" -gt 0 ]; then
-            echo "next $SHARD run already queued ($active); leaving it alone"
+            echo "another large run is already active ($active); leaving it alone"
             exit 0
           fi
           input_args=(-f limit="$LIMIT" -f concurrency="$CONCURRENCY"
