@@ -70,6 +70,8 @@ export class AuthService {
     return this.config.get<string>('GOOGLE_REDIRECT_URI', '');
   }
 
+  // Both halves live in Vercel Production/Preview; until they are set the
+  // clients hide the button instead of promising a flow that cannot start.
   private get githubClientId() {
     return this.config.get<string>('GITHUB_CLIENT_ID', '');
   }
