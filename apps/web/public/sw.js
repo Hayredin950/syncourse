@@ -63,9 +63,13 @@ async function respondWithImageCache(request) {
 
   const refresh = fetch(request)
     .then(async (response) => {
-      // Only store a real picture. An opaque or error response would poison
-      // the card for the next 30 days.
-      if (response && response.ok && response.type !== "opaque") {
+      // An <img> request is no-cors, so the response is opaque: status 0 and
+      // `ok` false, but it is still the picture the card displays. Skipping
+      // opaque responses was why the cache stayed empty while every image was
+      // already being routed through this worker. A real HTTP error is still
+      // rejected for same-origin/CORS responses, where we can read the status.
+      const usable = response && (response.type === "opaque" || response.ok);
+      if (usable) {
         await cache.put(request, response.clone());
         await trim(cache);
       }
