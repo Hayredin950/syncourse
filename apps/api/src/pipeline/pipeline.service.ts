@@ -74,7 +74,7 @@ export class PipelineService {
    * is absent so callers can fall back to the schedule without logging an error
    * on every upload.
    */
-  dispatchLargeGuard(reason = 'ingest'): boolean {
+  dispatchLargeGuard(reason = 'ingest', shard: 'bot' | 'user' = 'bot'): boolean {
     const token = (process.env.GITHUB_DISPATCH_TOKEN ?? '').trim();
     if (!token) {
       if (!this.warnedNoToken) {
@@ -90,35 +90,77 @@ export class PipelineService {
     if (now - this.lastLarge < 5 * 60_000) return true;
     this.lastLarge = now;
     const repo = (process.env.GITHUB_REPO ?? 'Hayredin950/syncourse').trim();
-    void fetch(
-      `https://api.github.com/repos/${repo}/actions/workflows/content-guard-large.yml/dispatches`,
-      {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${token}`,
-          accept: 'application/vnd.github+json',
-          'content-type': 'application/json',
-          'user-agent': 'syncourse-api',
-        },
-        body: JSON.stringify({
-          ref: process.env.GITHUB_DISPATCH_REF ?? 'main',
-          // `limit` is declared required. Send the full batch explicitly so the
-          // dispatch is accepted even if GitHub does not fill defaults, and so
-          // the run covers the whole default size band.
-          inputs: { limit: '24', min_mb: '19', max_mb: '1900', clean: 'true' },
-        }),
-      },
-    )
-      .then((res) => {
-        if (res.ok || res.status === 204) {
-          this.logger.log(`large-guard dispatch (${reason}) accepted`);
-        } else {
-          this.logger.warn(`large-guard dispatch (${reason}) returned ${res.status}`);
+    // A run already holds (or is waiting for) the single MTProto slot. Queueing
+    // another one would only pin a session and delay the one that is working.
+    void this.hasActiveLargeRun(token, repo)
+      .then((active) => {
+        if (active) {
+          this.logger.log(`large-guard dispatch (${reason}) skipped: a run is already active`);
+          return undefined;
         }
+        return fetch(
+          `https://api.github.com/repos/${repo}/actions/workflows/content-guard-large.yml/dispatches`,
+          {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${token}`,
+              accept: 'application/vnd.github+json',
+              'content-type': 'application/json',
+              'user-agent': 'syncourse-api',
+            },
+            body: JSON.stringify({
+              ref: process.env.GITHUB_DISPATCH_REF ?? 'main',
+              // `limit` is declared required. Send the full batch explicitly so
+              // the dispatch is accepted even if GitHub does not fill defaults.
+              // Above the bot's ~1900 MB ceiling only the dedicated account can
+              // download, so the shard choice decides which files are reachable.
+              inputs: {
+                limit: '24',
+                min_mb: '19',
+                max_mb: shard === 'user' ? '3900' : '1900',
+                clean: 'true',
+                shard,
+                ...(shard === 'user' ? { user_session: 'true' } : {}),
+              },
+            }),
+          },
+        )
+          .then((res) => {
+            if (res.ok || res.status === 204) {
+              this.logger.log(`large-guard dispatch (${reason}, ${shard}) accepted`);
+            } else {
+              this.logger.warn(`large-guard dispatch (${reason}, ${shard}) returned ${res.status}`);
+            }
+          })
+          .catch((err) =>
+            this.logger.warn(
+              `large-guard dispatch (${reason}, ${shard}) failed: ${(err as Error).message}`,
+            ),
+          );
       })
       .catch((err) =>
         this.logger.warn(`large-guard dispatch (${reason}) failed: ${(err as Error).message}`),
       );
     return true;
+  }
+
+  /** True when any run of the large worker is queued or running. */
+  private async hasActiveLargeRun(token: string, repo: string): Promise<boolean> {
+    const res = await fetch(
+      `https://api.github.com/repos/${repo}/actions/workflows/content-guard-large.yml/runs?per_page=10`,
+      {
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/vnd.github+json',
+          'user-agent': 'syncourse-api',
+        },
+        signal: AbortSignal.timeout(5_000),
+      },
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as { workflow_runs?: Array<{ status?: string }> };
+    return (data.workflow_runs ?? []).some((run) =>
+      ['queued', 'in_progress', 'waiting', 'requested', 'pending'].includes(run.status ?? ''),
+    );
   }
 }

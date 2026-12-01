@@ -4,6 +4,7 @@ import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
+import { PipelineService } from '../pipeline/pipeline.service';
 import { ContentGuardService } from './content-guard.service';
 import { TelegramService, TelegramUpdate } from './telegram.service';
 
@@ -50,6 +51,7 @@ export class TelegramController {
     private readonly telegram: TelegramService,
     private readonly guard: ContentGuardService,
     private readonly prisma: PrismaService,
+    private readonly pipeline: PipelineService,
   ) {}
 
   /**
@@ -173,6 +175,18 @@ export class TelegramController {
     const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
     if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
     const run = await this.guard.run({ limit: body?.limit, clean: body?.clean });
+    // Start the MTProto worker from the API as well. GitHub throttles scheduled
+    // workflows hard, so the half-hourly watchdog can be hours late; every path
+    // that reaches this endpoint (uploads, drafts, the watchdog itself) now also
+    // kicks the large worker when a >19 MB archive is waiting. The dispatch is
+    // throttled and skipped while a run is active. Files above the bot's ~1900
+    // MB ceiling need the dedicated account, so pick that shard first.
+    if (run.largePending > 0 || run.largeUserPending > 0) {
+      this.pipeline.dispatchLargeGuard(
+        'guard-scan',
+        run.largeUserPending > 0 ? 'user' : 'bot',
+      );
+    }
     // Last hop of the pipeline: as soon as a vaulted file settles, try to post
     // its course. The channel copy is idempotent, and any pack still waiting on
     // another file is simply skipped until the next tick. Without this the post
