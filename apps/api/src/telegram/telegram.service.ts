@@ -709,6 +709,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           { command: 'random', description: 'Surprise me with a course' },
           { command: 'download', description: 'Get the files for a course' },
           { command: 'support', description: 'Message the team' },
+          { command: 'links', description: 'Channels, groups and pages' },
           { command: 'help', description: 'All commands' },
         ],
       });
