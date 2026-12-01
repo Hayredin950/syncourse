@@ -356,6 +356,20 @@ async function printStats() {
 // Telegram (MTProto)
 // ---------------------------------------------------------------
 
+/**
+ * A dead connection to a DC can leave `connect()` pending forever: GramJS's
+ * auto-reconnect keeps retrying but never rejects. Both the socket open and the
+ * bot authorization therefore get a deadline, so one bad attempt costs a minute
+ * instead of the whole six-hour job.
+ */
+const CONNECT_ATTEMPT_MS = 60_000;
+const LOGIN_ATTEMPT_MS = 150_000;
+
+/** Close a half-open client so its socket and server-side slot are released. */
+async function dropClient(client: TelegramClient): Promise<void> {
+  await withTimeout(client.destroy(), 10_000, 'disconnect').catch(() => undefined);
+}
+
 async function connectBot(): Promise<TelegramClient> {
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = process.env.TELEGRAM_API_HASH;
@@ -384,19 +398,33 @@ async function connectBot(): Promise<TelegramClient> {
   });
 
   if (saved) {
-    await client.connect();
-    if (await client.isUserAuthorized()) return client;
+    try {
+      await withTimeout(client.connect(), CONNECT_ATTEMPT_MS, 'connect');
+      if (await client.isUserAuthorized()) return client;
+    } catch (err) {
+      await dropClient(client);
+      throw err;
+    }
     console.warn(
       'TELEGRAM_BOT_SESSION is no longer valid; falling back to a fresh bot login',
     );
   }
 
-  await client.start({
-    botAuthToken: botToken,
-    onError: (err) => {
-      throw err;
-    },
-  });
+  try {
+    await withTimeout(
+      client.start({
+        botAuthToken: botToken,
+        onError: (err) => {
+          throw err;
+        },
+      }),
+      LOGIN_ATTEMPT_MS,
+      'bot login',
+    );
+  } catch (err) {
+    await dropClient(client);
+    throw err;
+  }
   return client;
 }
 
@@ -429,12 +457,58 @@ async function connect(preferUserSession = false): Promise<TelegramClient> {
       requestRetries: 5,
       floodSleepThreshold: 120,
     });
-    await userClient.connect();
-    assertAutomationAccount((await userClient.getMe()) as { id?: unknown } | null);
-    return userClient;
+    try {
+      await withTimeout(userClient.connect(), CONNECT_ATTEMPT_MS, 'connect');
+      assertAutomationAccount((await userClient.getMe()) as { id?: unknown } | null);
+      return userClient;
+    } catch (err) {
+      await dropClient(userClient);
+      throw err;
+    }
   }
 
   return connectBot();
+}
+
+/**
+ * A killed runner can leave an auth key bound to a dead connection. The server
+ * then answers the next login with `406: AUTH_KEY_DUPLICATED`, or (when the
+ * closed socket is never acknowledged) with no answer at all until our connect
+ * deadline fires. Both mean "wait for the stale connection to expire", not
+ * "the session is broken", so retry them; every other error fails fast.
+ */
+function isStaleConnection(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /AUTH_KEY_DUPLICATED/i.test(message) || /connect timed out/i.test(message);
+}
+
+/**
+ * Telegram binds an auth key to one live connection. A runner that was killed
+ * (cancelled job, evicted runner, network drop) leaves that binding on the
+ * server for a few minutes, so the next login with the same saved session is
+ * refused even though nothing is running here. Wait for the stale connection
+ * to time out instead of failing the batch and re-claiming every file on the
+ * next watchdog tick.
+ */
+async function connectWaitingForAuthKey(preferUserSession: boolean): Promise<TelegramClient> {
+  const waits = [0, 20_000, 45_000, 90_000];
+  let last: unknown;
+  for (const wait of waits) {
+    if (wait > 0) {
+      console.warn(
+        `auth key is still held by a stale connection; retrying in ${wait / 1000}s`,
+      );
+      await sleep(wait);
+    }
+    try {
+      return await connect(preferUserSession);
+    } catch (err) {
+      if (!isStaleConnection(err)) throw err;
+      last = err;
+      console.warn(`connect failed: ${(err as Error).message}`);
+    }
+  }
+  throw last;
 }
 
 /** Retry only the network step: a corrupt archive should fail, not loop. */
@@ -2114,7 +2188,7 @@ async function joinSplitZip(args: Args): Promise<void> {
   const joined = join(work, 'joined.zip');
   const outBase = join(work, 'cleaned.zip');
 
-  const client = await connect();
+  const client = await connectWaitingForAuthKey(false);
   try {
     console.log(`↓ ${ordered[0].fileName ?? args.splitFirst}`);
     await downloadRow(client, ordered[0], part1);
@@ -2395,7 +2469,7 @@ async function renameSplitPacks(args: Args): Promise<void> {
     return;
   }
 
-  const client = await connectBot();
+  const client = await connectWaitingForAuthKey(false);
   try {
     for (const plan of plans) {
       const { first, moduleTitle, volumes } = plan;
@@ -2474,7 +2548,7 @@ async function main() {
   }
 
   if (args.probe) {
-    const client = await connect(args.userSession);
+    const client = await connectWaitingForAuthKey(args.userSession);
     try {
       const me = await client.getMe();
       const username = 'username' in me && me.username ? `@${me.username}` : `id ${me.id}`;
@@ -2661,7 +2735,7 @@ async function main() {
   // reclaim the files it already claimed, instead of blocking the queue for
   // the whole six-hour job timeout.
   const client = await withTimeout(
-    connect(args.userSession),
+    connectWaitingForAuthKey(args.userSession),
     10 * 60 * 1000,
     'connect',
   ).catch(async (err) => {
@@ -2678,7 +2752,7 @@ async function main() {
   // in play the same client serves both roles.
   const uploadClient =
     args.userSession && hasUserSession()
-      ? await withTimeout(connectBot(), 10 * 60 * 1000, 'connect (upload)').catch(
+      ? await withTimeout(connectWaitingForAuthKey(false), 10 * 60 * 1000, 'connect (upload)').catch(
           async (err) => {
             console.error(`${(err as Error).message}; releasing claims and exiting`);
             await releaseBatch(batch);

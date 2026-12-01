@@ -55,7 +55,7 @@ on:
         type: boolean
         default: false
       shard:
-        description: 'Account shard: "bot" or "user". Each shard gets its own concurrency slot'
+        description: 'Account shard: "bot" or "user" (only files above 1900 MB need "user")'
         required: false
         default: 'bot'
       rename_split:
