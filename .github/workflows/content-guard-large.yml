@@ -94,6 +94,10 @@ on:
         description: 'Internal: how many batches have been chained in this sweep'
         required: false
         default: '0'
+      retry_depth:
+        description: 'Internal: consecutive no-progress batches chained in this sweep'
+        required: false
+        default: '0'
 
 concurrency:
   # Telegram allows exactly one connection per auth key, and a second one is
@@ -252,6 +256,8 @@ jobs:
           SHARD: ${{ inputs.shard || 'bot' }}
           DEPTH: ${{ inputs.chain_depth || '0' }}
           MAX_DEPTH: '20'
+          RETRY: ${{ inputs.retry_depth || '0' }}
+          MAX_RETRY: '3'
           BEFORE: ${{ steps.before.outputs.before }}
         run: |
           set -euo pipefail
@@ -269,11 +275,21 @@ jobs:
             exit 0
           fi
           # No progress means this run never claimed a file (login/DB failure) or
-          # every remaining row failed again. Leave the retry to the watchdog.
+          # every remaining row failed again. Scheduled runs are unreliable
+          # enough (GitHub can drop them for hours) that handing a transient
+          # login refusal back to the cron would stall the queue, so chain a
+          # bounded number of retries instead. Any progress resets the count.
           before=$(printf '%s' "${BEFORE:-}" | jq -r '(.links // 0) + (.media // 0)' 2>/dev/null || true)
+          retry="${RETRY:-0}"
           if [ -n "$before" ] && [ "$total" -ge "$before" ]; then
-            echo "no progress ($before before, $total after); leaving the rest to the watchdog"
-            exit 0
+            retry=$((retry + 1))
+            if [ "$retry" -gt "$MAX_RETRY" ]; then
+              echo "no progress after $MAX_RETRY retries ($before before, $total after); leaving the rest to the watchdog"
+              exit 0
+            fi
+            echo "no progress ($before before, $total after); chaining retry $retry/$MAX_RETRY"
+          else
+            retry=0
           fi
           if [ "${DEPTH:-0}" -ge "$MAX_DEPTH" ]; then
             echo "chain depth $DEPTH reached; leaving the rest to the watchdog"
@@ -291,7 +307,8 @@ jobs:
           fi
           input_args=(-f limit="$LIMIT" -f concurrency="$CONCURRENCY"
             -f min_mb="$MIN_MB" -f max_mb="$MAX_MB" -f clean=true
-            -f shard="$SHARD" -f chain_depth=$((DEPTH + 1)))
+            -f shard="$SHARD" -f chain_depth=$((DEPTH + 1))
+            -f retry_depth="$retry")
           if [ "$USER_SESSION" = "true" ]; then input_args+=(-f user_session=true); fi
           gh workflow run content-guard-large.yml --ref "$GITHUB_REF_NAME" "${input_args[@]}"
           echo "queued content-guard-large (depth $((DEPTH + 1)))"

@@ -491,12 +491,18 @@ function isStaleConnection(err: unknown): boolean {
  * next watchdog tick.
  */
 async function connectWaitingForAuthKey(preferUserSession: boolean): Promise<TelegramClient> {
-  const waits = [0, 20_000, 45_000, 90_000];
+  // A runner killed without closing its socket can hold the key until the
+  // data centre's TCP keepalive notices (tens of minutes). Stay in one run long
+  // enough to ride that out instead of failing a batch every ten minutes; the
+  // stale-claim window is 60 minutes, so 25 minutes of waiting is still safe.
+  const waits = [0, 30_000, 60_000, 120_000, 300_000, 600_000];
   let last: unknown;
-  for (const wait of waits) {
+  for (let i = 0; i < waits.length; i++) {
+    const wait = waits[i];
     if (wait > 0) {
       console.warn(
-        `auth key is still held by a stale connection; retrying in ${wait / 1000}s`,
+        `auth key is still held by a stale connection; retrying in ${wait / 1000}s` +
+          ` (attempt ${i + 1}/${waits.length})`,
       );
       await sleep(wait);
     }
@@ -2733,10 +2739,11 @@ async function main() {
   // A lost MTProto login can sit in its own retry loop for a very long time.
   // Cap it so a stuck band releases its concurrency slot and the next run can
   // reclaim the files it already claimed, instead of blocking the queue for
-  // the whole six-hour job timeout.
+  // the whole six-hour job timeout. The cap is above the longest stale-key
+  // wait so a normal duplicate resolves inside this run.
   const client = await withTimeout(
     connectWaitingForAuthKey(args.userSession),
-    10 * 60 * 1000,
+    25 * 60 * 1000,
     'connect',
   ).catch(async (err) => {
     // Nothing has been downloaded yet, so exiting is safe. Without it the
@@ -2752,7 +2759,7 @@ async function main() {
   // in play the same client serves both roles.
   const uploadClient =
     args.userSession && hasUserSession()
-      ? await withTimeout(connectWaitingForAuthKey(false), 10 * 60 * 1000, 'connect (upload)').catch(
+      ? await withTimeout(connectWaitingForAuthKey(false), 25 * 60 * 1000, 'connect (upload)').catch(
           async (err) => {
             console.error(`${(err as Error).message}; releasing claims and exiting`);
             await releaseBatch(batch);
