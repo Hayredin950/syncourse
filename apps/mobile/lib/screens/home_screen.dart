@@ -46,7 +46,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _load() {
-    _feed = Api.home();
+    _feed = Api.home().then((feed) {
+      // The "Jump back in" shelf is stored on the device; refresh its New flags
+      // from this feed so the ribbon is never stale or missing.
+      unawaited(RecentCourses.reconcile([
+        ...feed.latest,
+        ...feed.trending,
+        ...feed.topRated,
+        for (final rail in feed.rails) ...rail.courses,
+      ]));
+      return feed;
+    });
     _resources = Api.resources(limit: 9, sort: 'newest');
     _collections =
         Api.browseLists(limit: 8).catchError((_) => <CourseCollection>[]);

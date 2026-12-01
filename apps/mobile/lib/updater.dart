@@ -35,6 +35,62 @@ const _autoUpdateKey = 'syncourse:autoUpdate';
 const _autoNotifiedKey = 'syncourse:updateNotified';
 const _autoOpenedKey = 'syncourse:updateInstallerOpened';
 
+/// A sentence the reader can act on, instead of a raw exception. Download
+/// failures surfaced things like
+/// `ClientException: Connection closed while receiving data, uri=…`, which is
+/// meaningless outside a debugger.
+String friendlyUpdateError(Object error) {
+  final text = '$error'.toLowerCase();
+  if (text.contains('checksum')) {
+    return 'The update file was incomplete. Check your connection and try again.';
+  }
+  if (text.contains('permission') || text.contains('installer')) {
+    return 'The phone could not open the installer. Allow "Install unknown apps" for Syncourse in Android settings, then try again.';
+  }
+  if (text.contains('socket') ||
+      text.contains('clientexception') ||
+      text.contains('connection') ||
+      text.contains('timed out') ||
+      text.contains('timeout') ||
+      text.contains('network') ||
+      text.contains('handshake') ||
+      text.contains('host') ||
+      text.contains('broken pipe')) {
+    return 'The download stopped because the connection dropped. Check your internet and try again.';
+  }
+  if (text.contains('no release information') ||
+      text.contains('download failed')) {
+    return 'The update server is not answering right now. Please try again in a few minutes.';
+  }
+  return 'Something went wrong while updating. Please try again.';
+}
+
+/// Older releases publish the git commit subject as their notes ("mobile:
+/// 0.4.1 (14), stop publishing …"). Show a plain sentence for those instead of
+/// developer shorthand.
+String? readableNotes(AppRelease? release) {
+  final notes = release?.notes?.trim();
+  if (notes == null || notes.isEmpty) return null;
+  const prefixes = [
+    'cards:',
+    'mobile:',
+    'web:',
+    'api:',
+    'ci:',
+    'fix:',
+    'feat:',
+    'chore:',
+    'refactor:',
+    'test:',
+  ];
+  final lower = notes.toLowerCase();
+  final buildStamp = RegExp(r'\b\d+\.\d+\.\d+\s*\(\d+\)').hasMatch(notes);
+  if (buildStamp || prefixes.any(lower.startsWith)) {
+    return 'Bug fixes and improvements. Your library and sign-in stay exactly as they are.';
+  }
+  return notes;
+}
+
 class AppRelease {
   const AppRelease({
     required this.version,
@@ -203,8 +259,9 @@ class AppUpdater extends ChangeNotifier {
       _checked = true;
       _release = _isNewer(latest) ? latest : null;
       if (_release != null) unawaited(_afterReleaseFound(_release!));
-    } catch (e) {
-      _error = '$e';
+    } catch (_) {
+      _error =
+          'Could not check for updates right now. Please try again in a few minutes.';
     } finally {
       _checking = false;
       notifyListeners();
@@ -267,7 +324,7 @@ class AppUpdater extends ChangeNotifier {
         await install(apk);
       }
     } catch (e) {
-      _autoError = '$e';
+      _autoError = friendlyUpdateError(e);
       await PushNotifications.instance.show(
         title: 'Could not install ${release.label}',
         body: 'Open Me → Settings → App update to try again.',

@@ -163,7 +163,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
       setState(() => _done = true);
       await updater.install(apk);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = friendlyUpdateError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -211,7 +211,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
               style: const TextStyle(
                   fontSize: 12, height: 1.5, color: AppColors.dim),
             ),
-            if (release?.notes?.trim().isNotEmpty == true) ...[
+            if (readableNotes(release) != null) ...[
               const SizedBox(height: 12),
               Container(
                 constraints: const BoxConstraints(maxHeight: 180),
@@ -223,7 +223,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                 ),
                 child: SingleChildScrollView(
                   child: Text(
-                    release!.notes!.trim(),
+                    readableNotes(release)!,
                     style: const TextStyle(
                         fontSize: 11.5, height: 1.6, color: AppColors.ink3),
                   ),

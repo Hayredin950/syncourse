@@ -199,29 +199,44 @@ class _SynCourseAppState extends State<SynCourseApp> {
 
   Future<void> _listenForLinks() async {
     final links = AppLinks();
+    // Attach the stream before asking for the launch link. A Google sign-in
+    // that brings a backgrounded app forward can deliver its deep link while
+    // getInitialLink() is still in flight; with the listener added afterwards
+    // that first link was dropped and the reader had to tap "Continue with
+    // Google" a second time.
+    _links = links.uriLinkStream.listen(
+      _handleLink,
+      onError: (_) {},
+    );
     try {
       final initial = await links.getInitialLink();
       if (initial != null) await _handleLink(initial);
     } catch (_) {
       // A cold start without a link is the normal case.
     }
-    _links = links.uriLinkStream.listen(
-      _handleLink,
-      onError: (_) {},
-    );
   }
+
+  bool _handlingLink = false;
 
   Future<void> _handleLink(Uri uri) async {
     if (uri.scheme != 'syncourse' || uri.host != 'auth') return;
     final token = uri.queryParameters['token'];
     if (token == null || token.isEmpty) return;
-    await Api.setToken(token);
-    if (!mounted) return;
-    _navigator.currentState?.pushNamedAndRemoveUntil('/', (route) => false);
-    await _loadMe();
-    _messenger.currentState?.showSnackBar(
-      const SnackBar(content: Text('Signed in')),
-    );
+    // The launch link may also be emitted by the stream. Handling it twice
+    // signs in twice and pops the shell mid-render, so take one at a time.
+    if (_handlingLink) return;
+    _handlingLink = true;
+    try {
+      await Api.setToken(token);
+      if (!mounted) return;
+      _navigator.currentState?.pushNamedAndRemoveUntil('/', (route) => false);
+      await _loadMe();
+      _messenger.currentState?.showSnackBar(
+        const SnackBar(content: Text('Signed in')),
+      );
+    } finally {
+      _handlingLink = false;
+    }
   }
 
   @override

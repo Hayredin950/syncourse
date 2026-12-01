@@ -114,6 +114,28 @@ export default function HomePage() {
 
   useEffect(() => setRecent(readRecentCourses()), []);
 
+  // "Jump back in" is a device snapshot and the New badge is a 7-day window, so
+  // patch the stored rows from the live feed: a card saved before its drop gains
+  // the ribbon, and one saved while new loses it when the week ends.
+  useEffect(() => {
+    if (!home) return;
+    const fresh = new Map<string, boolean>();
+    for (const c of [...home.latest, ...home.trending, ...home.topRated]) {
+      fresh.set(c.slug, c.isNew === true);
+    }
+    if (fresh.size === 0) return;
+    setRecent((rows) => {
+      let changed = false;
+      const next = rows.map((r) => {
+        const isNew = fresh.get(r.slug);
+        if (isNew === undefined || isNew === r.isNew) return r;
+        changed = true;
+        return { ...r, isNew };
+      });
+      return changed ? next : rows;
+    });
+  }, [home]);
+
   useEffect(() => {
     get<HomeData["lecturers"]>("/lecturers")
       .then(setAllLecturers)

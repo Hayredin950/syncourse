@@ -46,6 +46,53 @@ class RecentCourses {
     }
   }
 
+  /// Refresh the 7-day flag on stored cards from the live feed. The shelf is a
+  /// device snapshot, so a card saved while it was new would otherwise keep a
+  /// ribbon forever — and a card saved before its drop would never gain one.
+  static Future<void> reconcile(List<CourseSummary> fresh) async {
+    if (notifier.value.isEmpty) return;
+    final bySlug = <String, CourseSummary>{for (final c in fresh) c.slug: c};
+    var changed = false;
+    final next = notifier.value.map((c) {
+      final live = bySlug[c.slug];
+      if (live == null || live.isNew == c.isNew) return c;
+      changed = true;
+      return _withNew(c, live.isNew);
+    }).toList();
+    if (!changed) return;
+    notifier.value = next;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_key, next.map(_encode).toList());
+    } catch (_) {}
+  }
+
+  static CourseSummary _withNew(CourseSummary c, bool isNew) => CourseSummary(
+        id: c.id,
+        title: c.title,
+        slug: c.slug,
+        level: c.level,
+        thumbnailUrl: c.thumbnailUrl,
+        description: c.description,
+        contentType: c.contentType,
+        ratingAvg: c.ratingAvg,
+        ratingCount: c.ratingCount,
+        enrollmentCount: c.enrollmentCount,
+        lessonCount: c.lessonCount,
+        downloadCount: c.downloadCount,
+        durationMin: c.durationMin,
+        isPremium: c.isPremium,
+        isFeatured: c.isFeatured,
+        saved: c.saved,
+        isNew: isNew,
+        rank: c.rank,
+        lecturerName: c.lecturerName,
+        organizationName: c.organizationName,
+        lecturerNames: c.lecturerNames,
+        categoryNames: c.categoryNames,
+        publishedAt: c.publishedAt,
+      );
+
   static Future<void> clear() async {
     notifier.value = const [];
     try {
@@ -66,6 +113,9 @@ class RecentCourses {
         'durationMin': c.durationMin,
         'isPremium': c.isPremium,
         'contentType': c.contentType,
+        // The badge is a 7-day window, so keep the flag the card had when it
+        // was opened; `reconcile` refreshes it from the live feed afterwards.
+        'isNew': c.isNew,
       });
 
   static CourseSummary? _decode(String raw) {
@@ -84,6 +134,7 @@ class RecentCourses {
         durationMin: (m['durationMin'] as num?)?.toDouble() ?? 0,
         isPremium: m['isPremium'] as bool? ?? false,
         contentType: m['contentType'] as String? ?? 'course',
+        isNew: m['isNew'] as bool? ?? false,
       );
     } catch (_) {
       return null;

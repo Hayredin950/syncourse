@@ -214,7 +214,9 @@ jobs:
           [ "$BUILD" = "$LINE" ] && BUILD=0
           SHA=$(sha256sum dist/syncourse-android.apk | awk '{print $1}')
           TAG="${{ github.ref_type == 'tag' && github.ref_name || 'app-latest' }}"
-          NOTES=$(git log -1 --pretty=%s | sed 's/"/\\"/g')
+          # Reader-facing notes: the update sheet is read by people using the
+          # app, not by us. A commit subject leaks developer shorthand.
+          NOTES="Bug fixes and improvements. Your library and sign-in stay exactly as they are." 
           cat > dist/version.json <<JSON
           {
             "version": "$VERSION",

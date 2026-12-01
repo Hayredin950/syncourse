@@ -560,9 +560,11 @@ class UserProfile {
   final List<Map<String, dynamic>> sessions;
   UserProfile.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String,
-        name = j['name'] as String,
-        username = j['username'] as String,
-        email = j['email'] as String,
+        // PATCH /users/me answers with a partial profile, so these can be
+        // absent even though a full /users/me always has them.
+        name = j['name'] as String? ?? '',
+        username = j['username'] as String? ?? '',
+        email = j['email'] as String? ?? '',
         avatarUrl = j['avatarUrl'] as String?,
         gender = j['gender'] as String?,
         planType = j['planType'] as String? ?? 'free',
@@ -577,7 +579,7 @@ class UserProfile {
         department = j['department'] as String?,
         university = j['university'] as String?,
         stats = ((j['stats'] as Map<String, dynamic>?) ?? {})
-            .map((k, v) => MapEntry(k, (v as num).toInt())),
+            .map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0)),
         isStaff = j['isStaff'] as bool? ?? false,
         isVerified = j['isVerified'] as bool? ?? false,
         hasGoogle = j['hasGoogle'] as bool? ?? false,

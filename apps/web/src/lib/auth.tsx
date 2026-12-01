@@ -23,7 +23,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
-    if (!getToken()) {
+    // Re-read storage instead of trusting state: the OAuth callback (Google /
+    // GitHub) writes the token from the auth page and only calls refresh().
+    // Without syncing it here, the profile loaded but `token` stayed null, so
+    // the nav showed an avatar while /me and /admin still asked for sign-in —
+    // the "log in twice" bug.
+    const stored = getToken();
+    setTokenState(stored);
+    if (!stored) {
+      setUser(null);
       setLoading(false);
       return;
     }
@@ -37,6 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const status = (e as { status?: number })?.status;
       if (status === 401) {
         setToken(null);
+        setTokenState(null);
         setUser(null);
       } else {
         setUser(null);

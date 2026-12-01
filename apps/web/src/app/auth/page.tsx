@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail, User, UserRound } from "lucide-react";
@@ -55,9 +55,16 @@ function AuthInner() {
   }, []);
 
   // OAuth bounce-back: the API redirects here with ?token=...
+  //
+  // The token is written to storage here, then refresh() adopts it into the
+  // provider (see lib/auth.tsx). Consume it exactly once: `params` is a new
+  // object on every render, so without the ref this effect re-ran on each
+  // state update and raced its own router.replace.
+  const oauthToken = useRef<string | null>(null);
   useEffect(() => {
     const token = params.get("token");
-    if (!token) return;
+    if (!token || oauthToken.current === token) return;
+    oauthToken.current = token;
     setToken(token);
     setGoogleBusy(true);
     void refresh()

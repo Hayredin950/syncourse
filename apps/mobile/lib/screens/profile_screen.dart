@@ -643,7 +643,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       final updated = await Api.updateProfile(body);
       if (!mounted) return;
-      setState(() => _profile = updated);
+      // PATCH /users/me returns only the editable fields; replacing the whole
+      // profile with it blanked email, plan, stats and sessions. Copy over just
+      // what the response owns, keeping everything else from the full profile.
+      setState(() => _profile = previous.copyWith(
+            name: updated.name.isEmpty ? null : updated.name,
+            username: updated.username.isEmpty ? null : updated.username,
+            gender: updated.gender,
+            avatarUrl: updated.avatarUrl,
+            yearOfStudy: updated.yearOfStudy,
+            department: updated.department,
+            university: updated.university,
+            settings: updated.settings,
+            privacy: updated.privacy,
+          ));
       _toast('Saved');
     } catch (e) {
       if (!mounted) return;
@@ -1929,7 +1942,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ? 'Downloading ${release.label}…'
                           : 'Downloading ${release.label}… ${pct.toStringAsFixed(0)}%'
                       : updater.autoError != null
-                          ? 'Download failed — tap to try again.'
+                          ? updater.autoError!
                           : '${release.label} is ready — installs over this build, nothing is deleted.'
                   : updater.checking
                       ? 'Checking for a newer build…'
