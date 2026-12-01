@@ -86,6 +86,8 @@ button appears on the web `/auth` page and in the app at the same moment.
 
 ## Verified after release
 
-- `providers()` includes `googleClientId`.
+- Google native picker and GitHub Custom Tab both confirmed working on the
+  Android phone (0.5.4+19).
+- `providers()` returns `github: true` and includes `googleClientId`.
 - `POST /auth/google/id-token` returns 401 for a forged token.
 - Signed Android 0.5.4+19 is published to the rolling `app-latest` release.
