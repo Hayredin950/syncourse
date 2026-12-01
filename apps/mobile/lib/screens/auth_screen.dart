@@ -100,11 +100,25 @@ class _AuthScreenState extends State<AuthScreen> {
       // Closing the account sheet is not a failure and must not bounce the
       // reader into a browser window.
       if (e.code == GoogleSignInExceptionCode.canceled) return true;
+      await _resetGoogle();
       return false;
     } catch (_) {
+      // A rejected server exchange must not leave the plugin holding an
+      // account the app has no session for; the next tap should start clean.
+      await _resetGoogle();
       return false;
     } finally {
       if (mounted) setState(() => _googleBusy = false);
+    }
+  }
+
+  /// Clears the plugin's cached account after a failed exchange. Best effort:
+  /// sign-out itself can fail on a device with no Play Services.
+  Future<void> _resetGoogle() async {
+    try {
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {
+      /* The browser fallback is still available. */
     }
   }
 
