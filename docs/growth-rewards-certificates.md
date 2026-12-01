@@ -5,6 +5,17 @@ against what Syncourse actually has today and the honesty rule the rest of the
 product follows: no invented counts, no fake urgency, no "free" that is not
 free.
 
+**Revision 2.1 (2026-12-01).** The owner accepted the direction but set
+stricter rules: the admin must control every program and be able to stop or
+reverse it; referral fraud must be assumed, including brand-new Google/GitHub
+accounts; rewards must never hand out time-based Premium (one day can leak the
+catalogue); referral rewards are single-course unlocks, not Premium days;
+referee reward is 0% by default; per-course access is 6 months with download;
+and prices must be market-based, with the previous and current price both
+visible. Section 1.1 is now the controlling policy. Where a later section is
+softer, Section 1.1 wins. A first market research pass and a proposed test grid
+are in D.2–D.3.
+
 ## 1. What already exists
 
 | Area | Today |
@@ -16,9 +27,252 @@ free.
 | Learning signals | lesson/file completion, download events, early access, assistant quota, public profiles |
 | Telegram | join gate, `/links`, one-way delivery of each upload |
 
-Missing: referral engine, rewards ledger, coupon/discount engine, streaks,
-premium recognition beyond the nav pill, certificate QR/signature/revocation,
-and a lifecycle messaging system.
+Missing: an owner control plane, a fraud/abuse engine, a referral engine with
+content-scoped rewards, a price-history/approval flow, per-course access, a
+coupon/discount engine, streaks, premium recognition beyond the nav pill,
+certificate QR/signature/revocation, and a lifecycle messaging system.
+
+## 1.1 Owner policy (v2, 2026-12-01) — controlling rules
+
+These rules override any softer mechanic later in this document. If a later
+section conflicts with this one, this one wins.
+
+### A. The owner controls every growth program
+
+- **Born gated.** Each program (referrals, coupons, points, streaks, gifts,
+  certificate issuance, per-course sales) gets its own server-side feature key
+  at `admin` stage. Readers cannot see or call it until the owner releases it.
+  Hiding UI is convenience, never the security boundary.
+- **One Growth control page.** Master on/off per program, a global monthly
+  reward budget, per-user caps, eligibility rules, the reward table, coupon
+  limits, price history and the fraud queue in one place.
+- **Emergency stop.** Pause all rewards, freeze referrals, stop coupon
+  redemption, revoke unredeemed tokens, revoke a certificate and roll back a
+  price, each with a reason. Every action writes to `AdminAuditLog` and to the
+  domain ledger; nothing happens silently.
+- **Override with a trail.** The admin can grant, deny, reverse or extend one
+  specific reward or entitlement. The override carries an actor, a reason and a
+  timestamp and is visible in the ledger.
+- **No client-side authority.** Price, discount, eligibility, reward and
+  access are recomputed by the API on every request. Web and mobile only render
+  what the server returns.
+- **Caps are written before launch.** When a global or per-user cap is reached
+  the program stops; it never quietly overruns.
+
+### B. Fraud is the default assumption
+
+- A referral reward is earned only by a **paid** referral, after the payment is
+  approved and the refund/chargeback window (14 days) has passed. Signups,
+  trials and free accounts earn nothing.
+- **Referrer eligibility:** Syncourse account age **at least 90 days** (3
+  months) by default; the owner may set it between 60 and 365 days, with **60
+  days as the absolute floor**. Plus a verified email, at least one successful
+  paid subscription, no prior fraud flag, no reversed reward, and not a staff
+  or owner account.
+- **Real provider account age.** Check the identity provider where it can
+  actually be checked, and store the result:
+  - **GitHub:** `GET /user` returns `created_at`; require the GitHub account to
+    be at least **90 days old** by default (60-day floor; owner may raise to
+    365). Store `providerAccountCreatedAt` and re-check it when the reward is
+    due, not only at signup.
+  - **Google:** Google does **not** expose Google Account creation date through
+    OAuth, the ID token or the People API. We cannot honestly claim to verify
+    it. For Google-only referrers, the 90-day Syncourse tenure, paid
+    subscription and the identity/device/payment checks below are the barrier;
+    optionally require linking a GitHub account that passes the age check.
+    Never show a "verified Google account age" badge.
+  - A provider account created on the same day as the referral is a fraud
+    signal. The provider account must pre-date the Syncourse account by at
+    least the Syncourse tenure floor.
+- **Referee eligibility:** the account was created after the referral visit,
+  has a verified email, makes a first paid subscription, has no previous paid
+  plan, and is not linked to the referrer by any identity signal.
+- **One person, one reward.** Match on normalised email (including plus
+  aliases), phone, Telegram id, Google/GitHub id, device id, payment instrument
+  (bank account or Telebirr MSISDN), IP + user-agent cluster, and
+  name/username similarity. Any shared signal freezes the reward for human
+  review instead of paying it.
+- **Self-referral is blocked** by those signals. A second account on the same
+  phone, device, browser profile or payment method cannot reward the first.
+- **Velocity:** at most 1 rewarded referral per 30 days, 3 per 12 months, and
+  a lifetime cap of 3 course tokens. Anything above 1 in a month, any
+  shared-device match, or a cluster of new accounts from one IP/device goes to
+  manual review.
+- **Clawback:** a refund, chargeback, failed payment or reversed subscription
+  cancels the reward. If the course token was already used, the entitlement is
+  revoked, the account is flagged and further rewards are blocked. Reversal is
+  a first-class action, not a database edit.
+- **Ring detection:** a nightly job clusters signups by device, payment
+  instrument, IP and timing, and puts suspicious groups in the admin queue. The
+  default is to pay nothing until a human clears it.
+- **Terms of participation** state the account-age and paid-only conditions,
+  the one-person/one-device/one-payment rule, and the right to reverse. There is
+  no cash value and no transfer.
+
+### C. Rewards are content-scoped, never time-scoped
+
+The product is downloadable files. One day of Premium can become the whole
+catalogue on a pirate channel. Therefore:
+
+- **No referral, streak, point or coupon reward may grant Premium days.**
+  Time-based access is the most expensive thing we can give away.
+- **Referral reward = one course-unlock token per paid referral.** One friend
+  buys Premium, the referrer receives one premium course (download access to
+  that one course). Three paid referrals produce three tokens, not all-access.
+  There is no bonus for the third.
+- **Token rules:** bound to the referrer, non-transferable, exactly one course,
+  expires 30 days after issue, cannot be stacked with a coupon, and cannot be
+  exchanged for cash or subscription time. Unused tokens can be revoked in a
+  fraud case.
+- **Referee reward: 0% by default.** No discount, no free Premium days. The
+  owner may explicitly enable a small first-purchase coupon later, but it must
+  stay at or below 10% and is off unless switched on. The referral must be
+  worth taking because the product is good, not because we gave away access.
+- **Streaks and points:** recognition only in v1 (badges, profile status,
+  optional leaderboard). Points may later buy a small coupon; they never buy
+  course unlocks or Premium time.
+- **Gifts:** full-price gift codes only. A gift is a sale, not a discount
+  channel.
+- **Every reward has a source, a cost, an expiry and a reversal path** in an
+  append-only ledger.
+
+### D. Pricing is owner-set, market-based and shown honestly
+
+- **Market sheet first.** Before a price change, the owner records the local
+  competitor set, a purchasing-power check, payment fees, content cost and the
+  expected piracy loss. Prices come from that sheet, not from round numbers.
+- **The current 149 / 349 / 549 ETB are placeholders, not a recommendation.**
+  A flat 500 ETB for the whole catalogue is not viable: it underprices
+  expensive packs, and a single download can leak them. Subscription and
+  per-course prices must be set separately.
+- **Admin controls:** each tier's ETB and USD price, the best-value badge,
+  scheduled future prices, real-dated discounts and one-click rollback.
+  Durations stay code-owned. Every change stores old price, new price,
+  currency, effective date, actor and reason in `PriceChange`; the API charges
+  only the current row.
+- **Previous and current are both visible.** The plan page shows, for example,
+  "Current 299 ETB · previous 249 ETB until 1 Dec 2026" only when a real
+  `PriceChange` row exists. Never invent a "was" price and never show a
+  countdown without a stored `endsAt`.
+- **Increase or decrease:** the same history view applies in both directions.
+  The reader sees what changed and when, and the old price is not hidden.
+- **Per-course (future).** `Course.isPremium`, `price` and `originalPrice`
+  already exist but are not wired to checkout. Planned model: each course is
+  `free`, `included` (subscription) or `paid`; a paid course is bought once and
+  grants `CourseAccess`; the all-access subscription includes every course and
+  stays the better deal. A per-course price is set individually from the market
+  sheet, never as one flat number. **Default access is 6 months (180 days) with
+  download allowed.** There is no streaming player yet, so a download unlock is
+  the only honest per-course delivery today. The owner can change the duration
+  later, but a downloaded file cannot be recalled.
+- **No dark patterns:** no fake strike-through, no resetting timer, no "last
+  chance" that is not real, no hidden auto-renew.
+
+#### D.1 Market sheet (the owner fills this before any price goes live)
+
+| Input | What to record |
+| --- | --- |
+| Local competitors (5) | Name, offer, ETB price, duration, what is included, payment methods |
+| Global references (3) | Udemy/Coursera/regional platform, localised price, what is included |
+| Purchasing power | Typical monthly learning budget for a student and for a professional; employer-paid segment |
+| Content cost | Acquisition/licensing, storage, Telegram delivery, support per learner |
+| Piracy loss | Expected share of buyers who leak; replacement cost if a pack spreads |
+| Payment fees | Telebirr/bank/card percentage + fixed fee per transaction |
+| Conversion | Free-to-paid rate at each candidate price, from current data or a small real test |
+
+Rules that follow from the sheet:
+
+- A per-course price must not undercut the subscription, but it must also not
+  be **dominated** by it. If one course costs less than a month of all-access,
+  nobody buys the subscription; if one course costs about the same as the
+  six-month plan, nobody buys the course. Keep per-course **above one month and
+  clearly below the six-month plan**, then let the subscription win on breadth.
+- Multi-month plans may discount against monthly, but the discount is capped:
+  target 10–20% for 3 months and no more than 20% for 6 months. The current
+  defaults do not meet that: 3 months is about 22% below 3× monthly and 6 months
+  is about 39% below 6× monthly. Under the new policy either the long-plan price
+  rises or the monthly price falls; 549 ETB cannot stay a permanent anchor if
+  the monthly price increases.
+- No plan may be priced below its variable cost plus a stated margin.
+- Re-check the sheet quarterly and before every permanent change; record the
+  date and the reason in `PriceChange`.
+
+#### D.2 Research pass — Ethiopian market, checked 1 Dec 2026
+
+Public prices only, recorded for planning. Re-verify each one before it is used
+in a live `PriceChange`; platforms change prices and some quotes are per month
+while others are per module.
+
+| Offer | Recorded price | What it is | Read-across |
+| --- | --- | --- | --- |
+| Gobez Academy | ~300 ETB/month | School grades 1–12, video + audio | Consumer learning sits at 200–400 ETB/month |
+| Mella Path | ~199 ETB/month | Local online courses | Same band |
+| MySeed | ~399 ETB/month | Local online courses | Top of the consumer band |
+| Addis Chapter | 150 ETB per 90 days (as listed) | Exam/tutorial access | Very low; exam niche, not a catalogue |
+| TeachEthiopia | 550 ETB per individual class; $15 international | Tutoring/classes | Per-class, not all-access |
+| Ed Connect Ethiopia | 2,500 ETB per course (50% off yearly) | 50+ courses, one course at a time | Anchors a single course around 2,500 ETB |
+| Udemy (global) | $19.99–$199.99 per course; personal plan from ~$13/month | Marketplace | Local resale listings ~2,000 ETB/course |
+| Gebeya G-Subscription | 3,833 ETB/month for 6 months | Career-oriented tech program | Professional/career segment pays far more |
+| SkillCloud Academy | 8,500 ETB for 2 months | Full-stack bootcamp | Bootcamp, not self-paced catalogue |
+| DevVoltz | ~10,000–12,000 ETB | Coding bootcamp | Same |
+| Yared Technology School | from ~9,500 ETB/month | Instructor-led tech school | Same |
+| Nucamp (Ethiopia page) | from ~116,820 ETB | 12-week/28-week bootcamp | Ceiling reference only |
+
+What the data says:
+
+- The **consumer self-study band is 199–399 ETB/month**. A 499 ETB/month plan is
+  at the top of that band but still plausible if the catalogue is clearly
+  broader than a single-school or single-topic platform.
+- **Per-course** has an external anchor at ~2,500 ETB (Ed Connect) and ~2,000
+  ETB (Udemy resale), but our own six-month plan at 2,499 ETB makes a 2,500 ETB
+  single course **dominated** — the buyer would pay the same for one pack as for
+  six months of everything. The sellable band is therefore **1,500–1,999 ETB**
+  for a normal pack: above one month (so it does not cannibalise the
+  subscription) and clearly below six months (so it is not irrational).
+- **Career bootcamps (3,800–12,000 ETB/month or per program)** are a different
+  product. They justify a later "career track" tier, not the base subscription.
+- The current **549 ETB for 6 months** is far below every reference and implies
+  a ~39% discount to monthly. It reads as a mistake, not a deal. It also cannot
+  fund per-course licensing or takedowns.
+
+#### D.3 Proposed test grid (a proposal to test, not a final price list)
+
+These numbers fix the discount-cap problem and keep the subscription the obvious
+deal. They are candidates for a real A/B test, not a promise.
+
+| Plan | Proposed ETB | Discount vs monthly | Reasoning |
+| --- | --- | --- | --- |
+| Monthly | 499 | — | Top of the 199–399 consumer band, justified by breadth |
+| 3 months | 1,349 | ~10% (vs 1,497) | Inside the 10–20% cap |
+| 6 months | 2,499 | ~16.5% (vs 2,994) | Inside the ≤20% cap; still the best value |
+| Per course | 1,500–1,999, set per pack | n/a | Above 1 month, below the 2,499 six-month plan; 2,500 would be dominated |
+| Diaspora / USD | separate tier, e.g. $9–15/month | n/a | Purchasing-power tier; confirm with owner |
+
+Rules for the test:
+
+- A per-course buyer gets **180 days with download**; the subscription includes
+  every course for its duration. At 1,500–1,999 ETB for one pack, the 2,499 ETB
+  six-month plan is only 500–1,000 ETB more and includes the whole catalogue, so
+  the subscription is the obvious upsell. A 2,500 ETB course would break that
+  ladder and must not be used while the six-month plan is 2,499 ETB.
+- A flagship pack may go to ~2,200 ETB only if the six-month plan is raised
+  above it (for example 2,999 ETB); never price one course at or above the
+  all-access plan.
+- Keep 499/1,349/2,499 for at least one full billing cycle before changing
+  again, and store each change in `PriceChange` with the test result.
+- If 499 ETB/month converts poorly, test 399 ETB/month **and** raise the
+  long-plan prices so the caps still hold; never re-create the 39% gap.
+- Per-course prices are set individually from the sheet (D.1). A flat price for
+  every pack is explicitly rejected.
+
+### E. Certificates
+
+- The admin can issue, revoke, un-revoke, reissue, rotate the signing key and
+  change the template version; every action is audited.
+- The public page shows status and name-at-issue immediately; a revoked record
+  cannot be made valid by editing the PDF.
+- A certificate is issued only for a completed course and is called a
+  certificate of completion, never an accredited credential.
 
 ## 2. Principles
 
@@ -30,8 +284,8 @@ and a lifecycle messaging system.
    "invite 50 friends" pyramids.
 4. **Premium feels special without excluding.** Recognition is visible but
    tasteful; free readers never see a wall where a locked door would do.
-5. **Every reward has a cost owner and an abuse limit.** Points and days expire;
-   caps are written down before launch.
+5. **Every reward has a cost owner and an abuse limit.** Points expire, every
+   content grant has an expiry, and caps are written down before launch.
 
 ## 3. Funnel and the one metric
 
@@ -73,7 +327,7 @@ Add, in order:
 | Early access | Keep the existing window; label it "Members see it first" | Real, verifiable privilege |
 | Certificate seal | Gold seal on the certificate; serial is verifiable | Pride + authority |
 | Members' room | Telegram room, already linked; add a monthly AMA/office hour | Access to people is worth more than another PDF |
-| Renewal thanks | On renewal, a short "thank you" card + 7 bonus days once per year | Reciprocity without discounting the product |
+| Renewal thanks | On renewal, a short "thank you" card + early access to the next drop once per year | Recognition without giving away time-based access |
 
 Guardrail: never sell the badge itself; it is a consequence of a pass, not a
 separate SKU.
@@ -83,8 +337,9 @@ separate SKU.
 - A streak counts a **day with a completed unit**, not an app open.
 - Home shows "2 days · 12 min this week" with a small ring; no red shaming.
 - One **streak freeze per month** is earned at 7 days (auto-applied once).
-- Milestones: 7 days → 50 points + "Consistent" badge; 30 days → 7 Premium
-  days; 100 days → 30 Premium days + "Relentless" badge.
+- Milestones: 7 days → 50 points + "Consistent" badge; 30 days → 100 points +
+  a profile ring; 100 days → 250 points + "Relentless" badge. **No Premium
+  days** — see Section 1.1C.
 - Weekly goal is chosen by the reader (3 / 5 / 7 units), editable, never
   auto-raised.
 - Notification copy: "You're one lesson from keeping your 12-day streak" —
@@ -93,24 +348,57 @@ separate SKU.
 Why it works: loss aversion and consistency. Guardrail: a missed day must be
 recoverable; never sell streak repairs for cash.
 
-### 4.3 Referrals — both sides win, fraud pays nobody
+### 4.3 Referrals — paid, old accounts, content-only rewards
 
-- Every reader gets a permanent code and link
-  `syncourse.pages.dev/r/<code>` (and the same code in the app).
-- **Referee:** 7 days of Premium after verifying email, or 15% off their first
-  paid plan if they prefer.
-- **Referrer:** 14 Premium days, credited only when the referee **completes
-  their first unit within 14 days** — not on signup.
-- Caps: 3 rewarded referrals per rolling 30 days (max 42 days), lifetime cap 90
-  reward days. Staff and the owner cannot earn.
-- Anti-abuse: one reward per verified email and per device, no self-referral,
-  no reward on refund/chargeback, manual review above 3 in a month, and a
-  `ReferralReward` ledger that can be reversed with a reason.
-- Copy: "Give a friend 7 days. When they finish their first lesson, you get 14."
-  This is honest, reciprocal, and explains the condition.
+The earlier version of this section gave both sides Premium days. That is
+withdrawn: it conflicts with Section 1.1C, and a single rewarded day can be
+used to download the whole catalogue.
 
-Why it works: reciprocity + social proof, and it optimises for *activation*,
-not raw signups.
+- Every eligible reader gets a permanent code and link
+  `syncourse.pages.dev/r/<code>` (and the same code in the app). The code is
+  useful for tracking before the reader is eligible, but it earns nothing until
+  the conditions below are met.
+- **Who can refer:** an account **at least 90 days old** by default (owner can
+  set 60–365; 60 is the floor), with a verified email, at least one approved
+  paid subscription, no fraud flag and no reversed reward. Staff and the owner
+  cannot earn.
+- **Provider age:** where the provider exposes it, the linked account must also
+  be old enough — GitHub `created_at` at least 90 days by default (60 floor,
+  owner may raise to 365), re-checked at reward time. Google does not expose
+  account creation date; a
+  Google-only referrer is covered by the Syncourse tenure, paid subscription
+  and identity/device/payment checks, or may be asked to link a GitHub account
+  that passes. A provider account created on the same day as the referral is a
+  fraud signal.
+- **Who counts:** a genuinely new reader who creates an account after the
+  referral visit, verifies their email, buys their **first** paid plan, and
+  keeps it past the 14-day refund/chargeback window. Free signups do not count.
+- **Referrer reward:** **one course-unlock token** per paid referral. One paid
+  friend = one premium course. Three paid friends = three courses, each a
+  separate token. No all-access reward and no bonus for the third.
+- **Referee reward: none by default.** No free Premium days and no discount
+  unless the owner explicitly turns on a first-purchase coupon (hard ceiling
+  10%, off by default).
+- **Token rules:** one course, bound to the referrer, non-transferable, expires
+  30 days after issue, no stacking with a coupon, no cash value. The admin can
+  revoke an unused token.
+- **Caps:** 1 rewarded referral per 30 days, 3 per 12 months, lifetime 3.
+  Anything above 1 in a month, or any shared-device/payment/IP match, goes to
+  manual review and is not paid automatically.
+- **Attribution:** first valid referral link gets the credit for 30 days; once
+  a paid subscription is approved and the refund window passes, the attribution
+  is locked. A reader can never be claimed by two referrers.
+- **Clawback:** refund, chargeback, failed payment or reversal cancels the
+  token. If it was used, the course entitlement is revoked and the account is
+  flagged.
+- **Copy:** "When a friend you invite buys Premium and it clears the refund
+  window, you get one premium course to download. It is one course per paid
+  friend, capped at three a year." No countdown, no "unlimited Premium".
+
+Why it works: it rewards real revenue, not signups, and the cost is a single
+course rather than time-based access to everything. The 90-day floor also means
+the program is deliberately dormant for brand-new accounts; see the note in
+Section 8 before promising a launch date.
 
 ### 4.4 Points — a small, legible currency
 
@@ -121,16 +409,21 @@ Name: **Sync Points**. One table, no hidden multipliers.
 | Complete a lesson/module | 5 | 50/day |
 | First unit of the day | +5 bonus | 1/day |
 | Write a course review | 20 | 3/week |
-| Referral activates | 100 | 3/30 days |
+| Paid referral clears the refund window | 50 | 3/year |
 | 7-day streak | 50 | per streak |
 | Profile completed | 25 | once |
 
-Redemption: 500 points = 7 Premium days; 1,500 = 30 days; 300 = a course
-resource unlock. Points expire after 12 months of inactivity. Ledger rows are
-append-only; balances are derived, never edited by hand.
+Redemption in v1 is **recognition only**: profile badges, a ring, a
+certificate-style "Consistent" mark. Points do not buy Premium days and do not
+buy course unlocks. Later, if the owner enables it, points may buy a small
+coupon (for example 500 points = 5% off one plan, capped once a year); that
+still costs less than a course and cannot be combined with another discount.
+Points expire after 12 months of inactivity. Ledger rows are append-only;
+balances are derived, never edited by hand.
 
-Why: a visible progress economy makes small actions feel counted. Guardrail:
-points must never be buyable with cash and never convert to cash.
+Why: a visible progress economy makes small actions feel counted without
+turning the catalogue into a giveaway. Guardrail: points are never buyable with
+cash, never convertible to cash and never redeemable for time-based access.
 
 ### 4.5 Coupons, discounts and honest timers
 
@@ -150,10 +443,16 @@ Rules:
   countdown only while `now < endsAt`. After expiry the UI says "Ended" and the
   server refuses it.
 - No hidden auto-renew; the renewal date and amount are always shown.
-- Launch offers: 20% off 6 months for 72 hours; 15% first month for new readers;
-  win-back 30% off 1 month for 7 days after expiry. Each is a real window with a
-  real end date.
-- Student/teacher discount: 20%, manual verification once per year.
+- Discount limits are owner-set and deliberately small: default 5%, hard
+  ceiling 10% in normal operation, one coupon per reader, one use, no stacking.
+  A launch offer is a real window with a stored start/end; it never restarts for
+  the same reader.
+- No automatic win-back discount. Win-back is a message first; a small one-time
+  coupon (at most 5%) can be attached only if the owner turns it on.
+- Student/teacher verification may exist, but at the same small ceiling and at
+  most once per year. Verification is manual or document-based, not self-ticked.
+- The admin can pause all redemption in one action and can void a coupon or a
+  redemption with a reason; the ledger keeps the history.
 
 Why timers work: loss aversion and decision focus. Guardrail: one honest
 deadline beats ten fake ones; never restart a timer for the same reader.
@@ -165,10 +464,10 @@ deadline beats ten fake ones; never restart a timer for the same reader.
 | Signed up, no unit in 48h | "Your first lesson takes 12 minutes" | none |
 | 7-day streak | celebrate + badge | none |
 | Premium expires in 3 days | "Your pass ends Friday" | none |
-| Premium expired 7 days ago | "Your shelf is still here" | 30% off 1 month, 7 days |
+| Premium expired 7 days ago | "Your shelf is still here" | no automatic discount; optional 5% one-time coupon if the owner enables it |
 | 14 days inactive | "Continue where you left off" | none |
 | Certificate issued | "Your certificate is ready" | share prompt |
-| Referral activated | "Your friend finished their first lesson" | days credited |
+| Referral clears | "Your friend's Premium is confirmed — choose your course" | one course token |
 
 Channels: in-app bell + local notification (already exists), email, Telegram
 (only users who linked). One marketing message per user per week outside
@@ -188,7 +487,7 @@ high-intent seasonal channel (graduation, holidays) and has no discount cost.
 | Endowment | "This is mine" | library, notes, public profile, certificate | hostage data |
 | Social proof | "People like me learn here" | real counts above a threshold, permissioned testimonials | invented numbers/reviews |
 | Scarcity | "Decide now" | real cohort seats, real promo end | resetting timers |
-| Reciprocity | "They gave me something" | free resources, 7-day trial, referral days | guilt-trip copy |
+| Reciprocity | "They gave me something" | free resources, a starter course, a single course token | guilt-trip copy |
 | Commitment | "I'm the kind of person who finishes" | weekly goal, progress, streaks | auto-raised goals |
 | Authority | "This is credible" | verifiable certificates, named instructors | fake logos/credentials |
 | Anchoring | "6 months is the smart buy" | 3 tiers, per-month math, best-value badge | fake "was" prices |
@@ -202,8 +501,9 @@ high-intent seasonal channel (graduation, holidays) and has no discount cost.
    free starter course.
 2. **SEO course pages.** Each course page targets "learn X in Amharic/English",
    with real syllabus, duration and outcomes. No word-count padding.
-3. **Referral loop.** In-app card after the first completed unit, plus a share
-   sheet with the reader's code.
+3. **Referral loop.** Show the share card only to eligible referrers (90-day
+   Syncourse account, provider age where checkable, paid, no fraud flag), with
+   a sheet that states the paid-only rule and the one-course reward.
 4. **Partnerships.** Universities, Telegram study groups, bootcamps: a cohort
    code with a real expiry and a dashboard of redemptions.
 5. **Certificates as distribution.** Every PDF carries a QR and verify URL; the
@@ -211,17 +511,20 @@ high-intent seasonal channel (graduation, holidays) and has no discount cost.
    product.
 6. **Content.** Short lesson clips, instructor interviews, "how to study"
    guides. Repurpose into the channel and the app's resources.
-7. **Launch calendar.** Certificate v2 launch → referral launch → streak/rewards
-   → seasonal gift campaign → win-back automation.
+7. **Launch calendar.** Owner control plane → certificate P1/v2 → price history
+   and market sheet → per-course access → coupons (optional) → referrals (when
+   eligible accounts exist) → streaks/points → seasonal gifts → win-back.
 
 ## 7. Experiments and guardrails
 
 Run one change at a time with a holdout:
 - Pricing page: per-month framing vs. total price.
-- Referral: 14/7 days vs. 7/7 days (reward cost vs. K-factor).
+- Referral: course token vs. no referral program (revenue per eligible
+  referrer, fraud rate). Do not test Premium days; they are out of policy.
 - Timer: visible countdown vs. "ends Friday" text only.
 - Certificate: with QR vs. without (share rate).
-- Win-back: 30% vs. free 7 days (revenue vs. reactivation).
+- Win-back: message only vs. a 5% one-time coupon (revenue vs. reactivation,
+  discount cost). No free days.
 
 Guardrails: refund rate, support tickets, unsubscribes, failed payments. Stop a
 test if any guardrail degrades more than 10% relative. Minimum sample: 200
@@ -230,34 +533,84 @@ activated users per arm or two full weeks, whichever is later.
 ## 8. Data model and build plan
 
 New tables:
-- `Referral` (referrerId, refereeId, code, status, activatedAt, rewardDays,
-  reversedAt, reason)
-- `RewardLedger` (userId, kind, points/days, source, sourceId, createdAt,
-  expiresAt) — append-only
-- `Coupon`, `CouponRedemption`
-- `Streak` (userId, current, longest, lastUnitDay, freezesLeft)
+- `GrowthSetting` — one row per program (referrals, coupons, points, streaks,
+  gifts, per-course sales, certificates): enabled, stage, monthly reward
+  budget, per-user caps, eligibility JSON, updatedBy/updatedAt.
+- `PriceChange` — scope (`plan | course`), target id, old/new amount,
+  currency, effectiveAt, actor, reason, status (`scheduled | live | rolled
+  back`). This is the only source for "previous price" in the UI.
+- `CourseAccess` — userId, courseId, source (`purchase | referral_token |
+  subscription | gift | admin`), startsAt, expiresAt (paid course default
+  `+180 days`; subscription access follows the subscription), downloadAllowed,
+  status. One row per grant; revocation is a status change, never a delete.
+- `Referral` — referrerId, refereeId, code, attributedAt, firstPaidAt,
+  clearsAt (paid + 14 days), status, tokenId, providerAgeCheckedAt, reversedAt,
+  reason.
+- Provider-identity fields on `User` (or a small `ProviderIdentity` table):
+  `githubAccountCreatedAt` from GitHub's `created_at`, `googleLinkedAt` (when
+  the account was linked, not its age), and `providerCheckedAt`. There is no
+  Google account-age field because Google does not provide one.
+- `ReferralRewardToken` — userId, courseId?, status (`issued | used |
+  revoked | expired`), issuedAt, expiresAt, usedAt, revokedAt, reason.
+- `RewardLedger` — append-only: userId, kind, points/token, source,
+  sourceId, createdAt, expiresAt, actor, reason. Balances are derived.
+- `FraudSignal` and `FraudCase` — subject, signal kind, hashed value, case id,
+  status, evidence, reviewedBy/At. Signals are never shown to readers.
+- `Coupon`, `CouponRedemption`.
+- `Streak` — userId, current, longest, lastUnitDay, freezesLeft.
 - `Certificate` additions: `status`, `revokedAt`, `revokedReason`,
-  `learnerNameAtIssue`, `payloadHash`, `signature`, `keyId`, `templateVersion`,
-  `pdfSha256`
+  `learnerNameAtIssue`, `payloadHash`, `signature`, `keyId`,
+  `templateVersion`, `pdfSha256`.
 
-API: `/referrals/me`, `/referrals/claim`, `/rewards/summary`,
-`/coupons/validate`, `/admin/coupons`, `/admin/referrals`,
-`/admin/rewards`, `/certificates/:serial` (exists), `/admin/certificates/:id/revoke`,
-`/.well-known/syncourse-certificate-keys.json`.
+API:
+- Owner: `/admin/growth` (settings + kill switches), `/admin/growth/pause`,
+  `/admin/price-history`, `/admin/price-change`, `/admin/fraud-cases`,
+  `/admin/referrals`, `/admin/reward-tokens`, `/admin/course-access`,
+  `/admin/coupons`, `/admin/rewards`.
+- Public: `/pricing/history`, `/referrals/me`, `/referrals/claim`,
+  `/rewards/summary`, `/coupons/validate`, `/courses/:id/access`,
+  `/certificates/:serial` (exists),
+  `/.well-known/syncourse-certificate-keys.json`.
+- Payment webhook: on approved payment, set `Referral.firstPaidAt` and
+  `clearsAt = approvedAt + 14 days`; a scheduled job issues the token only
+  after `clearsAt` and after all fraud checks pass.
 
-Mobile: streak card on Home, rewards wallet in Me, referral sheet, coupon field
-at checkout, premium badge on profile.
+Mobile and web UI: streak card on Home (recognition only), rewards wallet in
+Me (points and token status), referral sheet that explains the 90-day tenure,
+provider-age and paid-only rules, coupon field at checkout, per-course
+"owned/included/free"
+state, and the premium badge on the profile. The admin console gets **Growth
+control**, **Price history**, **Fraud queue**, **Referral tokens** and
+**Course access** pages. Every write goes to `AdminAuditLog`.
 
-Admin: Coupons page, Referrals page with reversal, Rewards ledger, Certificate
-revocation. Every write goes to `AdminAuditLog`.
+Rollout order (each shippable alone, each behind the `admin` feature gate):
+0. **Owner control plane + audit + kill switches.** No public surface. This is
+   the foundation every later step depends on.
+1. **Certificate P1** (QR, valid/revoked status, name-at-issue, admin revoke,
+   audit). Certificates are already public, so hardening them is the safest
+   first visible change.
+2. **Price history + scheduling + previous/current display + market sheet.**
+   The sheet (D.1–D.3) is drafted; no price change is published until the owner
+   signs it off and the research rows are re-verified.
+3. **Per-course access** (free / included / paid, `CourseAccess`), behind the
+   gate. Decide access duration and download policy before enabling; a
+   downloaded file cannot be recalled.
+4. **Coupons** with real dates and the small ceiling, only if the owner wants
+   them.
+5. **Referrals** (paid-only, 90-day referrer plus provider-age check where
+   available, course tokens). Build can happen before launch, but the program
+   stays off until eligible accounts exist.
+6. **Points and streaks** (recognition only).
+7. **Lifecycle messages.**
+8. **Certificate v2** (signature + key endpoint + PDF hash), then per-course
+   bundles if the data supports them.
 
-Rollout order (each shippable alone):
-1. Instrument events + streak (no rewards yet).
-2. Coupons + honest timer + admin console.
-3. Referral + ledger + abuse limits.
-4. Points + redemption.
-5. Lifecycle messages.
-6. Certificate v2 (below).
+**The 90-day rule still has a launch consequence:** an account created today
+becomes eligible around March 2027, and an eligible referrer also needs a paid
+subscription and (where available) a provider account that is old enough. The
+program is therefore dormant for brand-new accounts by design. Any lower floor
+or bootstrap exception must be an explicit, audited policy change — not an
+undocumented setting. The 60-day floor is the lowest setting in v1.
 
 ## 9. Certificates — from "looks official" to "provably ours"
 
@@ -350,12 +703,68 @@ tests cover signature, tamper and revocation.
 
 ## 10. Risks
 
-- **Discount addiction:** caps and one-off windows; never a permanent "sale".
-- **Referral fraud:** activation-gated rewards, device/email limits, reversal
-  ledger.
-- **Points inflation:** expiry, caps, no cash conversion.
+- **Time-based rewards leak the catalogue.** One Premium day can become every
+  file on a pirate channel. Rewards are content-scoped (course tokens) by
+  policy; there is no exception for streaks, points or referrals.
+- **Referral fraud via multiple accounts/devices.** Paid-only triggers, the
+  90-day referral tenure (60-day floor), provider-age checks where available,
+  identity signals, velocity caps, manual review, clawback and an append-only
+  ledger. The default is not to pay until cleared.
+- **Provider age is not universal.** GitHub exposes `created_at`; Google does
+  not expose account creation date, so a Google-only referrer cannot be judged
+  by Google tenure. Compensate with Syncourse tenure, paid status and
+  device/payment identity checks; never fake a "verified Google age" badge.
+- **The 90-day rule still delays the program.** That is accepted for v1; any
+  bootstrap exception must be explicit and audited.
+- **Discount addiction.** Small ceiling, real dates, one use per reader, no
+  automatic win-back sale, no permanent "sale".
+- **Fake price anchoring.** "Previous price" comes only from a real
+  `PriceChange` row; no invented strike-through and no countdown without a
+  stored end.
+- **Per-course piracy.** A downloaded file cannot be recalled. Per-course
+  access duration and download policy are owner settings; the subscription
+  remains the better value.
+- **Admin power without a trail.** Every override, reversal, revocation and
+  price change carries an actor, reason and timestamp in `AdminAuditLog` and
+  the domain ledger.
+- **Points inflation:** expiry, caps, no cash conversion, no content
+  redemption in v1.
 - **Certificate over-promise:** call it a "certificate of completion", not an
   accredited credential; say what was verified.
 - **Notification fatigue:** one marketing message per week, quiet hours.
-- **Price edits:** durations stay code-owned; only prices and best-value badge
-  are admin-editable (already enforced).
+- **Price edits:** durations stay code-owned; only prices, currency,
+  best-value badge and per-course price are admin-editable.
+
+## 11. Decisions taken and remaining questions
+
+**Taken in v2.1 (2026-12-01)**
+
+- **Referrer tenure:** 90 days (3 months) by default; owner may set 60–365,
+  with 60 as the absolute floor.
+- **Provider age:** GitHub `created_at` at least 90 days by default (60 floor;
+  owner may raise to 365). Google account age is **not exposed by Google**, so
+  Google-only referrers rely on Syncourse tenure + paid + identity/device/
+  payment checks, or on linking a GitHub account that passes.
+- **Referee reward:** 0% by default. No free Premium days.
+- **Per-course access:** 6 months (180 days), download allowed; no streaming
+  player exists yet.
+- **Price display:** previous and current prices are both visible from real
+  `PriceChange` rows.
+- **Reward:** one course-unlock token per paid referral, three paid referrals =
+  three tokens, lifetime cap 3, 30-day expiry.
+
+**Still need owner confirmation**
+
+1. **Token redemption:** may a token be used on a course already included in an
+   active subscription? Recommended: no, so a token is never wasted.
+2. **Download expiry:** the 6-month per-course window can stop new download
+   links, but it cannot remove a file already downloaded. Confirm that is
+   acceptable without DRM.
+3. **Market sheet:** the research pass is now in **D.2** and the proposed test
+   grid in **D.3**. Confirm the target segments and whether diaspora USD pricing
+   should be a separate tier.
+4. **Previous-price display:** permanent history line (recommended) or only for
+   30 days after a change? Both are honest; the data source is the same.
+5. **Provider-age strictness:** 90 days for both Syncourse and GitHub, with a
+   60-day floor, is the current default. Confirm that is strict enough without
+   blocking legitimate early users.
