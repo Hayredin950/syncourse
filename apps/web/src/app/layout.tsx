@@ -31,17 +31,17 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent",
   },
   openGraph: {
-    title: "Syncourse — Learn anything, stay in sync.",
+    title: "Syncourse — Learn in sync.",
     description:
-      "Watch anywhere, keep your progress in sync. Courses, mini-courses, cheat-sheets and roadmaps.",
-    images: [{ url: "/social-preview.png", width: 1731, height: 909, alt: "Syncourse — Learn anything, stay in sync." }],
+      "A curated course library, checked file by file and delivered to your Telegram.",
+    images: [{ url: "/social-preview.png", width: 1731, height: 909, alt: "Syncourse — Learn in sync. A curated course library, delivered to your Telegram." }],
     siteName: "Syncourse",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Syncourse — Learn anything, stay in sync.",
-    description: "Watch anywhere, keep your progress in sync.",
+    title: "Syncourse — Learn in sync.",
+    description: "A curated course library, checked file by file and delivered to your Telegram.",
     images: ["/social-preview.png"],
   },
 };

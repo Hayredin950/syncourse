@@ -85,7 +85,7 @@ export function shareMetadata({
           url: "/social-preview.png",
           width: 1731,
           height: 909,
-          alt: "Syncourse — Learn anything, stay in sync.",
+          alt: "Syncourse — Learn in sync. A curated course library, delivered to your Telegram.",
         },
       ];
 
