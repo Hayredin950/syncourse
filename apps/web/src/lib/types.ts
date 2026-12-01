@@ -1115,6 +1115,28 @@ export interface Promotion {
   updatedAt: string;
 }
 
+export interface BotLink {
+  id: string;
+  label: string;
+  url: string;
+  kind: "telegram" | "external" | "internal";
+  action: "join" | "view" | "open";
+  chatRef: string | null;
+  requireJoin: boolean;
+  enabled: boolean;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+  /** Resolved URL: internal paths already carry the app origin. */
+  href: string;
+  /** Whether this link can be used as a gate at all. */
+  checkable: boolean;
+}
+
+export interface BotLinksHealth {
+  links: Array<{ id: string; label: string; chatRef: string | null; ok: boolean; detail?: string }>;
+}
+
 export interface AppNotification {
   id: string;
   type: string;

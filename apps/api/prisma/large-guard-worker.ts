@@ -456,6 +456,7 @@ async function downloadToFile(
   messageId: bigint,
   dest: string,
   tag = '',
+  meta?: { mime?: string | null },
 ) {
   const messages = await client.getMessages(bigInt(chatId.toString()), {
     ids: [Number(messageId)],
@@ -466,6 +467,10 @@ async function downloadToFile(
   }
 
   const doc = message.document;
+  if (meta) {
+    meta.mime =
+      (message.document?.mimeType ?? message.video?.mimeType ?? message.audio?.mimeType) ?? null;
+  }
   const size = doc ? Number(doc.size) : 0;
   if (!doc || !Number.isFinite(size) || size <= 0) {
     // Unknown shape or size: fall back to the library's sequential download.
@@ -1262,12 +1267,19 @@ function notifyMediaReview(
  * is. Telegram strips extensions occasionally, and a renamed pack would
  * otherwise be rejected as "unsupported" without ever being opened.
  */
-async function sniffKind(path: string, name: string): Promise<InspectKind> {
+async function sniffKind(path: string, name: string, mime = ''): Promise<InspectKind> {
   const declared = inspectKind(name);
   if (declared !== 'media') return declared;
   // A `.docx`/`.pptx` is a ZIP container too, but it is not a course pack the
   // guard should strip. Only a file with no usable extension is sniffed.
   if (extOf(name) !== '') return 'media';
+
+  // Telegram keeps the uploader's MIME type even when the filename lost its
+  // extension. It is a hint, not proof: the archive still has to open, and a
+  // lying label just fails the scan. This is what recovered the 426 MB
+  // "Migrating from AutoCAD to MicroStation" pack, which Telegram reports as
+  // application/zip while the first bytes alone did not identify it.
+  if (/^application\/(x-)?zip/i.test(mime)) return 'zip';
 
   const handle = await open(path, 'r');
   try {
@@ -1288,7 +1300,19 @@ async function sniffKind(path: string, name: string): Promise<InspectKind> {
       [...buf].every(
         (byte) => byte === 0x09 || byte === 0x0a || byte === 0x0d || (byte >= 0x20 && byte < 0x7f),
       );
-    return textish ? 'text' : 'media';
+    if (textish) return 'text';
+    // A ZIP whose first bytes are a self-extractor stub still ends with the
+    // end-of-central-directory record; scan the legal 64 KiB tail window.
+    const info = await handle.stat();
+    if (info.size > 22) {
+      const tailLen = Math.min(65_557, info.size);
+      const tail = Buffer.alloc(tailLen);
+      const { bytesRead: got } = await handle.read(tail, 0, tailLen, info.size - tailLen);
+      if (tail.subarray(0, got).includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))) {
+        return 'zip';
+      }
+    }
+    return 'media';
   } finally {
     await handle.close();
   }
@@ -1529,8 +1553,9 @@ async function processLink(
 
   try {
     console.log(`↓ ${label}`);
+    const meta: { mime?: string | null } = {};
     const bytes = await withRetry('download', () =>
-      downloadToFile(client, chatId, messageId, dest, `[${name.slice(0, 22)}]`),
+      downloadToFile(client, chatId, messageId, dest, `[${name.slice(0, 22)}]`, meta),
     );
     const sizeMb = bytes / 1024 / 1024;
     console.log(`  downloaded ${sizeMb.toFixed(0)} MB`);
@@ -1548,7 +1573,7 @@ async function processLink(
     }
 
     const extra = parseEntries(link.scanRemoveEntries);
-    const kind = await sniffKind(dest, name);
+    const kind = await sniffKind(dest, name, meta.mime ?? '');
     if (kind === 'media') {
       await record(link.id, 'unsupported', [
         { kind: 'promo', entry: name, detail: 'file type the guard cannot open' },

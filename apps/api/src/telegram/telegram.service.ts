@@ -12,6 +12,7 @@ import { isUnsupportedArchive, parseManifest, type ArchiveManifest } from './con
 import { PipelineService } from '../pipeline/pipeline.service';
 import { HAS_BYTES_WHERE, HAS_FILES_WHERE, hasBytes, mbFromBytes } from '../common/file-rules';
 import { isNewContent } from '../common/new-content';
+import { botLinkHref } from '../common/bot-links';
 import {
   botHeader,
   catalogRowHtml,
@@ -168,6 +169,19 @@ interface KbButton {
   style?: 'success' | 'primary' | 'danger';
 }
 
+/** A dashboard-managed bot link, as the bot reads it. */
+interface BotLinkRow {
+  id: string;
+  label: string;
+  url: string;
+  kind: string;
+  action: string;
+  chatRef: string | null;
+  requireJoin: boolean;
+  enabled: boolean;
+  position: number;
+}
+
 /** Interactive wizard state, keyed by Telegram user id — persisted to Postgres
  *  so a Render restart/redeploy mid-flow never loses the user's progress. */
 interface CourseWizard {
@@ -292,6 +306,7 @@ const QUICK = {
   instructors: '👨‍🏫 Instructors',
   random: '🎲 Surprise me',
   support: '🆘 Support',
+  links: '🔗 Links',
   help: '❓ Help',
   home: '🏠 Home',
 } as const;
@@ -405,6 +420,35 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    *  button on a photo bubble is tapped we delete it and send the target as a
    *  fresh message instead (Argo-style replace, no dead bubbles). */
   private photoBubbles = new Map<number, Set<number>>();
+
+  /**
+   * Membership results for the join gate, keyed `${userId}:${chatRef}`.
+   *
+   * A joined answer is kept for five minutes: getChatMember is a network round
+   * trip on every message otherwise, and /start plus every download force a
+   * fresh check anyway. A "not joined" answer expires in twenty seconds so the
+   * check right after a reader taps the channel and returns is fresh instead of
+   * replaying the old no. Unknown (Telegram refused) is not cached at all.
+   */
+  private readonly membershipCache = new Map<
+    string,
+    { joined: boolean; at: number }
+  >();
+  /** Last time a gate message was sent to a user, so a burst of messages does
+   *  not produce a burst of identical join prompts. */
+  private readonly gateSentAt = new Map<number, number>();
+  private botIdCache: { id: number | null; at: number } | null = null;
+  /** Staff answers, cached five minutes. The gate asks per private message; a
+   *  role change is not urgent enough to pay a database read every time. */
+  private readonly adminCache = new Map<number, { value: boolean; at: number }>();
+  /**
+   * Enabled bot links, shared by the gate and `/links`.
+   *
+   * The gate runs on every private message; a database round trip there would
+   * tax every interaction for a list that changes maybe once a month. The cache
+   * is one minute old at most, and every admin write clears it immediately.
+   */
+  private botLinksCache: { links: BotLinkRow[]; at: number } | null = null;
 
   private async deleteMessage(chatId: number, messageId: number) {
     try {
@@ -845,6 +889,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // Persisted to Postgres so API restarts (Render free tier) don't lose it.
     const msgDoc = msg.document ?? msg.video ?? msg.audio;
     const fromId = msg.from?.id ?? chatId;
+    // The join gate runs before anything else in a private chat: no catalogue,
+    // no file and no wizard until the reader is in the channel(s) the owner
+    // marked as required. Staff bypass it (they must be able to run the bot).
+    // A Telegram error never locks everyone out — see membershipGate.
+    const forceGate = (msg.text ?? '').trim().startsWith('/start');
+    if (
+      msg.chat.type === 'private' &&
+      !(await this.membershipGate(chatId, fromId, threadId, forceGate))
+    ) {
+      return;
+    }
     // remember the most recent photo — used by the wizard to set a cover
     const photo = msg.photo && msg.photo.length > 0 ? msg.photo[msg.photo.length - 1] : undefined;
     if (photo) {
@@ -1030,6 +1085,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.sendText(chatId, 'Report sent to the moderators. Thank you.', threadId);
         break;
       }
+      case '/links':
+        await this.sendBotLinks(chatId, threadId);
+        break;
       case '/help':
         await this.pushNav(fromId, { key: 'help' });
         await this.sendHelp(chatId, threadId, undefined, undefined, fromId);
@@ -1406,6 +1464,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       /* ignore */
     }
     const uid = cb.from.id;
+    // The gate's own button must always be processed, even though the reader is
+    // still outside the channel. Everything else in a private chat is gated.
+    if (data === 'gate:check') {
+      await this.recheckGate(chatId, uid, null);
+      return;
+    }
+    // Anything that hands over a file is checked fresh, not from the five-
+    // minute cache: leaving the channel must cost the service at the next
+    // download or /start.
+    const forceGate = data.startsWith('dl') || data.startsWith('download_');
+    if (
+      cb.message?.chat.type === 'private' &&
+      !(await this.membershipGate(chatId, uid, null, forceGate))
+    ) {
+      return;
+    }
     // If the tapped bubble is a PHOTO (course card with a cover), it can't be
     // edited into a text view — delete it and render the target as a fresh
     // message instead (Argo-style replace, keeps the chat clean).
@@ -1615,6 +1689,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } else if (data === 'home' || data === 'start') {
       await this.pushNav(uid, { key: 'home' });
       await this.sendWelcome(chatId, undefined, msgId, uid);
+    } else if (data === 'links') {
+      await this.sendBotLinks(chatId, undefined, msgId);
     } else if (data === 'stats') {
       await this.pushNav(uid, { key: 'stats' });
       await this.sendStats(chatId, undefined, msgId, uid);
@@ -1718,6 +1794,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           { text: '🗂 Categories', callback_data: 'categories' },
           { text: '👨‍🏫 Instructors', callback_data: 'instructors' },
         ],
+        [{ text: '🔗 Links', callback_data: 'links' }],
       ];
       if (userId) {
         const nav = await this.navRowFor(userId);
@@ -1756,6 +1833,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         break;
       case QUICK.random:
         await this.sendRandomCourse(chatId, threadId, undefined, userId);
+        break;
+      case QUICK.links:
+        await this.sendBotLinks(chatId, threadId);
         break;
       case QUICK.support:
         await this.pushNav(userId, { key: 'support' });
@@ -1798,6 +1878,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `${DIV}\n` +
       `<code>/support</code> — message the team; replies arrive in this chat\n` +
       `<code>/done</code> — close the current conversation when it is solved\n` +
+      `<code>/links</code> — every channel, group and page in one place\n` +
       `In the group, reply to a bad message with <code>/report</code> to flag it.\n\n` +
       `✦ <b>⚙️ Your account</b>\n` +
       `${DIV}\n` +
@@ -3828,6 +3909,265 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   // Admin commands
   // ---------------------------------------------------------------
 
+  // ---------------------------------------------------------------
+  // Bot links + join gate
+  // ---------------------------------------------------------------
+
+  /**
+   * Can the dashboard trust a membership check for this chat? The bot has to be
+   * an administrator in a channel (and, in practice, in a supergroup) before
+   * getChatMember answers about someone else. Used by the admin health row so a
+   * gate that can never pass is visible instead of silently failing open.
+   */
+  async canVerifyMembership(chatRef: string): Promise<{ ok: boolean; detail?: string }> {
+    if (!this.enabled) return { ok: false, detail: 'The bot token is not configured.' };
+    const ref = (chatRef ?? '').trim();
+    if (!ref) return { ok: false, detail: 'No public @username is saved for this link.' };
+    const id = await this.botId();
+    if (!id) return { ok: false, detail: 'The bot could not identify itself to Telegram.' };
+    try {
+      const json = (await (await this.api('getChatMember', { chat_id: ref, user_id: id })).json()) as {
+        ok: boolean;
+        result?: { status?: string };
+        description?: string;
+      };
+      if (!json.ok) {
+        return { ok: false, detail: json.description ?? 'Telegram refused the check.' };
+      }
+      const status = json.result?.status ?? 'unknown';
+      return {
+        ok: status === 'administrator' || status === 'creator',
+        detail:
+          status === 'administrator' || status === 'creator'
+            ? 'The bot is an administrator here.'
+            : `The bot is “${status}” — promote it to administrator so it can see who joined.`,
+      };
+    } catch (err) {
+      return { ok: false, detail: (err as Error).message };
+    }
+  }
+
+  /**
+   * Membership of one reader in one chat.
+   *
+   * true/false is Telegram's answer; null means "could not ask" (the bot lost
+   * admin rights, the chat was deleted, the network failed). The caller treats
+   * null as "let them through after they tap the button" — a permissions
+   * mistake must never lock every reader out of the service.
+   */
+  private async membership(chatRef: string, userId: number): Promise<boolean | null> {
+    const key = `${userId}:${chatRef}`;
+    const hit = this.membershipCache.get(key);
+    // A member who leaves is stopped at the next /start or download, which
+    // force a fresh check; five minutes otherwise keeps scrolling free of
+    // Telegram round trips.
+    if (hit && Date.now() - hit.at < (hit.joined ? 5 * 60_000 : 20_000)) return hit.joined;
+    try {
+      const json = (await (
+        await this.api('getChatMember', { chat_id: chatRef, user_id: userId })
+      ).json()) as {
+        ok: boolean;
+        result?: { status?: string; is_member?: boolean };
+        description?: string;
+      };
+      if (!json.ok) {
+        const description = json.description ?? '';
+        // A user who never joined is reported as "user not found" /
+        // USER_NOT_PARTICIPANT; that is a definitive no. A missing chat or
+        // missing rights is not.
+        if (/user not found|participant not found|USER_NOT_PARTICIPANT/i.test(description)) {
+          this.membershipCache.set(key, { joined: false, at: Date.now() });
+          return false;
+        }
+        this.logger.warn(`getChatMember(${chatRef}, ${userId}) failed: ${description}`);
+        return null;
+      }
+      const status = json.result?.status;
+      const joined =
+        status === 'creator' ||
+        status === 'administrator' ||
+        status === 'member' ||
+        (status === 'restricted' && json.result?.is_member === true);
+      this.membershipCache.set(key, { joined, at: Date.now() });
+      return joined;
+    } catch (err) {
+      this.logger.warn(`getChatMember(${chatRef}, ${userId}) error: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  /** Enabled links, cached for a minute; empty (never fatal) if the table is absent. */
+  private async enabledBotLinks(): Promise<BotLinkRow[]> {
+    if (this.botLinksCache && Date.now() - this.botLinksCache.at < 60_000) {
+      return this.botLinksCache.links;
+    }
+    try {
+      const links = (await this.prisma.botLink.findMany({
+        where: { enabled: true },
+        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      })) as BotLinkRow[];
+      this.botLinksCache = { links, at: Date.now() };
+      return links;
+    } catch (err) {
+      // The table may not exist yet on an older database. A missing gate is
+      // better than a bot that cannot start for anyone.
+      this.logger.warn(`bot links unavailable: ${(err as Error).message}`);
+      return this.botLinksCache?.links ?? [];
+    }
+  }
+
+  /** Called by the admin API after any write, so a new link is live at once. */
+  invalidateBotLinksCache() {
+    this.botLinksCache = null;
+  }
+
+  /** Enabled links the owner marked as "join before using the bot". */
+  private async requiredBotLinks() {
+    return (await this.enabledBotLinks()).filter(
+      (link) => link.requireJoin && link.kind === 'telegram' && link.chatRef,
+    );
+  }
+
+  /**
+   * The single entry point for the gate. Returns true when the reader may use
+   * the bot, false when a join prompt was sent (or is still fresh).
+   */
+  private async membershipGate(
+    chatId: number,
+    userId: number,
+    threadId?: number | null,
+    force = false,
+  ): Promise<boolean> {
+    if (!this.enabled) return true;
+    // Order matters for speed: the cached link list answers "is the gate even
+    // on?" without touching the database, so an un-gated bot pays nothing.
+    const checkable = await this.requiredBotLinks();
+    if (!checkable.length) return true;
+    // Only a gated bot asks whether this reader is staff — one indexed lookup,
+    // and never while the gate is off.
+    if (await this.isAdmin(userId)) return true;
+
+    const results = await Promise.all(
+      checkable.map((link) => {
+        // /start and a download always ask Telegram again, so a reader who
+        // joined earlier and left later is stopped on the next request.
+        if (force) this.membershipCache.delete(`${userId}:${link.chatRef!}`);
+        return this.membership(link.chatRef!, userId);
+      }),
+    );
+    // null is not a pass on its own: the reader still gets the prompt, but the
+    // prompt tells them the button will let them in if the check is broken.
+    if (results.every((joined) => joined === true)) return true;
+
+    const last = this.gateSentAt.get(userId) ?? 0;
+    if (Date.now() - last < 15_000) return false;
+    this.gateSentAt.set(userId, Date.now());
+    await this.sendGate(chatId, checkable, threadId, results.some((r) => r === null));
+    return false;
+  }
+
+  private gateKeyboard(
+    links: { label: string; url: string; action: string; kind: string }[],
+  ): KbButton[][] {
+    const rows: KbButton[][] = links.map((link) => [
+      {
+        text: `${link.action === 'join' ? '📢' : '🔗'} ${link.label}`.slice(0, 64),
+        url: botLinkHref(link, APP_URL),
+      },
+    ]);
+    rows.push([{ text: '✅ I joined — check again', callback_data: 'gate:check', style: 'success' }]);
+    return rows;
+  }
+
+  private async sendGate(
+    chatId: number,
+    links: { label: string; url: string; action: string; kind: string }[],
+    threadId?: number | null,
+    unverifiable = false,
+  ) {
+    const names = links.map((link) => `<b>${esc(link.label)}</b>`).join(', ');
+    await this.sendRich(
+      chatId,
+      `${this.brandHeader('One quick step')}\n\n` +
+        `Join ${names} to unlock the catalogue and downloads.\n\n` +
+        `Tap the button, join, then come back here — the bot checks automatically ` +
+        `when you open it again, or tap <b>I joined</b> below.\n` +
+        (unverifiable
+          ? `\n<i>If you have already joined and the check keeps failing, the button still lets you in.</i>`
+          : ''),
+      threadId,
+      this.gateKeyboard(links),
+    );
+  }
+
+  /** The "I joined" button: re-ask Telegram, then start the service. */
+  private async recheckGate(chatId: number, userId: number, threadId?: number | null) {
+    const links = (await this.requiredBotLinks()).filter((link) => link.chatRef);
+    if (!links.length) {
+      await this.pushNav(userId, { key: 'home' });
+      await this.sendWelcome(chatId, threadId, undefined, userId);
+      return;
+    }
+    for (const link of links) this.membershipCache.delete(`${userId}:${link.chatRef!}`);
+    const results = await Promise.all(
+      links.map((link) => this.membership(link.chatRef!, userId)),
+    );
+    if (results.every((joined) => joined === true)) {
+      this.gateSentAt.delete(userId);
+      await this.pushNav(userId, { key: 'home' });
+      await this.sendWelcome(chatId, threadId, undefined, userId);
+      return;
+    }
+    // Fail open only when nothing said no. A definitive "not a member" on any
+    // required link always wins: an error on another link must not be used to
+    // slip past a check that did succeed in saying no.
+    if (!results.some((joined) => joined === false)) {
+      this.logger.warn(`Gate check unavailable; admitting ${userId} on their confirmation.`);
+      this.gateSentAt.delete(userId);
+      await this.pushNav(userId, { key: 'home' });
+      await this.sendWelcome(chatId, threadId, undefined, userId);
+      return;
+    }
+    await this.sendRich(
+      chatId,
+      `${this.brandHeader('Not yet')}\n\n` +
+        `Telegram still shows you outside ${links.map((l) => `<b>${esc(l.label)}</b>`).join(', ')}.\n` +
+        `Join first, then tap the button again.`,
+      threadId,
+      this.gateKeyboard(links),
+    );
+  }
+
+  /**
+   * `/links` and the Home button: every channel, group and page the owner has
+   * added, as URL buttons. Internal paths open the web app; external links open
+   * where they point.
+   */
+  private async sendBotLinks(chatId: number, threadId?: number | null, editMessageId?: number) {
+    const links = await this.enabledBotLinks();
+    if (!links.length) {
+      await this.sendText(
+        chatId,
+        'No links have been added yet. Ask an admin to add one in the dashboard.',
+        threadId,
+      );
+      return;
+    }
+    const rows: KbButton[][] = links.map((link) => [
+      {
+        text: `${link.action === 'join' ? '📢' : link.action === 'view' ? '👁' : '🔗'} ${link.label}`.slice(0, 64),
+        url: botLinkHref(link, APP_URL),
+      },
+    ]);
+    const html =
+      `${this.brandHeader('Links')}\n\n` +
+      `Everything worth opening, in one place. ${
+        links.some((l) => l.requireJoin) ? 'Joining the channel unlocks the bot.' : ''
+      }`;
+    if (editMessageId) await this.editRich(chatId, editMessageId, html, rows);
+    else await this.sendRich(chatId, html, threadId, rows);
+  }
+
   private async isAdmin(fromId: number): Promise<boolean> {
     const envAdmins = (process.env.TELEGRAM_ADMIN_IDS || '')
       .split(',')
@@ -3835,11 +4175,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       .filter(Boolean)
       .map(Number);
     if (envAdmins.includes(fromId)) return true;
+    const cached = this.adminCache.get(fromId);
+    if (cached && Date.now() - cached.at < 5 * 60_000) return cached.value;
     const staff = await this.prisma.user.findFirst({
       where: { telegramId: BigInt(fromId), isStaff: true },
       select: { id: true },
     });
-    return Boolean(staff);
+    const value = Boolean(staff);
+    this.adminCache.set(fromId, { value, at: Date.now() });
+    return value;
   }
 
   // ---------------------------------------------------------------
@@ -8254,7 +8598,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         [{ text: QUICK.browse }, { text: QUICK.search }],
         [{ text: QUICK.index }, { text: QUICK.categories }],
         [{ text: QUICK.instructors }, { text: QUICK.random }],
-        [{ text: QUICK.support }, { text: QUICK.help }],
+        [{ text: QUICK.support }, { text: QUICK.links }],
+        [{ text: QUICK.help }],
       ],
       resize_keyboard: true,
       is_persistent: true,

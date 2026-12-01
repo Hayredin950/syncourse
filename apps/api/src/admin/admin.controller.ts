@@ -447,6 +447,45 @@ class BroadcastDto {
   text: string;
 }
 
+/**
+ * A button the bot shows. `requireJoin` is the gate; the service validates the
+ * URL/kind pairing, so this DTO only enforces the shape a bad request can break.
+ */
+class AdminBotLinkDto {
+  @IsOptional()
+  @IsString()
+  label?: string;
+
+  @IsOptional()
+  @IsString()
+  url?: string;
+
+  @IsOptional()
+  @IsIn(['telegram', 'external', 'internal'])
+  kind?: string;
+
+  @IsOptional()
+  @IsIn(['join', 'view', 'open'])
+  action?: string;
+
+  @IsOptional()
+  @IsString()
+  chatRef?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  requireJoin?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  position?: number;
+}
+
 class AdminSupportSettingsDto {
   @IsOptional()
   @IsString()
@@ -970,6 +1009,43 @@ export class AdminController {
     @Param('linkId') linkId: string,
   ) {
     return this.admin.removeTelegramFile(user.id, slug, linkId);
+  }
+
+  // -----------------------------------------------------------------
+  // Bot links — buttons the bot shows, and the join-before-use gate
+  // -----------------------------------------------------------------
+
+  /** Staff-only. Every bot button, in display order. */
+  @Get('bot-links')
+  botLinks(@CurrentUser() user: AuthUser) {
+    return this.admin.listBotLinks(user.id);
+  }
+
+  /** Staff-only. Whether the bot can verify each required link's membership. */
+  @Get('bot-links/health')
+  botLinksHealth(@CurrentUser() user: AuthUser) {
+    return this.admin.botLinksHealth(user.id);
+  }
+
+  /** Staff-only. Add a channel, group, site link or external URL. */
+  @Post('bot-links')
+  createBotLink(@CurrentUser() user: AuthUser, @Body() dto: AdminBotLinkDto) {
+    return this.admin.createBotLink(user.id, dto);
+  }
+
+  /** Staff-only. Rename, retarget, reorder or gate an existing link. */
+  @Patch('bot-links/:id')
+  updateBotLink(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AdminBotLinkDto,
+  ) {
+    return this.admin.updateBotLink(user.id, id, dto);
+  }
+
+  @Delete('bot-links/:id')
+  deleteBotLink(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.admin.deleteBotLink(user.id, id);
   }
 
   // -----------------------------------------------------------------

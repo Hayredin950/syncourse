@@ -983,6 +983,33 @@ model PlanPricing {
   updatedBy   String?
 }
 
+/// A link the bot offers as a button, managed from the dashboard.
+///
+/// `kind` decides how the URL is read: `telegram` (a public @channel/group),
+/// `external` (any https URL) or `internal` (a path on this site, expanded
+/// with the app's base URL). `action` is only the wording (join/view/open).
+///
+/// `requireJoin` turns this link into a gate: the bot checks the reader's
+/// membership with getChatMember before it will serve anything. A row without
+/// a checkable public username cannot be used as a gate — the admin API
+/// rejects it rather than shipping a gate that can never pass.
+model BotLink {
+  id          String   @id @default(cuid())
+  label       String
+  url         String
+  kind        String   @default("telegram") // telegram | external | internal
+  action      String   @default("join") // join | view | open
+  /// Public @username or numeric chat id used for membership checks.
+  chatRef     String?
+  requireJoin Boolean  @default(false)
+  enabled     Boolean  @default(true)
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([enabled, position])
+}
+
 // ---------------------------------------------------------------
 // Telegram bot — group topic → course file serving
 // ---------------------------------------------------------------

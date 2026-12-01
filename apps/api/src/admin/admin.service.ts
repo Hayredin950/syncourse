@@ -15,6 +15,11 @@ import { SupportService, type SupportSettingsInput } from '../support/support.se
 import { planForId, plansList, premiumExpiresAt } from '../payments/plans';
 import { PricingService } from '../payments/pricing.service';
 import { HAS_BYTES_WHERE } from '../common/file-rules';
+import {
+  botLinkHref,
+  prepareBotLink,
+  type BotLinkInput,
+} from '../common/bot-links';
 import { bumpVersion, legalTitle } from '../legal/legal.constants';
 import { matchRows } from '../common/match-rows';
 
@@ -2619,6 +2624,104 @@ export class AdminService {
   // -----------------------------------------------------------------
   // Support — contact card + ticket inbox
   // -----------------------------------------------------------------
+
+  // -----------------------------------------------------------------
+  // Bot links — dashboard-managed buttons and the join gate
+  // -----------------------------------------------------------------
+
+  /** Staff-only. Every bot button in display order, with its final href. */
+  async listBotLinks(userId: string) {
+    await this.assertStaff(userId);
+    const rows = await this.prisma.botLink.findMany({
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+    });
+    return rows.map((row) => this.botLinkView(row));
+  }
+
+  private botLinkView<T extends { url: string; kind: string; chatRef: string | null }>(row: T) {
+    const appUrl = process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev';
+    return {
+      ...row,
+      href: botLinkHref(row, appUrl),
+      // A gate can only be enforced when Telegram knows the chat and the bot
+      // is allowed to ask. `health` confirms the second half.
+      checkable: row.kind === 'telegram' && Boolean(row.chatRef),
+    };
+  }
+
+  /** Staff-only. Can the bot actually see each required link's members? */
+  async botLinksHealth(userId: string) {
+    await this.assertStaff(userId);
+    const links = await this.prisma.botLink.findMany({
+      where: { enabled: true, requireJoin: true },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+    });
+    const checks = await Promise.all(
+      links.map(async (link) => ({
+        id: link.id,
+        label: link.label,
+        chatRef: link.chatRef,
+        ...(await this.telegram.canVerifyMembership(link.chatRef ?? '')),
+      })),
+    );
+    return { links: checks };
+  }
+
+  async createBotLink(userId: string, input: BotLinkInput) {
+    await this.assertStaff(userId);
+    const prepared = prepareBotLink(input);
+    if ('error' in prepared) throw new BadRequestException(prepared.error);
+    const last = await this.prisma.botLink.aggregate({ _max: { position: true } });
+    const created = await this.prisma.botLink.create({
+      data: {
+        ...prepared.value,
+        enabled: input.enabled !== false,
+        position: input.position ?? (last._max.position ?? -1) + 1,
+      },
+    });
+    // The bot caches the enabled list for a minute; a save must be visible now.
+    this.telegram.invalidateBotLinksCache();
+    return this.botLinkView(created);
+  }
+
+  async updateBotLink(userId: string, id: string, input: BotLinkInput) {
+    await this.assertStaff(userId);
+    const existing = await this.prisma.botLink.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('That bot link no longer exists.');
+
+    // A partial edit still has to be validated as a whole row: switching a
+    // channel link to an external URL must drop its chatRef and its gate.
+    const merged = {
+      label: input.label ?? existing.label,
+      url: input.url ?? existing.url,
+      kind: input.kind ?? existing.kind,
+      action: input.action ?? existing.action,
+      chatRef: input.chatRef === undefined ? existing.chatRef : input.chatRef,
+      requireJoin: input.requireJoin ?? existing.requireJoin,
+    };
+    const prepared = prepareBotLink(merged);
+    if ('error' in prepared) throw new BadRequestException(prepared.error);
+
+    const updated = await this.prisma.botLink.update({
+      where: { id },
+      data: {
+        ...prepared.value,
+        ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+        ...(input.position === undefined ? {} : { position: input.position }),
+      },
+    });
+    this.telegram.invalidateBotLinksCache();
+    return this.botLinkView(updated);
+  }
+
+  async deleteBotLink(userId: string, id: string) {
+    await this.assertStaff(userId);
+    const existing = await this.prisma.botLink.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('That bot link no longer exists.');
+    await this.prisma.botLink.delete({ where: { id } });
+    this.telegram.invalidateBotLinksCache();
+    return { ok: true };
+  }
 
   async getSupportSettings(userId: string) {
     await this.assertStaff(userId);
