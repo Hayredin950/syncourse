@@ -201,10 +201,21 @@ jobs:
           RENAME_SPLIT: ${{ inputs.rename_split }}
           REVIEW_NEEDED: ${{ inputs.review_needed }}
           RECLEAN: ${{ inputs.reclean }}
+          RETRY_DEPTH: ${{ inputs.retry_depth || '0' }}
         run: |
           # The form's 1900 default is the bot ceiling, not a deliberate bound:
           # when the dedicated session is chosen, lift it to the user ceiling.
           if [ "$USER_SESSION" = "true" ] && [ "$MAX_MB" = "1900" ]; then MAX_MB=3900; fi
+          # A previous batch that settled nothing is usually a login collision:
+          # Telegram still has the old key on a dead connection. Give that
+          # connection time to expire before claiming files again, so the retry
+          # starts from a clean process instead of piling connections on top.
+          if [ "${RETRY_DEPTH:-0}" -gt 0 ] 2>/dev/null; then
+            delay=$((RETRY_DEPTH * 600))
+            if [ "$delay" -gt 1800 ]; then delay=1800; fi
+            echo "previous attempt made no progress; waiting ${delay}s before retrying"
+            sleep "$delay"
+          fi
           args=(--limit "$LIMIT" --min-mb "$MIN_MB" --max-mb "$MAX_MB" --concurrency "$CONCURRENCY")
           if [ "$USER_SESSION" = "true" ]; then args+=(--user-session); fi
           if [ -n "$COURSE" ]; then args+=(--course "$COURSE"); fi
