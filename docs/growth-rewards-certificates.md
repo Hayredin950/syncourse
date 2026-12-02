@@ -13,8 +13,16 @@ catalogue); referral rewards are single-course unlocks, not Premium days;
 referee reward is 0% by default; per-course access is 6 months with download;
 and prices must be market-based, with the previous and current price both
 visible. Section 1.1 is now the controlling policy. Where a later section is
-softer, Section 1.1 wins. A first market research pass and a proposed test grid
-are in D.2–D.3.
+softer, Section 1.1 wins. A first market research pass is in D.2; the pricing
+proposal it supported was superseded by revision 3.0 (D.3–D.4).
+
+**Revision 3.0 (2026-12-02).** Payment fees were checked, the owner confirmed
+zero content cost and free hosting, and the pricing hypothesis was replaced by
+an approved launch ladder. The decisions now live in D.3 (founding and standard
+prices, per-course bands, student/diaspora/bulk tiers, and the accepted
+two-download monthly cap) and D.4 (TikurPay, Telebirr, CBE and gateway fees, the
+real cost per sale, and the switch point between TikurPay modes). The earlier
+499 / 1,349 / 2,499 proposal is withdrawn.
 
 ## 1. What already exists
 
@@ -141,10 +149,13 @@ catalogue on a pirate channel. Therefore:
 - **Market sheet first.** Before a price change, the owner records the local
   competitor set, a purchasing-power check, payment fees, content cost and the
   expected piracy loss. Prices come from that sheet, not from round numbers.
-- **The current 149 / 349 / 549 ETB are placeholders, not a recommendation.**
-  A flat 500 ETB for the whole catalogue is not viable: it underprices
-  expensive packs, and a single download can leak them. Subscription and
-  per-course prices must be set separately.
+- **The shipped 149 / 349 / 549 ETB are placeholders and are now replaced by a
+  decided launch ladder (D.3).** The code still serves the placeholders until
+  the owner applies the change through `PlanPricing` / `PriceChange`; this
+  document is the decision record, not a deploy. A flat price for the whole
+  catalogue is still rejected: a single download can leak a pack, so the
+  subscription and the per-course prices are set separately and the
+  subscription carries the download cap.
 - **Admin controls:** each tier's ETB and USD price, the best-value badge,
   scheduled future prices, real-dated discounts and one-click rollback.
   Durations stay code-owned. Every change stores old price, new price,
@@ -160,7 +171,8 @@ catalogue on a pirate channel. Therefore:
   already exist but are not wired to checkout. Planned model: each course is
   `free`, `included` (subscription) or `paid`; a paid course is bought once and
   grants `CourseAccess`; the all-access subscription includes every course and
-  stays the better deal. A per-course price is set individually from the market
+  stays the better deal, capped at **2 course downloads per month** (D.3). A
+  per-course price is set individually from the market
   sheet, never as one flat number. **Default access is 6 months (180 days) with
   download allowed.** There is no streaming player yet, so a download unlock is
   the only honest per-course delivery today. The owner can change the duration
@@ -182,20 +194,23 @@ catalogue on a pirate channel. Therefore:
 
 Rules that follow from the sheet:
 
-- A per-course price must not undercut the subscription, but it must also not
-  be **dominated** by it. If one course costs less than a month of all-access,
-  nobody buys the subscription; if one course costs about the same as the
-  six-month plan, nobody buys the course. Keep per-course **above one month and
-  clearly below the six-month plan**, then let the subscription win on breadth.
-- Multi-month plans may discount against monthly, but the discount is capped:
-  target 10–20% for 3 months and no more than 20% for 6 months. The current
-  defaults do not meet that: 3 months is about 22% below 3× monthly and 6 months
-  is about 39% below 6× monthly. Under the new policy either the long-plan price
-  rises or the monthly price falls; 549 ETB cannot stay a permanent anchor if
-  the monthly price increases.
-- No plan may be priced below its variable cost plus a stated margin.
-- Re-check the sheet quarterly and before every permanent change; record the
-  date and the reason in `PriceChange`.
+- **A single course sits below one month, and two courses sit above it.** This
+  is the Udemy ladder the owner accepted: one course is 0.5–0.75× a monthly
+  plan, so a one-course buyer is never punished, and two normal courses cost
+  more than a month, so the subscription wins on breadth. A course must
+  **never** reach the six-month plan. The earlier "course must be above one
+  month" rule is withdrawn; it made the subscription look like the expensive
+  option for exactly the buyer who should upgrade.
+- **Long plans discount 10–20% against monthly, never more.** 3 months targets
+  ~10–13%, 6 months ~16–20%. The old defaults broke this (3 months was ~22%
+  off, 6 months ~39% off), which trained buyers to wait for the longest plan
+  and made the catalogue look cheap. The launch ladder in D.3 fixes it.
+- **No plan or course may be priced below its variable cost plus a stated
+  margin.** With zero content cost and free hosting, the variable cost is the
+  payment fee plus support time (D.4); the floor is low, so the real limit is
+  demand, not cost.
+- **Re-check the sheet quarterly and before every permanent change; record the
+  date and the reason in `PriceChange`.**
 
 #### D.2 Research pass — Ethiopian market, checked 1 Dec 2026
 
@@ -220,50 +235,155 @@ while others are per module.
 
 What the data says:
 
-- The **consumer self-study band is 199–399 ETB/month**. A 499 ETB/month plan is
-  at the top of that band but still plausible if the catalogue is clearly
-  broader than a single-school or single-topic platform.
-- **Per-course** has an external anchor at ~2,500 ETB (Ed Connect) and ~2,000
-  ETB (Udemy resale), but our own six-month plan at 2,499 ETB makes a 2,500 ETB
-  single course **dominated** — the buyer would pay the same for one pack as for
-  six months of everything. The sellable band is therefore **1,500–1,999 ETB**
-  for a normal pack: above one month (so it does not cannibalise the
-  subscription) and clearly below six months (so it is not irrational).
+- The **consumer self-study band is 199–399 ETB/month**. The launch entry of
+  199 ETB sits at the floor of that band and the standard 249 ETB at its lower
+  middle; both are deliberately below MySeed's 399 ETB, and a 499 ETB entry
+  would sit above the researched band with no evidence to support it for a new
+  catalogue.
+- **The 2,500 ETB per-course anchors are a different product.** Ed Connect and
+  Udemy resale sell one premium course at a time with no all-access plan at our
+  price point. Copying that absolute number would make one course cost more than
+  six months of everything, which is the definition of a dominated offer. The
+  per-course ladder here follows Udemy's **ratio** (course below monthly plan),
+  not its absolute price.
+- **At 149 ETB for a normal course**, two courses cost 298 ETB, more than the
+  199 ETB month, and six months cost 999 ETB — about 6.7 normal courses. That is
+  the Udemy shape: the course is an impulse buy, the subscription is the
+  rational choice for anyone who wants more than one.
 - **Career bootcamps (3,800–12,000 ETB/month or per program)** are a different
   product. They justify a later "career track" tier, not the base subscription.
-- The current **549 ETB for 6 months** is far below every reference and implies
-  a ~39% discount to monthly. It reads as a mistake, not a deal. It also cannot
-  fund per-course licensing or takedowns.
+- The shipped **549 ETB for 6 months** is 91.5 ETB/month, a ~39% discount. It is
+  not a deal, it is a pricing error: it undercuts every reference, breaks the
+  10–20% cap, and cannot fund support or takedowns. It must not survive the
+  launch.
 
-#### D.3 Proposed test grid (a proposal to test, not a final price list)
+#### D.3 Approved launch pricing (2026-12-02)
 
-These numbers fix the discount-cap problem and keep the subscription the obvious
-deal. They are candidates for a real A/B test, not a promise.
+The owner accepted this ladder, the two-download cap, and a founding period that
+ends at **90 days or 300 paid customers, whichever comes first**. It is a
+decision record; the shipped code still serves 149/349/549 until the owner
+applies it through `PlanPricing` / `PriceChange`.
 
-| Plan | Proposed ETB | Discount vs monthly | Reasoning |
-| --- | --- | --- | --- |
-| Monthly | 499 | — | Top of the 199–399 consumer band, justified by breadth |
-| 3 months | 1,349 | ~10% (vs 1,497) | Inside the 10–20% cap |
-| 6 months | 2,499 | ~16.5% (vs 2,994) | Inside the ≤20% cap; still the best value |
-| Per course | 1,500–1,999, set per pack | n/a | Above 1 month, below the 2,499 six-month plan; 2,500 would be dominated |
-| Diaspora / USD | separate tier, e.g. $9–15/month | n/a | Purchasing-power tier; confirm with owner |
+**Founding price (days 1–90 or first 300 paid, whichever first).** This is a
+real, dated offer, not a fake Udemy strike-through.
 
-Rules for the test:
+| Item | Founding ETB | Per month | Discount vs monthly |
+| --- | ---: | ---: | ---: |
+| 1 month | **199** | 199 | — |
+| 3 months | **539** | 180 | ~10% |
+| 6 months | **999** | 167 | ~16% |
+| Small course (1–3 modules) | **99** | — | — |
+| Normal course (most) | **149** | — | — |
+| Big course (8+ GB / 30+ modules) | **189** | — | — |
+| Student, 1 month (verified) | **149** | 149 | 25% |
+| Diaspora, 1 month | **$6.99** | — | card only |
 
-- A per-course buyer gets **180 days with download**; the subscription includes
-  every course for its duration. At 1,500–1,999 ETB for one pack, the 2,499 ETB
-  six-month plan is only 500–1,000 ETB more and includes the whole catalogue, so
-  the subscription is the obvious upsell. A 2,500 ETB course would break that
-  ladder and must not be used while the six-month plan is 2,499 ETB.
-- A flagship pack may go to ~2,200 ETB only if the six-month plan is raised
-  above it (for example 2,999 ETB); never price one course at or above the
-  all-access plan.
-- Keep 499/1,349/2,499 for at least one full billing cycle before changing
-  again, and store each change in `PriceChange` with the test result.
-- If 499 ETB/month converts poorly, test 399 ETB/month **and** raise the
-  long-plan prices so the caps still hold; never re-create the 39% gap.
-- Per-course prices are set individually from the sheet (D.1). A flat price for
-  every pack is explicitly rejected.
+**Standard price (after the founding period).**
+
+| Item | Standard ETB | Per month | Discount vs monthly |
+| --- | ---: | ---: | ---: |
+| 1 month | **249** | 249 | — |
+| 3 months | **649** | 216 | ~13% |
+| 6 months | **1,199** | 200 | ~20% |
+| Small course | **129** | — | — |
+| Normal course | **179** | — | — |
+| Big course | **219** | — | — |
+| Student, 1 month (verified) | **179** | 179 | 28% |
+| Diaspora, 1 month | **$6.99** | — | card only |
+
+**Bulk seats (both periods).** 5–9 seats 15% off, 10–19 seats 20% off, 20+
+seats 25% off. One invoice, named seats, one admin contact.
+
+Why these numbers:
+
+- A course is always **below one month** (149 < 199; 179 < 249), so a
+  one-course buyer is not overpaying versus a subscription.
+- **Two normal courses cost more than a month** (298 > 199; 358 > 249), so the
+  second course pushes the buyer to subscribe.
+- **Six months is ~6.7 normal courses** (999 ÷ 149; 1,199 ÷ 179). The
+  subscription is the rational choice for a heavy learner without making the
+  single-course buyer feel cheated.
+- Long plans discount **10–20%**, not 39%. Per month: 199 / 180 / 167 founding
+  and 249 / 216 / 200 standard.
+- 199 is the psychological entry point in Ethiopia and the floor of the
+  199–399 band; 249 standard leaves room for a verified student tier at 179.
+
+**Download cap (accepted, non-negotiable).**
+
+- A subscription includes **2 course downloads per month**. Extra course
+  downloads cost **99 ETB** each.
+- Subscription-granted access **ends with the subscription**. A separately
+  purchased course keeps the 180-day download access rule.
+- Each ZIP is watermarked with user id + order id, limited to 2 devices, and
+  revoked on refund or chargeback.
+- Without this cap, a 199 ETB month can download the whole catalogue and keep
+  it. With it, a 1-month subscriber gets at most 2 courses (worth 298 ETB) for
+  199, and a 6-month subscriber gets 12 courses (999 ETB, ~83 ETB/course) —
+  bounded, still below the 149 ETB course price.
+
+**Rules.**
+
+- The founding offer ends on the earlier of the stored `endsAt` or the 300th
+  paid customer. Both are real and visible; no resetting.
+- Anyone who buys at a founding price keeps it until that term expires. A price
+  change is announced 30 days ahead and stored in `PriceChange`.
+- A course buyer who subscribes within 30 days gets the course price credited
+  against the first subscription.
+- Never price one course at or above the all-access monthly plan; never let the
+  six-month plan cost less than ~5 normal courses.
+- No A/B test below ~300 visitors/week — the result would be noise. Use
+  sequential cohorts instead.
+- After the move to standard prices, watch four weeks. If paid conversion falls
+  more than 20% and MRR does not recover, revert or keep the student tier at the
+  founding price.
+- Per-course prices are still set individually from the sheet (D.1); the three
+  bands above are defaults, not a flat price for every pack.
+
+#### D.4 Payment fees and the real cost per sale
+
+Checked 2026-12-02. This replaces the earlier assumption that every sale loses
+about 2%.
+
+| Route | What it charges | On 199 ETB | On 999 ETB |
+| --- | --- | ---: | ---: |
+| TikurPay 2% deposit mode | 2% per verified checkout, no monthly fee | 3.98 | 19.98 |
+| TikurPay Starter | 200 ETB/month, 500 checkouts | 0.40 | 0.40 |
+| TikurPay Growth | 500 ETB/month, 1,300 checkouts | 0.38 | 0.38 |
+| TikurPay Pro | 1,000 ETB/month, 2,700 checkouts | 0.37 | 0.37 |
+| TikurPay Annual Scale | 3,000 ETB/year, 9,000 checkouts | 0.33 | 0.33 |
+| Telebirr merchant (online) | not published; agreement copy 0.5%, third-party report 0.8%, min 1 ETB, max 100 ETB, T+1 | 1.00–1.59 | 5.00–7.99 |
+| CBE merchant | not published; CBE-to-CBE transfer ~0.58 ETB (sender pays), other bank ~8.82 ETB | — | — |
+| Chapa | 2.5% | 4.98 | 24.98 |
+| ArifPay | ~2.8% | 5.57 | 27.97 |
+| LakiPay | 2.75% | 5.47 | 27.47 |
+| FenanPay | 2.5% + 15% VAT = 2.875% | 5.72 | 28.72 |
+| YagoutPay | 1% up to 1,000 ETB, 0.85% to 10,000, 0.75% above | ~2.00 | ~9.99 |
+
+What follows:
+
+- **TikurPay's 2% is only the pay-as-you-go mode.** Its plans are 0% per
+  transaction: you buy a monthly quota of verified checkouts. The switch point
+  is 10,000 ETB/month of sales (200 ÷ 2%), about 50 course sales at 199 or 25
+  at 399. Below that, stay on 2%; above it, move to Starter.
+- **Telebirr direct is cheap but manual.** At 0.5–0.8% it is 1–8 ETB per sale,
+  but the rate is unpublished and reconciliation is on you. Keep it as a
+  fallback, not the primary path, while TikurPay verifies CBE/Telebirr.
+- **CBE merchant pricing is unpublished.** A direct CBE transfer costs the
+  sender 0.58–8.82 ETB and the receiver nets the full amount, but it is manual.
+  Do not build a manual CBE reconciliation queue; let TikurPay verify it.
+- **Absorb the fee.** TikurPay's dashboard defaults the fee to the customer;
+  switch it to the merchant and price it in. A surprise 4 ETB at checkout costs
+  more trust than it saves.
+- **Content cost is 0 and hosting is free.** The only variable cost is the
+  payment fee plus support time. A 99 ETB course still nets ~97 ETB on the 2%
+  mode and ~98.60 on a plan. Cost is not what limits the price; demand is.
+- **Break-even is trivial.** The Starter plan (200 ETB/month) needs 2
+  subscribers at 199 ETB. The real targets are 200–300 paying subscribers
+  (~47,000–70,000 ETB MRR at standard prices) and a retention rate above 70%.
+- **Tax.** Confirm with an accountant whether these prices must include VAT.
+  If they do, a 15% VAT turns 199 into ~173 net; price accordingly.
+- **FX.** ETB prices are reviewed quarterly against inflation. The USD tier is
+  card-only and never mixed into ETB checkout.
 
 ### E. Certificates
 
@@ -590,10 +710,11 @@ Rollout order (each shippable alone, each behind the `admin` feature gate):
    audit). Certificates are already public, so hardening them is the safest
    first visible change.
 2. **Price history + scheduling + previous/current display + market sheet.**
-   The sheet (D.1–D.3) is drafted; no price change is published until the owner
-   signs it off and the research rows are re-verified.
+   The launch ladder (D.1–D.4) is approved; applying it still requires
+   re-verifying the research rows and writing each change to `PriceChange`.
 3. **Per-course access** (free / included / paid, `CourseAccess`), behind the
-   gate. Decide access duration and download policy before enabling; a
+   gate. The policy is decided in D.3 — 6-month (180-day) access, 2 course
+   downloads per subscription month — implement it before enabling; a
    downloaded file cannot be recalled.
 4. **Coupons** with real dates and the small ceiling, only if the owner wants
    them.
@@ -760,9 +881,10 @@ tests cover signature, tamper and revocation.
 2. **Download expiry:** the 6-month per-course window can stop new download
    links, but it cannot remove a file already downloaded. Confirm that is
    acceptable without DRM.
-3. **Market sheet:** the research pass is now in **D.2** and the proposed test
-   grid in **D.3**. Confirm the target segments and whether diaspora USD pricing
-   should be a separate tier.
+3. **Market sheet:** the research pass is in **D.2**, the approved founding and
+   standard ladder in **D.3**, and the fee analysis in **D.4**. Confirm the
+   student-verification method (ID + Telegram account) before the 149 ETB tier
+   goes live.
 4. **Previous-price display:** permanent history line (recommended) or only for
    30 days after a change? Both are honest; the data source is the same.
 5. **Provider-age strictness:** 90 days for both Syncourse and GitHub, with a
