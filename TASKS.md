@@ -142,18 +142,23 @@ already share tickets; email intake, categories and prefill are the real gaps.
 returns a MISS/REVALIDATED HTML response with the new bundle; tags are readable
 without hover; the 14-module list renders.
 
-**Status:** blocked
-**Verified before deploy:** tag computed colour `rgb(245, 242, 234)` on
-`#161513`; exported ML page renders `Show all 14 modules` and the 80-file list;
-`npm run build:pages -w apps/web` exports 103 course pages; web/API typechecks
-pass; `test:payments` 8/8 and `test:course-pricing` 6/6 pass; `git diff --check`
-clean.
-**Blocker.** Needs user confirmation to commit/push/deploy. Cloudflare cache
-purge needs valid credentials (`wrangler` OAuth token is expired and
-`CLOUDFLARE_API_TOKEN` is not set). Until the purge, the old ML URL can still
-serve the week-old HTML; the Vercel host
-(`https://syncourse-web.vercel.app/courses/complete-machine-learning-and-data-science-2021`)
-is an immediate workaround.
+**Status:** done
+**Evidence (live, after commit `9649a07`):**
+- CI run `46904963879` succeeded (typecheck API/web/Expo, audit, secret scan,
+  unit checks, builds).
+- `https://syncourse.pages.dev/courses/complete-machine-learning-and-data-science-2021`
+  now returns `Cache-Control: public, max-age=0, must-revalidate`; the
+  week-old `cf-cache-status: HIT` entry is gone.
+- Headless render of that live URL shows `These files are part of Premium`,
+  `Show all 14 modules` and four `file-module__title` rows.
+- Live computed `.tag-pill` is `color: rgb(245, 242, 234)` on
+  `rgba(245, 242, 234, 0.14)` with a visible border — readable without hover.
+- `/premium` serves the new "Browse everything." headline, `premium-steps`
+  and `method-single`; `/support` serves the anti-phishing line.
+- Vercel already serves the same HTML with `max-age=0, must-revalidate`.
+**Note.** No manual cache purge was needed: the new deployment replaced the
+cached entry and the new header prevents a week-long repeat. See the purge
+explanation in the reply.
 
 ---
 
@@ -270,9 +275,10 @@ filtered list.
 **Acceptance.** With channel joined and group not joined, only the group button
 appears; an unverifiable link stays. Covered by a unit test.
 
-**Status:** done (unit + typecheck); live bot needs the deploy in T-008
+**Status:** done (unit + typecheck + deployed in `9649a07`); live behaviour
+depends on Telegram's `getChatMember` answer for the reader.
 **Evidence:** `apps/api/src/common/bot-links.test.ts` → `test:bot-links` 5/5;
-`npm run typecheck -w apps/api` passes.
+`npm run typecheck -w apps/api` passes; CI `46904963879` succeeded.
 
 ---
 
