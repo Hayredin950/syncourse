@@ -25,10 +25,10 @@ export function RightRail() {
           </Link>
         )}
         <ul className="mt-3 space-y-1.5 text-xs text-muted">
-          <li>🎓 Every premium course</li>
-          <li>📥 Offline lessons in the app</li>
+          <li>🎓 Browse every premium course</li>
+          <li>📥 2 course downloads a month</li>
           <li>🏅 Certificates for finished courses</li>
-          <li>✨ Early lesson drops + bigger AI quota</li>
+          <li>✨ 7-day early access + bigger AI quota</li>
         </ul>
       </div>
 

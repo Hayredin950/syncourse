@@ -46,7 +46,12 @@ export function CourseDownloadSheet({
     };
   }, [slug]);
 
-  const locked = Boolean(course?.isPremium && !isPremium);
+  // The API redacts file ids for a locked reader; trust its answer rather than
+  // the client's plan flag, which cannot see a spent monthly allowance.
+  const locked = Boolean(
+    course?.isPremium && !(course.access ? course.access.canDownload : isPremium),
+  );
+  const quota = course?.access?.reason === "quota";
   const files = course?.telegramFiles ?? [];
   const modules = new Set(files.map((f) => f.moduleTitle ?? "__ungrouped__")).size;
 
@@ -78,14 +83,24 @@ export function CourseDownloadSheet({
       ) : locked ? (
         <div className="dark-panel dark-panel--pad" style={{ textAlign: "center" }}>
           <Lock size={26} className="rating" style={{ margin: "0 auto 10px" }} />
-          <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>These files are part of Premium</h3>
+          <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>
+            {quota ? "Both included downloads are used" : "These files are part of Premium"}
+          </h3>
           <p className="muted" style={{ fontSize: 13, margin: "0 auto 16px", maxWidth: 400 }}>
-            {plural(files.length, "file")} in {plural(modules, "module")} unlock with an active plan.
-            Your saved courses and progress stay free.
+            {quota
+              ? `This month's ${course.access?.quota?.limit ?? 2} included downloads are spent. Rent one more until the pass ends, or buy this course at the member price and keep it.`
+              : `${plural(files.length, "file")} in ${plural(modules, "module")} unlock with an active plan. Your saved courses and progress stay free.`}
           </p>
-          <Link href="/premium" className="btn primary" onClick={onClose}>
-            <Crown size={14} /> Unlock with Premium
-          </Link>
+          <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+            <Link href={`/courses/${course.slug}`} className="btn primary" onClick={onClose}>
+              {quota ? "See the real options" : "View the course"}
+            </Link>
+            {!quota && (
+              <Link href="/premium" className="btn" onClick={onClose}>
+                <Crown size={14} /> Unlock with Premium
+              </Link>
+            )}
+          </div>
         </div>
       ) : (
         <>
@@ -118,7 +133,7 @@ export function CourseDownloadSheet({
             </p>
           ) : (
             <div style={{ marginTop: 14, maxHeight: 360, overflowY: "auto" }}>
-              {files.map((f: TelegramFile) => (
+              {files.filter((f: TelegramFile) => Boolean(f.id)).map((f: TelegramFile) => (
                 <a
                   key={f.id}
                   href={botLink(`dlf_${f.id}`)}

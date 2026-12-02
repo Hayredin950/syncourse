@@ -5,7 +5,7 @@ import { useToast } from "@/lib/useToast";
 import type React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Award, Check, Download, Gift, MessageCircle, ShieldCheck, Sparkles, WifiOff, Zap } from "lucide-react";
+import { ArrowRight, Award, Check, Download, Gift, MessageCircle, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import { get, post } from "@/lib/api";
 import type { HomeData, Plan } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
@@ -49,13 +49,56 @@ interface PlanStatus {
   quotes: PlanQuote[];
 }
 
+interface CompareCell {
+  included: boolean;
+  text: string;
+}
+
+interface CompareRow {
+  key: string;
+  label: string;
+  free: CompareCell;
+  course: CompareCell;
+  premium: CompareCell;
+}
+
+interface PlanRow extends Plan {
+  months: number;
+  downloadsIncluded: number;
+  costPerIncludedCourseEtb: number | null;
+  savingsVsMonthlyEtb: number;
+  savingsVsMonthlyPct: number;
+  memberDiscountPct: number;
+  memberPriceNormalEtb: number;
+  buyingSeparatelyEtb: number | null;
+  savingsVsBuyingEtb: number | null;
+}
+
 interface CoursePricing {
   phase: "founding" | "standard";
+  currency: "ETB";
   extraDownloadEtb: number;
+  extraDownloadCap: number;
+  extraDownloadWindowDays: number;
+  extraDownloadTiers: string[];
   subscriptionDownloadsPerMonth: number;
   purchaseAccessDays: number;
+  memberPurchaseCap: number;
+  memberDiscounts: Record<string, number>;
   cheapestPlanEtb: number | null;
   bands: { small: number; normal: number; big: number };
+  plans: PlanRow[];
+  ai: { free: number; member: number; premium: number };
+  earlyAccess: { days: number };
+  certificate: {
+    name: string;
+    numbered: boolean;
+    publicVerification: boolean;
+    includedWithPurchase: boolean;
+    includedWithSubscription: boolean;
+  };
+  comparison: CompareRow[];
+  notes: string[];
 }
 
 /**
@@ -81,7 +124,7 @@ type MethodValue = (typeof METHODS)[number]["value"];
 
 export default function PremiumPage() {
   const router = useRouter();
-  const { token, loading } = useAuth();
+  const { token } = useAuth();
   const [plans, setPlans] = useState<Plan[]>([]);
   /* `plans.length === 0` is the skeleton branch below, so a failed request left
      the purchase page shimmering with no prices and no way to retry. */
@@ -113,23 +156,22 @@ export default function PremiumPage() {
       .catch(() => setPlansFailed(true));
   }, []);
 
+  // Prices and the comparison are public: a visitor deciding whether to join is
+  // exactly who needs to see the real cap, the real extra price and the real
+  // savings before being asked to sign in. Only the checkout needs an account,
+  // and it sends the reader to sign-in at that point instead of hiding the page.
   useEffect(() => {
-    // Buying a plan is an account action, so the whole page is gated, not just
-    // the checkout button. A deep link from a chat lands here logged out;
-    // send it to sign-in and come straight back.
-    if (!loading && !token) router.replace("/auth?next=/premium");
-  }, [loading, token, router]);
-
-  useEffect(() => {
-    if (!token) return;
     loadPlans();
-    loadStatus();
     get<CoursePricing>("/payments/course/pricing")
       .then(setCoursePricing)
       .catch(() => undefined);
     // The catalogue strip further down is decoration; its absence costs nothing.
     get<HomeData>("/home").then(setHome).catch(() => undefined);
-  }, [loadPlans, loadStatus, token]);
+  }, [loadPlans]);
+
+  useEffect(() => {
+    if (token) loadStatus();
+  }, [loadStatus, token]);
 
   useEffect(() => {
     // Public on purpose: the checkout page needs to know whether the bank rail
@@ -166,12 +208,13 @@ export default function PremiumPage() {
   // Real values from the API; the fallbacks match the shipped founding book so
   // the first paint never shows a different cap or price than checkout charges.
   const extraDownload = coursePricing?.extraDownloadEtb ?? 99;
+  const extraDownloadCap = coursePricing?.extraDownloadCap ?? 2;
   const monthlyDownloads = coursePricing?.subscriptionDownloadsPerMonth ?? 2;
   const purchaseDays = coursePricing?.purchaseAccessDays ?? 180;
-  const bands = coursePricing?.bands ?? { small: 99, normal: 149, big: 189 };
-  const cheapestPlan =
-    coursePricing?.cheapestPlanEtb ??
-    (plans.length ? Math.min(...plans.map((p) => p.priceEtb)) : null);
+  const ai = coursePricing?.ai ?? { free: 25, member: 150, premium: 1000 };
+  const earlyDays = coursePricing?.earlyAccess.days ?? 7;
+  const tablePlans = coursePricing?.plans ?? [];
+  const comparison = coursePricing?.comparison ?? [];
 
   const startCheckout = async (planId: string) => {
     if (!token) {
@@ -254,23 +297,6 @@ export default function PremiumPage() {
   const rails = checkout?.methods ?? tikur?.rails ?? {};
   const heroImages = (home?.trending ?? []).slice(0, 6).map((c) => c.thumbnailUrl).filter(Boolean) as string[];
 
-  // Also covers the prerendered HTML: at build time there is no session, so the
-  // page ships as a placeholder rather than a readable price list.
-  if (loading || !token) {
-    return (
-      <main className="page">
-        <MobileHeader title="Premium" />
-        <BackButton fallback="/me" />
-        <div className="sk-stack" role="status" aria-busy="true" style={{ marginTop: 24 }}>
-          <span className="sk-label">Checking your session…</span>
-          {[0, 1, 2].map((i) => (
-            <Sk key={i} className="sk-plan" />
-          ))}
-        </div>
-      </main>
-    );
-  }
-
   return (
     <main className="page">
       <MobileHeader title="Premium" />
@@ -287,21 +313,30 @@ export default function PremiumPage() {
         )}
         <div className="premium-hero__content">
           <span className="eyebrow">Syncourse premium</span>
-          <h1 className="display">Every lesson.<br />No friction.</h1>
+          <h1 className="display">The whole catalogue.<br />One fixed pass.</h1>
           <p>
-            Open every premium course and resource, download any {monthlyDownloads} courses a
+            Browse every premium course and resource, download any {monthlyDownloads} courses a
             month, and get course deliveries in Telegram. One fixed pass — it never auto-renews.
           </p>
           <div className="premium-hero__features">
             {[
-              [WifiOff, "Offline library", "Save app-hosted lessons and study without a signal."],
-              [Award, "Certificates", "A numbered certificate for every course you finish."],
+              [MessageCircle, "Telegram delivery", "Files arrive in your @syncourse_bot chat."],
+              [
+                Award,
+                coursePricing?.certificate.name ?? "Certificate of completion",
+                `For every course you finish — numbered, with a public verification page.`,
+              ],
               [
                 Download,
                 `${monthlyDownloads} course downloads a month`,
-                `Any ${monthlyDownloads} premium courses, refreshed every 30 days. Extra downloads are ${extraDownload} ETB.`,
+                `Any ${monthlyDownloads} premium courses every 30 days. Rental ${extraDownload} ETB (max ${extraDownloadCap}/30 days) or member price 10–20% off, kept ${purchaseDays} days.`,
               ],
-              [Sparkles, "Bigger AI quota", "A much larger daily allowance in the study assistant."],
+              [
+                Sparkles,
+                "Bigger AI quota",
+                `${ai.premium} questions a day, compared with ${ai.free} for visitors and ${ai.member} for signed-in accounts without a pass.`,
+              ],
+              [Zap, "Early access", `New courses open to members ${earlyDays} days before everyone else.`],
             ].map(([Icon, title, text]) => {
               const Glyph = Icon as typeof Zap;
               return (
@@ -411,7 +446,7 @@ export default function PremiumPage() {
                         ? `Active until ${fmtDate(status?.active?.expiresAt)}`
                         : upgrade
                           ? `${quote?.creditEtb ?? 0} ETB credited · ends ${fmtDate(quote?.targetExpiry)}`
-                          : `${p.durationDays} days · access on every device · no renewal`}
+                          : `${p.durationDays} days · access while signed in · no renewal`}
                     </small>
                     {!blocked && !upgrade && p.weeklyEtb > 0 && (
                       <small className="muted" style={{ display: "block", marginTop: 2 }}>
@@ -500,8 +535,9 @@ export default function PremiumPage() {
                 <h3>Payment verified — Premium is unlocked.</h3>
                 <p className="muted">
                   The transfer matched the plan amount and landed in the receiving account. Your
-                  pass is active: stream every premium course and download any {monthlyDownloads}{" "}
-                  courses this month. A {extraDownload} ETB extra download unlocks one more.
+                  pass is active: browse every premium course and download any {monthlyDownloads}{" "}
+                  courses this month. A {extraDownload} ETB rental unlocks one more until the pass
+                  ends.
                 </p>
               </div>
             ) : (
@@ -551,68 +587,167 @@ export default function PremiumPage() {
         )}
       </section>
 
-      {/* Subscription vs. one course — real cap, real extra price, no hype. */}
+      {/* Table A: what each option gives you. Every row and number is returned
+          by the API, so this table cannot advertise a rule checkout refuses. */}
       <section className="rail" style={{ marginTop: 34 }}>
         <div className="section-head">
-          <h2>Subscription or one course?</h2>
-          <span className="muted mono" style={{ fontSize: 10 }}>Compare what each gives you</span>
+          <h2>Compare Free, one course and Premium</h2>
+          <span className="muted mono" style={{ fontSize: 10 }}>Limits enforced by the API</span>
         </div>
         <p className="muted" style={{ fontSize: 12.5, margin: "0 0 16px", lineHeight: 1.6 }}>
-          A subscription is best when you are working through several courses. A single course is
-          cheaper when you only need that one pack.
+          Premium is a bundle discount, not unlimited access. You browse every course and module
+          list, then choose any {monthlyDownloads} courses every 30 days. A single course is cheaper
+          when you only need that one pack.
         </p>
-        <div className="course-compare">
-          <div className="course-compare__card">
-            <h3>One course</h3>
-            <div className="course-compare__price">
-              from {bands.small} ETB <small>one time</small>
-            </div>
-            <ul className="course-compare__list">
-              <li>
-                <Check size={13} /> {purchaseDays} days of access to that one course
-              </li>
-              <li>
-                <Check size={13} /> Download the files from its course page
-              </li>
-              <li>
-                <Check size={13} /> Stays yours after a subscription ends
-              </li>
-              <li>
-                <Check size={13} /> Price follows the pack: {bands.small} / {bands.normal} /{" "}
-                {bands.big} ETB for small / normal / big
-              </li>
-            </ul>
-            <p className="course-compare__note">
-              No account-wide access — this unlocks only the course you buy.
-            </p>
-          </div>
-          <div className="course-compare__card course-compare__card--featured">
-            <h3>Subscription</h3>
-            <div className="course-compare__price">
-              {cheapestPlan != null ? `from ${cheapestPlan} ETB` : "Monthly pass"}{" "}
-              <small>per month</small>
-            </div>
-            <ul className="course-compare__list">
-              <li>
-                <Check size={13} /> Stream every premium course while the pass is active
-              </li>
-              <li>
-                <Check size={13} /> {monthlyDownloads} course downloads every 30 days — any{" "}
-                {monthlyDownloads} distinct courses
-              </li>
-              <li>
-                <Check size={13} /> One extra download after that: {extraDownload} ETB per course
-              </li>
-              <li>
-                <Check size={13} /> Offline library, certificates and a larger AI quota
-              </li>
-            </ul>
-            <p className="course-compare__note">
-              Downloads granted by the pass end when it ends. A course you buy separately keeps its{" "}
-              {purchaseDays} days.
-            </p>
-          </div>
+        <div className="compare-scroll">
+          <table className="compare-table">
+            <thead>
+              <tr>
+                <th scope="col">What you get</th>
+                <th scope="col">Free</th>
+                <th scope="col">One course</th>
+                <th scope="col" className="recommended">Premium</th>
+              </tr>
+            </thead>
+            <tbody>
+              {comparison.map((row) => (
+                <tr key={row.key}>
+                  <th scope="row">{row.label}</th>
+                  {[row.free, row.course, row.premium].map((cell, i) => (
+                    <td key={i} className={i === 2 ? "recommended" : ""}>
+                      {cell.included ? (
+                        <span className="compare-yes">
+                          <Check size={13} /> {cell.text}
+                        </span>
+                      ) : (
+                        <span className="muted">{cell.text}</span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
+        {comparison.length === 0 && (
+          <p className="muted" style={{ fontSize: 12 }}>Loading the comparison…</p>
+        )}
+      </section>
+
+      {/* Table B: the plans. Savings, per-course cost and member prices are all
+          derived from the same live plan list the checkout charges. */}
+      <section className="rail" style={{ marginTop: 34 }}>
+        <div className="section-head">
+          <h2>Compare the Premium plans</h2>
+          <span className="muted mono" style={{ fontSize: 10 }}>One price, no auto-renewal</span>
+        </div>
+        <div className="compare-scroll">
+          <table className="compare-table compare-table--plans">
+            <thead>
+              <tr>
+                <th scope="col">Plan</th>
+                {tablePlans.map((p) => (
+                  <th key={p.id} scope="col" className={p.isBestValue ? "recommended" : ""}>
+                    {p.name}
+                    {p.isBestValue && (
+                      <span className="badge badge--solid" style={{ fontSize: 9, marginLeft: 8 }}>
+                        Best value
+                      </span>
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Price</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id} className={p.isBestValue ? "recommended" : ""}>
+                    {p.priceEtb.toLocaleString()} ETB
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">Per week</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id}>{p.weeklyEtb.toLocaleString()} ETB</td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">Included course downloads</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id}>{p.downloadsIncluded}</td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">Cost per included course</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id}>
+                    {p.costPerIncludedCourseEtb == null ? "—" : `${p.costPerIncludedCourseEtb} ETB`}
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">Same number of normal courses bought separately</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id}>
+                    {p.buyingSeparatelyEtb == null ? "—" : `${p.buyingSeparatelyEtb.toLocaleString()} ETB`}
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">You save vs buying separately</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id} className="compare-save">
+                    {p.savingsVsBuyingEtb == null || p.savingsVsBuyingEtb === 0
+                      ? "—"
+                      : `${p.savingsVsBuyingEtb.toLocaleString()} ETB`}
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">You save vs paying monthly</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id} className="compare-save">
+                    {p.savingsVsMonthlyEtb === 0
+                      ? "—"
+                      : `${p.savingsVsMonthlyEtb} ETB (${p.savingsVsMonthlyPct}%)`}
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">Member discount on extra courses</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id}>{p.memberDiscountPct}%</td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">Normal course at member price</th>
+                {tablePlans.map((p) => (
+                  <td key={p.id}>{p.memberPriceNormalEtb} ETB</td>
+                ))}
+              </tr>
+              <tr>
+                <th scope="row">Certificates, AI and early access</th>
+                <td colSpan={Math.max(1, tablePlans.length)}>
+                  Same on every plan: {coursePricing?.certificate.name ?? "certificate of completion"},{" "}
+                  {ai.premium} AI questions a day and {earlyDays}-day early access.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        {tablePlans.length === 0 && (
+          <p className="muted" style={{ fontSize: 12 }}>Loading the plan comparison…</p>
+        )}
+        <ul className="compare-notes">
+          {(coursePricing?.notes ?? [
+            `Downloads reset every 30 days. Unused downloads do not roll over.`,
+            `A subscription download ends when the pass ends; a course you buy keeps ${purchaseDays} days.`,
+          ]).map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
       </section>
 
       {/* Honest list of what the pass does today — no "unlimited" claims. */}
@@ -620,20 +755,23 @@ export default function PremiumPage() {
         <div className="section-head"><h2>What your pass actually includes</h2></div>
         <div className="activity-row">
           <div className="activity-card">
-            <span className="activity-icon"><WifiOff size={16} /></span>
+            <span className="activity-icon"><MessageCircle size={16} /></span>
             <span>
-              <strong>Offline library</strong>
+              <strong>Telegram delivery</strong>
               <span className="muted">
-                Save app-hosted lessons for offline study while the pass is active. A course you buy
-                keeps its {purchaseDays} days.
+                Files are sent by @syncourse_bot to your linked chat. A purchased course keeps its{" "}
+                {purchaseDays} days from purchase, even if the pass ends first.
               </span>
             </span>
           </div>
           <div className="activity-card">
             <span className="activity-icon"><Award size={16} /></span>
             <span>
-              <strong>Certificates</strong>
-              <span className="muted">Issue one per finished course, with a public verification page.</span>
+              <strong>{coursePricing?.certificate.name ?? "Certificate of completion"}</strong>
+              <span className="muted">
+                One per finished course, numbered and checked on a public verification page.
+                Included with a purchase too.
+              </span>
             </span>
           </div>
           <div className="activity-card">
@@ -641,16 +779,30 @@ export default function PremiumPage() {
             <span>
               <strong>{monthlyDownloads} course downloads a month</strong>
               <span className="muted">
-                Any {monthlyDownloads} distinct premium courses every 30 days. A {extraDownload} ETB
-                extra download unlocks one more until the pass ends.
+                Any {monthlyDownloads} distinct premium courses every 30 days. After that, rent one
+                for {extraDownload} ETB (max {extraDownloadCap} per 30 days) or buy at the member
+                price and keep it {purchaseDays} days.
               </span>
             </span>
           </div>
           <div className="activity-card">
             <span className="activity-icon"><Sparkles size={16} /></span>
             <span>
-              <strong>Bigger AI quota</strong>
-              <span className="muted">A larger daily allowance in the study assistant.</span>
+              <strong>{ai.premium} AI questions a day</strong>
+              <span className="muted">
+                Compared with {ai.free} a day for visitors and {ai.member} for signed-in accounts
+                without a pass.
+              </span>
+            </span>
+          </div>
+          <div className="activity-card">
+            <span className="activity-icon"><Zap size={16} /></span>
+            <span>
+              <strong>{earlyDays}-day early access</strong>
+              <span className="muted">
+                New courses published in the programme open to members {earlyDays} days before
+                everyone else.
+              </span>
             </span>
           </div>
         </div>

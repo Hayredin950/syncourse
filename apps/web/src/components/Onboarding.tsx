@@ -276,7 +276,7 @@ export default function Onboarding() {
             <div style={{ fontSize: 13 }}>
               <strong>Premium {wantsPremium && <Check size={12} />}</strong>
               <p className="muted" style={{ margin: "4px 0 0" }}>
-                Unlocks Premium packs, one-tap vault delivery, resume and offline library.
+                Unlocks Premium packs, one-tap Telegram delivery and resume.
                 {isPremium ? " Your pass is already active." : ""}
               </p>
               {!isPremium && (

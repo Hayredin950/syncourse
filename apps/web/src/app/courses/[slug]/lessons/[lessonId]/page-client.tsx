@@ -276,12 +276,12 @@ export default function LessonPage({
                 <>
                   <div className="text-2xl">🔒</div>
                   <div className="text-sm font-medium text-text">This lesson is locked</div>
-                  <div className="text-xs text-muted">Sign in, or upgrade to Premium, to watch this lesson.</div>
+                  <div className="text-xs text-muted">Unlock this course with a pass or a one-time purchase to watch it.</div>
                 </>
               ) : (
                 <>
                   <div className="text-2xl">▶</div>
-                  <div className="text-sm text-muted">Tap play to stream this lesson</div>
+                  <div className="text-sm text-muted">Tap play to watch this lesson</div>
                 </>
               )}
               {/* Was one button labelled "Go to course" that called `loadVideo`

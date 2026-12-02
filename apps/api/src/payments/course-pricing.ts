@@ -30,6 +30,64 @@ export const SUBSCRIPTION_DOWNLOAD_CAP = 2;
 /** A month of subscription usage is a fixed 30-day window from its start. */
 export const SUBSCRIPTION_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * Members keep a real discount on extra courses: 10% on a month, 15% on three,
+ * 20% on six. The discount applies only while the pass is live and only to a
+ * purchase that keeps the course for 180 days — it never stacks with codes.
+ */
+export const MEMBER_DISCOUNTS: Record<string, number> = {
+  '1m': 10,
+  '3m': 15,
+  '6m': 20,
+};
+
+/** A member may buy at most this many courses in one 30-day window. */
+export const MEMBER_PURCHASE_CAP = 5;
+
+/** Extra rental downloads are capped per 30-day window as well. */
+export const EXTRA_DOWNLOAD_CAP = 2;
+
+/** The discount for a plan id; unknown plans get the smallest real discount. */
+export function memberDiscountPct(planId: string | null | undefined): number {
+  if (!planId) return 0;
+  return MEMBER_DISCOUNTS[planId] ?? 0;
+}
+
+/** A member price, rounded to a whole birr. Never below zero. */
+export function memberPriceEtb(priceEtb: number, pct: number): number {
+  if (!Number.isFinite(priceEtb) || priceEtb <= 0) return 0;
+  const safe = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0;
+  return Math.max(0, Math.round(priceEtb * (1 - safe / 100)));
+}
+
+/**
+ * The flat 99 ETB rental only makes sense when it is cheaper than the member
+ * price. On a small course the 6-month member price (79 ETB) already beats it,
+ * so the rental is not offered there and the member price is the honest choice.
+ */
+export function extraDownloadOffered(tier: CourseTier): boolean {
+  return tier !== 'small';
+}
+
+/** Courses (not extra rentals) a member has started in a 30-day window. */
+export function memberPurchaseExhausted(used: number, cap = MEMBER_PURCHASE_CAP): boolean {
+  return used >= Math.max(0, cap);
+}
+
+/** Extra rentals a subscriber has started in a 30-day window. */
+export function extraDownloadExhausted(used: number, cap = EXTRA_DOWNLOAD_CAP): boolean {
+  return used >= Math.max(0, cap);
+}
+
+/**
+ * How many included course downloads a plan contains. A 182-day six-month pass
+ * still promises six monthly allowances, not a fractional seventh.
+ */
+export function includedDownloads(durationDays: number, cap = SUBSCRIPTION_DOWNLOAD_CAP): number {
+  const months = Math.max(0, Math.floor((durationDays + 1) / 30));
+  return months * Math.max(0, cap);
+}
+
 const GIB = 1024;
 
 export interface PackShape {

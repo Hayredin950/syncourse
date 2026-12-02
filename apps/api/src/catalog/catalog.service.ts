@@ -7,6 +7,7 @@ import { withPartNumbers } from '../telegram/part-numbering';
 import { parseManifest } from '../telegram/content-guard';
 import { combineRating } from '../reviews/rating';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
+import { AccessService } from '../payments/access.service';
 import { filterVisibleCategories } from './category-visibility';
 import { FeatureService, courseCategoryFilter } from '../features/features.service';
 import { HAS_BYTES_WHERE } from '../common/file-rules';
@@ -85,6 +86,7 @@ export class CatalogService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly feature: FeatureService,
+    private readonly access: AccessService,
   ) {}
 
   // ---------------------------------------------------------------
@@ -455,6 +457,27 @@ export class CatalogService {
       throw new NotFoundException('Course not found');
     }
 
+    // A locked reader may still see the module list and what is inside — that
+    // is the promotion. The server must not hand them a file id, Telegram
+    // handle or caption, because hiding a button is not protection: every
+    // stored id is reachable by reading the page's own data.
+    const entitlement = await this.access.entitlement(userId, {
+      id: course.id,
+      isPremium: course.isPremium,
+    });
+    // A course inside its seven-day window is Premium-first even when it is a
+    // free course, so its files must be withheld from non-members too. The
+    // lesson endpoints already enforce this; without it here the page would
+    // hand out the archive the lesson gate is protecting.
+    const early = isEarlyAccess(course.publishedAt);
+    const premiumActive = await this.access.isPremiumActive(userId);
+    const locked =
+      (course.isPremium && !entitlement.canDownload && !entitlement.owned) ||
+      (early && !course.isPremium && !premiumActive && !entitlement.owned);
+    const accessCanDownload = locked ? false : entitlement.canDownload;
+    const accessReason =
+      locked && entitlement.canDownload ? ('locked' as const) : entitlement.reason;
+
     const [ratings, reviewRows, reviewTotal, downloadStats, myUpvotes, reviewRatings, likeCount, mine] = await Promise.all([
       this.prisma.rating.aggregate({ where: { courseId: course.id }, _count: true, _sum: { stars: true } }),
       this.prisma.review.findMany({
@@ -594,18 +617,37 @@ export class CatalogService {
         })),
       })),
       downloads: downloadStats,
+      // The live lock state, so every surface (page, sheet, app) asks the
+      // server instead of guessing from `isPremium` in local state.
+      access: {
+        canDownload: accessCanDownload,
+        reason: accessReason,
+        owned: entitlement.owned,
+        premiumActive: entitlement.premiumActive,
+        expiresAt: entitlement.expiresAt,
+        quota: entitlement.quota,
+        extraDownloadOffered: entitlement.extraDownloadOffered,
+        extraDownloadEtb: entitlement.extraDownloadEtb,
+        memberPriceEtb: entitlement.memberPriceEtb,
+        memberDiscountPct: entitlement.memberDiscountPct,
+        extraDownloads: entitlement.extraDownloads,
+        memberPurchases: entitlement.memberPurchases,
+      },
       // Telegram-linked files — the actual course content delivered via Telegram.
       // Part numbers are repaired on the way out so the page agrees with the
       // bot's own buttons; see withPartNumbers for why they can be wrong.
+      // Locked readers keep the module titles, sizes and ZIP manifest (the
+      // promotional "what's inside"), but not the id that starts a delivery,
+      // the Telegram handle, the caption or the stored file name.
       telegramFiles: withPartNumbers(course.telegramFiles).map((f) => ({
-        id: f.id,
+        id: locked ? null : f.id,
         moduleTitle: f.moduleTitle,
         moduleOrder: f.moduleOrder,
         partIndex: f.partIndex,
-        fileName: f.fileName,
+        fileName: locked ? null : f.fileName,
         fileSizeMb: f.fileSizeMb,
-        chatUsername: f.chatUsername,
-        caption: f.caption,
+        chatUsername: locked ? null : f.chatUsername,
+        caption: locked ? null : f.caption,
         // ZIP table of contents from the last guard pass. Null until the guard
         // has opened the pack, or for formats it cannot read (RAR/7z).
         manifest: parseManifest(f.manifestJson),

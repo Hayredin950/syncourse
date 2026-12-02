@@ -10,6 +10,7 @@ import {
   BookmarkCheck,
   ChevronDown,
   ChevronRight,
+  Clock,
   Crown,
   Download,
   Heart,
@@ -99,6 +100,8 @@ interface CourseAccessInfo {
     tier: "small" | "normal" | "big";
     priceEtb: number;
     extraDownloadEtb: number;
+    extraDownloadOffered: boolean;
+    memberPrices: Record<string, number>;
     phase: string;
   };
   access: {
@@ -107,6 +110,12 @@ interface CourseAccessInfo {
     owned: boolean;
     premiumActive: boolean;
     quota: { used: number; limit: number; remaining: number } | null;
+    extraDownloadOffered: boolean;
+    extraDownloadEtb: number;
+    memberPriceEtb: number | null;
+    memberDiscountPct: number;
+    extraDownloads: { used: number; limit: number } | null;
+    memberPurchases: { used: number; limit: number } | null;
   };
 }
 
@@ -581,9 +590,42 @@ export function CourseDetailView({ slug }: { slug: string }) {
   // A Premium pack must be locked everywhere, not only on the hero button: the
   // course-files section and the download sheet used to expose the same bot
   // links to every reader, so the server gate was the only thing stopping them.
-  const downloadLocked = course.isPremium && !isPremium && !access?.access.canDownload;
-  const extraDownloadEtb = access?.price.extraDownloadEtb ?? 99;
+  // The server decides; `isPremium` is only the fallback for an older API.
+  const lockState = access?.access ?? course.access;
+  // The server's answer is the truth for both paid packs and free courses in
+  // their 7-day Premium-first window. Falling back to `isPremium` only keeps an
+  // older API from unlocking a paid pack.
+  const downloadLocked = lockState ? !lockState.canDownload : course.isPremium && !isPremium;
+  // A free course inside its early-access window is locked for a few days, not
+  // for sale. Say when it opens instead of showing a purchase button.
+  const earlyAccessUntil = course.earlyAccessUntil ? new Date(course.earlyAccessUntil) : null;
+  const earlyAccessLocked =
+    downloadLocked && !course.isPremium && !!earlyAccessUntil && earlyAccessUntil > new Date();
+  const earlyAccessDate = earlyAccessUntil
+    ? earlyAccessUntil.toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : null;
+  const extraDownloadEtb = lockState?.extraDownloadEtb ?? access?.price.extraDownloadEtb ?? 99;
   const coursePriceEtb = access?.price.priceEtb;
+  const extraDownloadOffered = lockState?.extraDownloadOffered ?? access?.price.extraDownloadOffered ?? true;
+  const memberPriceEtb = lockState?.memberPriceEtb ?? null;
+  const memberDiscountPct = lockState?.memberDiscountPct ?? 0;
+  const quotaLeft = lockState?.quota?.remaining ?? null;
+  // Both extra routes are capped in a rolling 30 days. The server refuses at the
+  // limit, so the buttons must stop offering what it will reject.
+  const rentalsLeft = Math.max(
+    0,
+    (lockState?.extraDownloads?.limit ?? 2) - (lockState?.extraDownloads?.used ?? 0),
+  );
+  const memberBuysLeft = Math.max(
+    0,
+    (lockState?.memberPurchases?.limit ?? 5) - (lockState?.memberPurchases?.used ?? 0),
+  );
+  const rentalAvailable = extraDownloadOffered && rentalsLeft > 0;
+  const memberBuyAvailable = memberPriceEtb == null || memberBuysLeft > 0;
   const progressWord = progress?.unitLabel === "module" ? "modules" : "lessons";
   const progressOne = progress?.unitLabel === "module" ? "module" : "lesson";
   // Every teacher credited, falling back to the single-lecturer field so the page
@@ -644,15 +686,31 @@ export function CourseDetailView({ slug }: { slug: string }) {
                   whenever there are no lessons to open on the site. A Premium
                   pack shows its badge but sends a free reader to the upgrade
                   page instead of a download that the server will refuse. */}
-              {course.isPremium && downloadLocked ? (
-                access?.access.reason === "quota" ? (
+              {downloadLocked ? (
+                earlyAccessLocked ? (
+                  <span className={firstLesson ? "hero-dl" : "hero-cta"} title="Premium members get this course first">
+                    <Clock size={18} /> Opens to everyone {earlyAccessDate}
+                  </span>
+                ) : lockState?.reason === "quota" && rentalAvailable ? (
                   <button
                     onClick={() => void buyCourse("extra_download")}
                     className={firstLesson ? "hero-dl" : "hero-cta"}
                     disabled={buying !== null}
                   >
-                    <ZapInline /> Extra download · {extraDownloadEtb} ETB
+                    <ZapInline /> Rent · {extraDownloadEtb} ETB
                   </button>
+                ) : lockState?.reason === "quota" && memberBuyAvailable ? (
+                  <button
+                    onClick={() => void buyCourse("course")}
+                    className={firstLesson ? "hero-dl" : "hero-cta"}
+                    disabled={buying !== null}
+                  >
+                    <ZapInline /> Keep it · {memberPriceEtb ?? coursePriceEtb} ETB
+                  </button>
+                ) : lockState?.reason === "quota" ? (
+                  <Link href="/premium" className={firstLesson ? "hero-dl" : "hero-cta"}>
+                    <ZapInline /> This month&apos;s extras are used
+                  </Link>
                 ) : (
                   <Link href="/premium" className={firstLesson ? "hero-dl" : "hero-cta"}>
                     <ZapInline /> Unlock with Premium
@@ -724,27 +782,79 @@ export function CourseDetailView({ slug }: { slug: string }) {
           {/* A premium course shows its real price and the exact next step.
               The subscription cap is explained here rather than promised and
               then refused at download time. */}
-          {course.isPremium && access && !access.access.canDownload && (
+          {downloadLocked && lockState && (
             <div className="dark-panel dark-panel--pad" style={{ marginBottom: 18 }}>
-              {access.access.reason === "quota" ? (
+              {earlyAccessLocked ? (
+                <>
+                  <strong style={{ display: "block", fontSize: 14 }}>
+                    <Clock size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 6 }} />
+                    Premium members get this course first
+                  </strong>
+                  <p className="muted" style={{ margin: "4px 0 12px", fontSize: 12.5, lineHeight: 1.55 }}>
+                    This free course opens to everyone on {earlyAccessDate}. Until then it is part of
+                    the 7-day early-access window, so the files stay with members. No purchase is
+                    needed — come back on {earlyAccessDate}.
+                  </p>
+                  <Link href="/premium" className="btn">
+                    See what Premium includes
+                  </Link>
+                </>
+              ) : lockState.reason === "quota" ? (
                 <>
                   <strong style={{ display: "block", fontSize: 14 }}>
                     Both included downloads are used this month
                   </strong>
                   <p className="muted" style={{ margin: "4px 0 12px", fontSize: 12.5, lineHeight: 1.55 }}>
-                    A subscription includes {access.access.quota?.limit ?? 2} course downloads every
-                    30 days. Buy one extra download for this course for {extraDownloadEtb} ETB — it
-                    stays open until your pass ends — or wait for the allowance to reset.
+                    A subscription includes {lockState.quota?.limit ?? 2} course downloads every 30
+                    days. You can rent this course until the pass ends, buy it at the member price and
+                    keep it for 180 days, or wait for the allowance to reset.
                   </p>
-                  <button
-                    className="btn primary"
-                    onClick={() => void buyCourse("extra_download")}
-                    disabled={buying !== null}
-                  >
-                    {buying === "extra_download"
-                      ? "Opening checkout…"
-                      : `Extra download · ${extraDownloadEtb} ETB`}
-                  </button>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {rentalAvailable && (
+                      <button
+                        className="btn"
+                        onClick={() => void buyCourse("extra_download")}
+                        disabled={buying !== null}
+                      >
+                        {buying === "extra_download"
+                          ? "Opening checkout…"
+                          : `Rent until pass ends · ${extraDownloadEtb} ETB`}
+                      </button>
+                    )}
+                    {memberBuyAvailable ? (
+                      <button
+                        className="btn primary"
+                        onClick={() => void buyCourse("course")}
+                        disabled={buying !== null || (memberPriceEtb == null && coursePriceEtb == null)}
+                      >
+                        {buying === "course"
+                          ? "Opening checkout…"
+                          : memberPriceEtb != null
+                            ? `Keep it · ${memberPriceEtb} ETB`
+                            : `Buy this course · ${coursePriceEtb ?? "—"} ETB`}
+                      </button>
+                    ) : (
+                      <Link href="/premium" className="btn">
+                        Wait for next month&apos;s allowance
+                      </Link>
+                    )}
+                  </div>
+                  <p className="muted" style={{ margin: "10px 0 0", fontSize: 11.5, lineHeight: 1.55 }}>
+                    The rental ends with your pass. Buying keeps the course for 180 days from
+                    purchase, even if the pass ends first.
+                    {memberPriceEtb != null
+                      ? ` Member price ${memberPriceEtb} ETB (${memberDiscountPct}% off ${coursePriceEtb ?? ""} ETB).`
+                      : ""}
+                    {!extraDownloadOffered
+                      ? " The rental is not offered on a small course because the member price is already lower."
+                      : ""}
+                    {!memberBuyAvailable
+                      ? ` The ${lockState.memberPurchases?.limit ?? 5} member-priced purchases this month are used.`
+                      : ""}
+                    {rentalAvailable
+                      ? ` ${rentalsLeft} of ${lockState.extraDownloads?.limit ?? 2} rentals left this month.`
+                      : " The extra rentals this month are used."}
+                  </p>
                 </>
               ) : (
                 <>
@@ -759,7 +869,8 @@ export function CourseDetailView({ slug }: { slug: string }) {
                     <Link href="/premium" style={{ textDecoration: "underline" }}>
                       subscribe
                     </Link>{" "}
-                    for two course downloads a month plus every other premium course.
+                    for two course downloads a month, a {memberDiscountPct || 10}–20% member price on
+                    extra courses and every other premium course.
                   </p>
                   <button
                     className="btn primary"
@@ -916,9 +1027,15 @@ export function CourseDetailView({ slug }: { slug: string }) {
                       <span className="muted">Progress can only be marked after the files are delivered to your Telegram.</span>
                     </span>
                     {downloadLocked ? (
-                      <Link href="/premium" className="btn primary" style={{ fontSize: 11, padding: "6px 11px" }}>
-                        <Crown size={12} /> Unlock Premium
-                      </Link>
+                      earlyAccessLocked ? (
+                        <span className="muted" style={{ fontSize: 11 }}>
+                          Files open {earlyAccessDate}
+                        </span>
+                      ) : (
+                        <Link href="/premium" className="btn primary" style={{ fontSize: 11, padding: "6px 11px" }}>
+                          <Crown size={12} /> Unlock Premium
+                        </Link>
+                      )
                     ) : (
                       <button
                         type="button"
@@ -1125,9 +1242,13 @@ export function CourseDetailView({ slug }: { slug: string }) {
               <div className="section-head">
                 <h2>Course files</h2>
                 {downloadLocked ? (
-                  <span className="badge" title="Premium members only">
-                    <Crown size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
-                    Premium
+                  <span className="badge" title={earlyAccessLocked ? "Premium members first" : "Premium members only"}>
+                    {earlyAccessLocked ? (
+                      <Clock size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
+                    ) : (
+                      <Crown size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
+                    )}
+                    {earlyAccessLocked ? "Early access" : "Premium"}
                   </span>
                 ) : (
                   <a
@@ -1145,11 +1266,23 @@ export function CourseDetailView({ slug }: { slug: string }) {
                 {downloadLocked ? (
                   <div style={{ padding: "22px 18px", textAlign: "center" }}>
                     <Lock size={26} className="rating" style={{ margin: "0 auto 10px" }} />
-                    <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>These files are part of Premium</h3>
+                    <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>
+                      {earlyAccessLocked ? "Premium members get these files first" : "These files are part of Premium"}
+                    </h3>
                     <p className="muted" style={{ fontSize: 13, margin: "0 auto 16px", maxWidth: 420 }}>
-                      {plural(course.telegramFiles.length, "file")} in{" "}
-                      {plural(fileModules.length, "module")} unlock with an active Syncourse Premium plan.
-                      Your progress and saved courses stay free.
+                      {earlyAccessLocked ? (
+                        <>
+                          {plural(course.telegramFiles.length, "file")} in{" "}
+                          {plural(fileModules.length, "module")} open to everyone on {earlyAccessDate}.
+                          Until then the list stays visible but the files are for members.
+                        </>
+                      ) : (
+                        <>
+                          {plural(course.telegramFiles.length, "file")} in{" "}
+                          {plural(fileModules.length, "module")} unlock with an active Syncourse Premium plan.
+                          Your progress and saved courses stay free.
+                        </>
+                      )}
                     </p>
                     <Link href="/premium" className="btn primary">
                       <Crown size={14} /> Unlock with Premium
@@ -1375,56 +1508,80 @@ export function CourseDetailView({ slug }: { slug: string }) {
           }
           width={560}
         >
-            {/* download via Telegram bot — the bot streams the course file from its group topic */}
-            <a
-              href={botLink(`dl_${course.slug}`)}
-              target="_blank"
-              rel="noreferrer"
-              className="dark-panel dark-panel--row"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                border: "1px solid hsl(var(--primary) / .35)",
-                background: "hsl(var(--primary) / .08)" }}
-            >
-              <SendInline />
-              <span style={{ flex: 1, fontWeight: 700, fontSize: 13 }}>
-                Get this course via Telegram
-                <span className="muted" style={{ fontWeight: 400, marginLeft: 8, fontSize: 11 }}>
-                  sent straight to your chat
-                </span>
-              </span>
-              <ChevronRight size={14} className="muted" />
-            </a>
-
-            {/* Telegram-linked files — surfaced when the bot has attached files to this course */}
-            {course.telegramFiles && course.telegramFiles.length > 0 && (
-              <div style={{ marginTop: 16 }}>
-                <h4 style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: "hsl(var(--muted-foreground))" }}>Linked files from Telegram</h4>
-                {course.telegramFiles.map((f) => (
-                  <div key={f.id}>
-                    <a
-                      href={botLink(`dlf_${f.id}`)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="dark-panel dark-panel--pad-sm"
-                      style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}
-                    >
-                      <Download size={14} className="rating" />
-                      <span style={{ flex: 1 }}>
-                        {f.moduleTitle ? `${f.moduleTitle} · Part ${f.partIndex}` : `Part ${f.partIndex}`}
-                        {f.fileName && !isOpaqueFileName(f.fileName) && (
-                          <span className="muted mono" style={{ marginLeft: 6, fontSize: 10 }}>{f.fileName}</span>
-                        )}
-                        {f.fileSizeMb && <span className="muted mono" style={{ marginLeft: 4, fontSize: 10 }}>{f.fileSizeMb} MB</span>}
-                      </span>
-                      <ChevronRight size={14} className="muted" />
-                    </a>
-                    {f.manifest && <ArchivePreview manifest={f.manifest} />}
-                  </div>
-                ))}
+            {downloadLocked ? (
+              // A locked reader sees the module list and what is inside, but no
+              // delivery link. The server also withholds every file id, so this
+              // card is a signpost rather than the only thing standing in the way.
+              <div className="dark-panel dark-panel--pad" style={{ textAlign: "center" }}>
+                <Lock size={22} className="rating" style={{ margin: "0 auto 8px" }} />
+                <strong style={{ display: "block", fontSize: 13 }}>Files unlock with Premium</strong>
+                <p className="muted" style={{ margin: "4px 0 0", fontSize: 11.5, lineHeight: 1.55 }}>
+                  The module list stays visible so you can see what the course contains. Open the
+                  course files section for the current price and the exact next step.
+                </p>
               </div>
+            ) : (
+              <>
+                {/* download via Telegram bot — the bot delivers the course file from its topic */}
+                <a
+                  href={botLink(`dl_${course.slug}`)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="dark-panel dark-panel--row"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    border: "1px solid hsl(var(--primary) / .35)",
+                    background: "hsl(var(--primary) / .08)" }}
+                >
+                  <SendInline />
+                  <span style={{ flex: 1, fontWeight: 700, fontSize: 13 }}>
+                    Get this course via Telegram
+                    <span className="muted" style={{ fontWeight: 400, marginLeft: 8, fontSize: 11 }}>
+                      sent straight to your chat
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className="muted" />
+                </a>
+
+                {/* Telegram-linked files — surfaced when the bot has attached files to this course */}
+                {course.telegramFiles && course.telegramFiles.length > 0 && (
+                  <div style={{ marginTop: 16 }}>
+                    <h4 style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: "hsl(var(--muted-foreground))" }}>Linked files from Telegram</h4>
+                    {course.telegramFiles.map((f) => (
+                      <div key={f.id ?? `${f.moduleOrder}-${f.partIndex}`}>
+                        {f.id ? (
+                          <a
+                            href={botLink(`dlf_${f.id}`)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="dark-panel dark-panel--pad-sm"
+                            style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}
+                          >
+                            <Download size={14} className="rating" />
+                            <span style={{ flex: 1 }}>
+                              {f.moduleTitle ? `${f.moduleTitle} · Part ${f.partIndex}` : `Part ${f.partIndex}`}
+                              {f.fileName && !isOpaqueFileName(f.fileName) && (
+                                <span className="muted mono" style={{ marginLeft: 6, fontSize: 10 }}>{f.fileName}</span>
+                              )}
+                              {f.fileSizeMb && <span className="muted mono" style={{ marginLeft: 4, fontSize: 10 }}>{f.fileSizeMb} MB</span>}
+                            </span>
+                            <ChevronRight size={14} className="muted" />
+                          </a>
+                        ) : (
+                          <div className="dark-panel dark-panel--pad-sm" style={{ marginTop: 6 }}>
+                            <span style={{ fontSize: 12 }}>
+                              {f.moduleTitle ? `${f.moduleTitle} · Part ${f.partIndex}` : `Part ${f.partIndex}`}
+                            </span>
+                          </div>
+                        )}
+                        {f.manifest && <ArchivePreview manifest={f.manifest} />}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
 
             {curriculum.map((s, si) => (

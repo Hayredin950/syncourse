@@ -17,7 +17,22 @@ import { EmailService } from '../email/email.service';
 import { planChange, planForId, plansList, premiumExpiresAt } from './plans';
 import { expirePremium, type PremiumExpiryResult } from './premium-expiry';
 import { AccessService, isMissingTable } from './access.service';
-import { COURSE_ACCESS_DAYS, COURSE_PRICES, EXTRA_DOWNLOAD_ETB, SUBSCRIPTION_DOWNLOAD_CAP } from './course-pricing';
+import {
+  COURSE_ACCESS_DAYS,
+  COURSE_PRICES,
+  EXTRA_DOWNLOAD_CAP,
+  EXTRA_DOWNLOAD_ETB,
+  MEMBER_DISCOUNTS,
+  MEMBER_PURCHASE_CAP,
+  SUBSCRIPTION_DOWNLOAD_CAP,
+  extraDownloadExhausted,
+  includedDownloads,
+  memberDiscountPct,
+  memberPriceEtb,
+  memberPurchaseExhausted,
+} from './course-pricing';
+import { EARLY_ACCESS_DAYS, isEarlyAccess } from '../common/early-access';
+import { assistantDailyCaps } from '../common/assistant-caps';
 import { TikurPayClient } from './tikurpay.client';
 import { PricingService } from './pricing.service';
 
@@ -61,13 +76,134 @@ export class PaymentsService {
     ]);
     const bands = COURSE_PRICES[phase] ?? COURSE_PRICES.founding;
     const cheapestPlanEtb = Math.min(...plans.map((p) => p.priceEtb));
+    const cheapest = Number.isFinite(cheapestPlanEtb) ? cheapestPlanEtb : null;
+    const monthly = plans.find((p) => p.id === '1m') ?? plans[0] ?? null;
+    const caps = assistantDailyCaps();
+    const discounts = Object.fromEntries(plans.map((p) => [p.id, memberDiscountPct(p.id)]));
+    const discountValues = Object.values(discounts).filter((n) => n > 0);
+    const minDiscount = discountValues.length ? Math.min(...discountValues) : 0;
+    const maxDiscount = discountValues.length ? Math.max(...discountValues) : 0;
+
+    // Table B: every number is derived from the live plan list, so a price
+    // change moves the saving, the per-download cost and the member price
+    // together. Nothing here is typed into a screen.
+    const planRows = plans.map((p) => {
+      const months = Math.max(1, Math.round(p.durationDays / 30));
+      const downloads = includedDownloads(p.durationDays);
+      const monthlyEquivalent = (monthly?.priceEtb ?? p.priceEtb) * (p.durationDays / 30);
+      const savingsVsMonthlyEtb = Math.max(0, Math.round(monthlyEquivalent - p.priceEtb));
+      const savingsVsMonthlyPct =
+        monthlyEquivalent > 0 ? Math.round((savingsVsMonthlyEtb / monthlyEquivalent) * 100) : 0;
+      const discountPct = memberDiscountPct(p.id);
+      const buyingSeparatelyEtb = downloads > 0 ? downloads * bands.normal : null;
+      return {
+        ...p,
+        months,
+        downloadsIncluded: downloads,
+        costPerIncludedCourseEtb: downloads > 0 ? Math.round(p.priceEtb / downloads) : null,
+        savingsVsMonthlyEtb,
+        savingsVsMonthlyPct,
+        memberDiscountPct: discountPct,
+        memberPriceNormalEtb: memberPriceEtb(bands.normal, discountPct),
+        buyingSeparatelyEtb,
+        savingsVsBuyingEtb:
+          buyingSeparatelyEtb == null ? null : Math.max(0, buyingSeparatelyEtb - p.priceEtb),
+      };
+    });
+
+    const included = (text = 'Included') => ({ included: true, text });
+    const notIncluded = { included: false, text: '—' };
+    const comparison = [
+      {
+        key: 'browse',
+        label: 'Browse the catalogue and module lists',
+        free: included(),
+        course: included(),
+        premium: included(),
+      },
+      {
+        key: 'download',
+        label: 'Download course files',
+        free: included('Free courses only'),
+        course: included('That course only'),
+        premium: included(`Any ${SUBSCRIPTION_DOWNLOAD_CAP} courses every 30 days`),
+      },
+      {
+        key: 'access',
+        label: 'Access length',
+        free: notIncluded,
+        course: included(`${COURSE_ACCESS_DAYS} days`),
+        premium: included('While the pass is active'),
+      },
+      {
+        key: 'more',
+        label: 'More courses after the included ones',
+        free: notIncluded,
+        course: notIncluded,
+        premium: included(
+          `Rental ${EXTRA_DOWNLOAD_ETB} ETB (normal/big, max ${EXTRA_DOWNLOAD_CAP}/30 days) or member price ${minDiscount}–${maxDiscount}% off, kept ${COURSE_ACCESS_DAYS} days`,
+        ),
+      },
+      {
+        key: 'certificate',
+        label: 'Certificate of completion',
+        free: included('For free courses you finish'),
+        course: included('For the course you buy'),
+        premium: included('For every course you finish'),
+      },
+      {
+        key: 'ai',
+        label: 'Study assistant',
+        free: included(`${caps.free}/day signed out, ${caps.member}/day signed in`),
+        course: included(`${caps.member} questions/day`),
+        premium: included(`${caps.premium} questions/day`),
+      },
+      {
+        key: 'early',
+        label: 'Early access to new courses',
+        free: notIncluded,
+        course: notIncluded,
+        premium: included(`${EARLY_ACCESS_DAYS} days before everyone else`),
+      },
+      {
+        key: 'price',
+        label: 'Price',
+        free: included('Free'),
+        course: included(`${bands.small}–${bands.big} ETB once`),
+        premium: included(cheapest != null ? `from ${cheapest} ETB` : 'Monthly pass'),
+      },
+    ];
+
     return {
       phase,
+      currency: 'ETB',
       extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
+      extraDownloadCap: EXTRA_DOWNLOAD_CAP,
+      extraDownloadWindowDays: 30,
+      extraDownloadTiers: ['normal', 'big'],
       subscriptionDownloadsPerMonth: SUBSCRIPTION_DOWNLOAD_CAP,
       purchaseAccessDays: COURSE_ACCESS_DAYS,
-      cheapestPlanEtb: Number.isFinite(cheapestPlanEtb) ? cheapestPlanEtb : null,
+      memberPurchaseCap: MEMBER_PURCHASE_CAP,
+      memberDiscounts: discounts,
+      cheapestPlanEtb: cheapest,
       bands,
+      plans: planRows,
+      ai: caps,
+      earlyAccess: { days: EARLY_ACCESS_DAYS },
+      certificate: {
+        name: 'Certificate of completion',
+        numbered: true,
+        publicVerification: true,
+        includedWithPurchase: true,
+        includedWithSubscription: true,
+      },
+      comparison,
+      notes: [
+        `Downloads reset every 30 days. Unused downloads do not roll over.`,
+        `A subscription download ends when the pass ends; a course you buy keeps ${COURSE_ACCESS_DAYS} days.`,
+        `The ${EXTRA_DOWNLOAD_ETB} ETB rental is not offered on small courses because the member price is already lower.`,
+        `Savings compare with the same number of normal courses bought separately at ${bands.normal} ETB each; a small course costs ${bands.small} ETB and a big one ${bands.big} ETB.`,
+      ],
     };
   }
 
@@ -497,6 +633,7 @@ export class PaymentsService {
         slug: true,
         thumbnailUrl: true,
         isPremium: true,
+        publishedAt: true,
       },
     });
     if (!course) throw new NotFoundException('Course not found');
@@ -511,10 +648,20 @@ export class PaymentsService {
    */
   async courseAccess(userId: string | undefined, slugOrId: string) {
     const course = await this.sellableCourse(slugOrId);
-    const [price, entitlement] = await Promise.all([
+    const [price, entitlement, premiumActive] = await Promise.all([
       this.access.priceFor(course),
       this.access.entitlement(userId, course),
+      this.access.isPremiumActive(userId),
     ]);
+    // A free course inside its seven-day window is Premium-first, so the same
+    // lock the catalogue applies must be reported here too. The web reads this
+    // endpoint after the detail payload and would otherwise overwrite the
+    // correct lock with `canDownload: true`.
+    const earlyLocked =
+      isEarlyAccess(course.publishedAt) && !course.isPremium && !premiumActive && !entitlement.owned;
+    const access = earlyLocked
+      ? { ...entitlement, canDownload: false, reason: 'locked' as const }
+      : entitlement;
     return {
       course: {
         id: course.id,
@@ -524,7 +671,7 @@ export class PaymentsService {
         isPremium: course.isPremium,
       },
       price,
-      access: entitlement,
+      access,
     };
   }
 
@@ -587,7 +734,41 @@ export class PaymentsService {
     }
 
     const price = await this.access.priceFor(course);
-    const amountEtb = kind === 'extra_download' ? EXTRA_DOWNLOAD_ETB : price.priceEtb;
+    if (kind === 'extra_download' && !price.extraDownloadOffered) {
+      throw new BadRequestException(
+        'A small course is cheaper at the member price than the 99 ETB rental. Buy it at the member price instead — it also keeps 180 days.',
+      );
+    }
+
+    // Both extra-course routes are capped in a rolling 30-day window: two
+    // rentals, or five member-priced purchases. The counts come from the access
+    // service, so the disabled buttons on the course page and the refused order
+    // here are the same number.
+    if (kind === 'extra_download' && active) {
+      const used = await this.access.extraDownloadCount(userId, now);
+      if (extraDownloadExhausted(used)) {
+        throw new BadRequestException(
+          `You have already started ${EXTRA_DOWNLOAD_CAP} extra downloads this month. Use the member price to keep a course for 180 days, or wait for the window to reset.`,
+        );
+      }
+    }
+
+    const discountPct = active ? memberDiscountPct(active.planId) : 0;
+    if (kind === 'course' && discountPct > 0) {
+      const used = await this.access.memberPurchaseCount(userId, now);
+      if (memberPurchaseExhausted(used)) {
+        throw new BadRequestException(
+          `You have already used ${MEMBER_PURCHASE_CAP} member-priced purchases this month. Wait for the window to reset, or rent a normal or big course for ${EXTRA_DOWNLOAD_ETB} ETB while the pass is active.`,
+        );
+      }
+    }
+
+    const amountEtb =
+      kind === 'extra_download'
+        ? EXTRA_DOWNLOAD_ETB
+        : discountPct > 0
+          ? memberPriceEtb(price.priceEtb, discountPct)
+          : price.priceEtb;
     if (!(amountEtb > 0)) throw new BadRequestException('This course has no price yet.');
 
     await this.prisma.courseOrder
@@ -1511,21 +1692,30 @@ export class PaymentsService {
     ]);
     const premiumActive =
       !!user && user.planType === 'premium' && (!user.planExpiresAt || user.planExpiresAt > new Date());
+    const caps = assistantDailyCaps();
     return {
       premiumActive,
       planExpiresAt: user?.planExpiresAt ?? null,
       telegramRoomUrl: premiumActive ? process.env.PREMIUM_TELEGRAM_URL || null : null,
       supportEmail: support?.email ?? null,
-      aiQuota: {
-        free: Number(process.env.ASSISTANT_DAILY_USER) || 150,
-        premium: Number(process.env.ASSISTANT_DAILY_PREMIUM) || 1000,
+      aiQuota: caps,
+      courseAccess: {
+        downloadsPerMonth: SUBSCRIPTION_DOWNLOAD_CAP,
+        extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
+        extraDownloadCap: EXTRA_DOWNLOAD_CAP,
+        purchaseAccessDays: COURSE_ACCESS_DAYS,
+        memberDiscounts: MEMBER_DISCOUNTS,
+        memberPurchaseCap: MEMBER_PURCHASE_CAP,
       },
       perks: [
-        { id: 'offline', label: 'Offline library', detail: 'Save app-hosted lessons and study them without a signal.' },
-        { id: 'certificates', label: 'Certificates', detail: 'A numbered certificate for every course you finish.' },
-        { id: 'ai', label: 'Bigger AI quota', detail: 'A much larger daily study-assistant allowance.' },
-        { id: 'early', label: 'Early access', detail: 'New lesson drops reach you seven days before everyone else.' },
-        { id: 'support', label: 'Priority support', detail: 'Your questions go to the front of the queue.' },
+        { id: 'certificates', label: 'Certificates of completion', detail: 'A numbered certificate with a public verification page for every course you finish.' },
+        {
+          id: 'downloads',
+          label: `${SUBSCRIPTION_DOWNLOAD_CAP} course downloads a month`,
+          detail: `Any ${SUBSCRIPTION_DOWNLOAD_CAP} premium courses every 30 days, or ${EXTRA_DOWNLOAD_ETB} ETB per extra rental. Member prices save ${Math.min(...Object.values(MEMBER_DISCOUNTS))}–${Math.max(...Object.values(MEMBER_DISCOUNTS))}% and keep the course ${COURSE_ACCESS_DAYS} days.`,
+        },
+        { id: 'ai', label: 'Bigger AI quota', detail: `${caps.premium} assistant questions a day, compared with ${caps.free} for visitors and ${caps.member} for signed-in accounts without a pass.` },
+        { id: 'early', label: 'Early access', detail: `New courses published within the programme open to members ${EARLY_ACCESS_DAYS} days before everyone else.` },
       ],
     };
   }

@@ -202,7 +202,7 @@ export default function LessonScreen() {
               sentence anybody can act on. */}
           <Text style={styles.playerNote}>
             {videoMut.error
-              ? "That stream would not start. Sign in, or try again in a moment."
+              ? "That lesson would not start. Sign in, or try again in a moment."
               : "Previews play without signing in."}
           </Text>
         </View>

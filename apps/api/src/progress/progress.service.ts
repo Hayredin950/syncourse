@@ -36,17 +36,21 @@ export class ProgressService {
   /**
    * A purchased course is unlocked even without a plan, and a subscription
    * grant counts as unlocked for the course it covers. Early access still needs
-   * either a plan or a grant for that course.
+   * either a plan or a grant for that course — a free course inside its
+   * Premium-first week is not open just because it is free.
    */
   private async courseUnlocked(
     userId: string | undefined,
-    course: { id: string; isPremium: boolean },
+    course: { id: string; isPremium: boolean; publishedAt?: Date | null },
   ): Promise<boolean> {
-    if (!course.isPremium) return true;
+    const early = isEarlyAccess(course.publishedAt);
+    if (!course.isPremium && !early) return true;
     if (await this.isPremium(userId)) return true;
     if (!userId) return false;
     const ent = await this.access.entitlement(userId, course).catch(() => null);
-    return Boolean(ent?.canDownload);
+    // A free course's entitlement says `canDownload: true` for everyone, so an
+    // early-access free course may only be unlocked by a real grant.
+    return course.isPremium ? Boolean(ent?.canDownload) : Boolean(ent?.owned);
   }
 
   /**
@@ -125,8 +129,12 @@ export class ProgressService {
             'Download this course first — progress starts once the files are in your library.',
           );
         }
-        if (course.isPremium && !(await this.courseUnlocked(userId, course))) {
-          throw new ForbiddenException('This course is part of Premium');
+        if (!(await this.courseUnlocked(userId, course))) {
+          throw new ForbiddenException(
+            isEarlyAccess(course.publishedAt)
+              ? 'This course opens to everyone soon — Premium members have it first'
+              : 'This course is part of Premium',
+          );
         }
         await this.prisma.courseFileProgress.upsert({
           where: { userId_courseFileId: { userId, courseFileId: unitId } },
@@ -249,6 +257,9 @@ export class ProgressService {
           })) > 0
         : false;
     const certificate = userId ? course.certificates?.[0] ?? null : null;
+    // A certificate belongs to the course, not to the plan: a bought course
+    // qualifies even after a subscription ends, and a free course always does.
+    const unlocked = await this.courseUnlocked(userId, course);
 
     return {
       courseId: course.id,
@@ -264,7 +275,7 @@ export class ProgressService {
       earlyAccessUntil: isEarlyAccess(course.publishedAt)
         ? earlyAccessUntil(course.publishedAt)?.toISOString() ?? null
         : null,
-      canIssue: Boolean(userId) && premiumActive && total > 0 && completed === total && !certificate,
+      canIssue: Boolean(userId) && unlocked && total > 0 && completed === total && !certificate,
       certificate: certificate
         ? {
             serial: certificate.serial,
@@ -284,7 +295,9 @@ export class ProgressService {
   }
 
   /**
-   * Issue the Premium certificate once every lesson is marked complete.
+   * Issue the certificate of completion once every lesson is marked complete.
+   * A finished course qualifies whether it was opened by a pass or bought on
+   * its own, so a purchase does not lose a benefit the comparison promises.
    * Idempotent: asking twice returns the same serial instead of minting a
    * second one, and the unique (user, course) index is the real guard.
    */
@@ -298,6 +311,8 @@ export class ProgressService {
         id: true,
         slug: true,
         title: true,
+        isPremium: true,
+        publishedAt: true,
         sections: { select: { lessons: { select: { id: true } } } },
         telegramFiles: { where: HAS_BYTES_WHERE, select: { id: true } },
       },
@@ -309,8 +324,8 @@ export class ProgressService {
     });
     if (existing) return this.certificatePayload(existing.serial);
 
-    if (!(await this.isPremium(userId))) {
-      throw new ForbiddenException('Certificates are a Premium feature');
+    if (!(await this.courseUnlocked(userId, course))) {
+      throw new ForbiddenException('Unlock this course before issuing its certificate');
     }
 
     const lessonIds = course.sections.flatMap((s) => s.lessons.map((l) => l.id));

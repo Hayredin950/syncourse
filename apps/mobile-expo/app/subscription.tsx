@@ -20,10 +20,10 @@ import { useAuth } from "../lib/auth";
 import { colors, radius } from "../lib/tokens";
 
 const FALLBACK_PERKS = [
-  { id: "offline", label: "Offline library", detail: "Save app-hosted lessons for offline study." },
-  { id: "certificates", label: "Certificates", detail: "A numbered certificate per finished course." },
+  { id: "downloads", label: "2 course downloads a month", detail: "Any 2 premium courses every 30 days, with member prices after that." },
+  { id: "certificates", label: "Certificates of completion", detail: "A numbered certificate with a public verification page per finished course." },
   { id: "ai", label: "Bigger AI quota", detail: "A much larger daily assistant allowance." },
-  { id: "early", label: "Early access", detail: "New lesson drops reach you first." },
+  { id: "early", label: "Early access", detail: "New courses open to members 7 days first." },
 ];
 
 function day(iso: string | null): string {
@@ -110,10 +110,12 @@ export default function SubscriptionScreen() {
           </View>
           <Text style={styles.planCopy}>
             {premium
-              ? `Every premium course, resource and download is open on this account${
-                  user?.planExpiresAt ? ` until ${day(user.planExpiresAt)}` : ""
-                }.`
-              : "Browsing, lists and tracking are yours. Premium courses, resources and their files need a pass."}
+              ? `The catalogue is open and you can download ${
+                  perks?.courseAccess?.downloadsPerMonth ?? 2
+                } courses every 30 days${user?.planExpiresAt ? ` until ${day(user.planExpiresAt)}` : ""}. A course you buy keeps ${
+                  perks?.courseAccess?.purchaseAccessDays ?? 180
+                } days from purchase, even if the pass ends first.`
+              : "Browsing, lists and tracking are yours. Premium courses, resources and their files need a pass or a one-time purchase."}
           </Text>
           {!premium && (
             <Press style={styles.primary} onPress={() => router.push("/premium" as never)} accessibilityLabel="Go Premium">
@@ -175,7 +177,7 @@ export default function SubscriptionScreen() {
           </Press>
         )}
         <Text style={styles.fine}>
-          Priority support: {perks?.supportEmail || "contact the team"} · assistant allowance:{" "}
+          Support: {perks?.supportEmail || "contact the team"} · assistant allowance:{" "}
           {perks?.aiQuota.premium ?? 1000} questions/day on Premium.
         </Text>
 

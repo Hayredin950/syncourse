@@ -6,7 +6,10 @@
  * `EARLY_ACCESS_SINCE` in the future, and so seeded historical content — which
  * all carries a recent `publishedAt` — is not retroactively locked.
  */
-const WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** The head start members get on a new drop, in days. */
+export const EARLY_ACCESS_DAYS = 7;
+
+const WINDOW_MS = EARLY_ACCESS_DAYS * 24 * 60 * 60 * 1000;
 
 export function earlyAccessSince(): Date {
   const raw = process.env.EARLY_ACCESS_SINCE || '2026-11-21T00:00:00.000Z';

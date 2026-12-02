@@ -226,6 +226,22 @@ export default function CourseDetailScreen() {
   // Above the early returns on purpose: a hook that only runs once the course
   // has loaded changes the hook count between renders.
   const fileModules = useMemo(() => groupTelegramFiles(data?.telegramFiles ?? []), [data]);
+  // The server decides; `hasPremium` is only the fallback for an older API.
+  const lockState = data?.access;
+  const downloadLocked = Boolean(
+    lockState ? !lockState.canDownload : data?.isPremium && !hasPremium,
+  );
+  // A free course in its 7-day Premium-first window is locked temporarily, not
+  // for sale. The app says when it opens rather than showing a purchase path.
+  const earlyAccessUntil = data?.earlyAccessUntil ? new Date(data.earlyAccessUntil) : null;
+  const earlyAccessLocked =
+    Boolean(downloadLocked && !data?.isPremium && earlyAccessUntil && earlyAccessUntil.getTime() > Date.now());
+  const earlyAccessDate = earlyAccessUntil
+    ? earlyAccessUntil.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+    : null;
+  // A member whose 2 included downloads are spent is not "locked out of
+  // Premium" — they have it. The app must not send them to buy it again.
+  const quotaLocked = Boolean(downloadLocked && lockState?.reason === "quota");
 
   /* Completion is free and per account. The course page owns the summary; a
      lesson page writes to the same row and this refetches when you come back
@@ -523,15 +539,93 @@ export default function CourseDetailScreen() {
                     <Text style={styles.primaryLabel}>Start course</Text>
                   </Press>
                 </Link>
-                <Press style={styles.secondaryBtn} onPress={() => setDownloadsOpen(true)} accessibilityLabel="Download">
-                  <Ionicons name="download-outline" size={15} color={colors.text} />
-                  <Text style={styles.secondaryLabel}>Download</Text>
+                <Press
+                  style={styles.secondaryBtn}
+                  onPress={() =>
+                    earlyAccessLocked
+                      ? undefined
+                      : downloadLocked
+                        ? router.push("/premium" as never)
+                        : setDownloadsOpen(true)
+                  }
+                  disabled={earlyAccessLocked}
+                  accessibilityLabel={
+                    earlyAccessLocked
+                      ? `Opens to everyone ${earlyAccessDate}`
+                      : quotaLocked
+                        ? "This month's included downloads are used"
+                        : downloadLocked
+                          ? "Unlock with Premium"
+                          : "Download"
+                  }
+                >
+                  <Ionicons
+                    name={
+                      earlyAccessLocked
+                        ? "time-outline"
+                        : quotaLocked
+                          ? "hourglass-outline"
+                          : downloadLocked
+                            ? "lock-closed-outline"
+                            : "download-outline"
+                    }
+                    size={15}
+                    color={colors.text}
+                  />
+                  <Text style={styles.secondaryLabel}>
+                    {earlyAccessLocked
+                      ? `Opens ${earlyAccessDate}`
+                      : quotaLocked
+                        ? "Downloads used"
+                        : downloadLocked
+                          ? "Premium"
+                          : "Download"}
+                  </Text>
                 </Press>
               </>
             ) : (
-              <Press style={styles.primaryBtn} onPress={() => setDownloadsOpen(true)} accessibilityLabel="Download">
-                <Ionicons name="download-outline" size={16} color={colors.onAccent} />
-                <Text style={styles.primaryLabel}>Download</Text>
+              <Press
+                style={styles.primaryBtn}
+                onPress={() =>
+                  earlyAccessLocked
+                    ? undefined
+                    : downloadLocked
+                      ? router.push("/premium" as never)
+                      : setDownloadsOpen(true)
+                }
+                disabled={earlyAccessLocked}
+                accessibilityLabel={
+                  earlyAccessLocked
+                    ? `Opens to everyone ${earlyAccessDate}`
+                    : quotaLocked
+                      ? "This month's included downloads are used"
+                      : downloadLocked
+                        ? "Unlock with Premium"
+                        : "Download"
+                }
+              >
+                <Ionicons
+                  name={
+                    earlyAccessLocked
+                      ? "time-outline"
+                      : quotaLocked
+                        ? "hourglass-outline"
+                        : downloadLocked
+                          ? "lock-closed-outline"
+                          : "download-outline"
+                  }
+                  size={16}
+                  color={colors.onAccent}
+                />
+                <Text style={styles.primaryLabel}>
+                  {earlyAccessLocked
+                    ? `Opens ${earlyAccessDate}`
+                    : quotaLocked
+                      ? "Monthly downloads used"
+                      : downloadLocked
+                        ? "Unlock with Premium"
+                        : "Download"}
+                </Text>
               </Press>
             )}
             {/* Opens the assistant scoped to this course, so "what does this
@@ -1023,7 +1117,8 @@ export default function CourseDetailScreen() {
             </Press>
           </View>
           <Text style={styles.muted}>
-            Grab a whole module at once or pick individual lessons. Premium gets full-speed delivery.
+            Grab a whole module at once or pick individual lessons. Course files are delivered by the
+            Telegram bot.
           </Text>
           {curriculum.slice(0, 3).map((s, si) => (
             <View key={s.id} style={styles.bulkRow}>
@@ -1050,13 +1145,32 @@ export default function CourseDetailScreen() {
           <View style={styles.section2}>
             <View style={styles.downloadsHead}>
               <Text style={styles.heading}>Course Materials</Text>
-              <Press style={styles.bulkBtn} onPress={() => Linking.openURL(botLink(`dl_${c.slug}`))} haptic accessibilityLabel="Download all parts">
-                <Ionicons name="download" size={12} color={colors.onAccent} />
-                <Text style={styles.bulkBtnLabel}>Download all</Text>
-              </Press>
+              {downloadLocked ? (
+                <View style={styles.ghostBtn}>
+                  <Ionicons
+                    name={earlyAccessLocked ? "time-outline" : quotaLocked ? "hourglass-outline" : "lock-closed-outline"}
+                    size={12}
+                    color={colors.muted}
+                  />
+                  <Text style={styles.ghostBtnLabel}>
+                    {earlyAccessLocked ? "Early access" : quotaLocked ? "Used" : "Premium"}
+                  </Text>
+                </View>
+              ) : (
+                <Press style={styles.bulkBtn} onPress={() => Linking.openURL(botLink(`dl_${c.slug}`))} haptic accessibilityLabel="Download all parts">
+                  <Ionicons name="download" size={12} color={colors.onAccent} />
+                  <Text style={styles.bulkBtnLabel}>Download all</Text>
+                </Press>
+              )}
             </View>
             <Text style={styles.materialsNote}>
-              Tap a part and the bot sends only that file. “Download all” asks it for everything.
+              {earlyAccessLocked
+                ? `The module list stays visible so you can see what the course contains. This free course opens to everyone on ${earlyAccessDate}.`
+                : quotaLocked
+                  ? `Your ${lockState?.quota?.limit ?? 2} included downloads this month are used. The list stays visible; the allowance resets on a rolling 30-day window.`
+                  : downloadLocked
+                    ? "The module list stays visible so you can see what the course contains. A pass or a one-time purchase unlocks the files."
+                    : "Tap a part and the bot sends only that file. “Download all” asks it for everything."}
             </Text>
             {fileModules.map((m, mi) => (
               <View key={m.key} style={styles.fileModule}>
@@ -1073,7 +1187,7 @@ export default function CourseDetailScreen() {
                   </View>
                   {/* One tap for the whole module — addressed through any part it
                       holds, since the bot resolves the module from the link id. */}
-                  {m.files.length > 1 && (
+                  {!downloadLocked && m.files.length > 1 && m.files[0].id && (
                     <Press
                       style={styles.ghostBtn}
                       onPress={() => Linking.openURL(botLink(`dlmod_${m.files[0].id}`))}
@@ -1095,19 +1209,21 @@ export default function CourseDetailScreen() {
                         {file.fileSizeMb ? `${file.fileSizeMb} MB` : "Telegram attachment"}
                       </Text>
                     </View>
-                    <Press
-                      style={styles.bulkBtn}
-                      haptic
-                      accessibilityLabel={`Download part ${file.partIndex}`}
-                      onPress={() => {
-                        // One part per button: the bot delivers this attachment alone,
-                        // so nobody pulls 300 MB to re-fetch the one part that failed.
-                        Linking.openURL(botLink(`dlf_${file.id}`));
-                      }}
-                    >
-                      <Ionicons name="download" size={12} color={colors.onAccent} />
-                      <Text style={styles.bulkBtnLabel}>Part {file.partIndex}</Text>
-                    </Press>
+                    {!downloadLocked && file.id && (
+                      <Press
+                        style={styles.bulkBtn}
+                        haptic
+                        accessibilityLabel={`Download part ${file.partIndex}`}
+                        onPress={() => {
+                          // One part per button: the bot delivers this attachment alone,
+                          // so nobody pulls 300 MB to re-fetch the one part that failed.
+                          Linking.openURL(botLink(`dlf_${file.id}`));
+                        }}
+                      >
+                        <Ionicons name="download" size={12} color={colors.onAccent} />
+                        <Text style={styles.bulkBtnLabel}>Part {file.partIndex}</Text>
+                      </Press>
+                    )}
                   </View>
                 ))}
               </View>
@@ -1148,19 +1264,63 @@ export default function CourseDetailScreen() {
         visible={downloadsOpen}
         onClose={() => setDownloadsOpen(false)}
         title="Available downloads"
-        subtitle="Lesson files come through short-lived signed links. Premium gets full-speed delivery."
+        subtitle={
+          earlyAccessLocked
+            ? `This free course opens to everyone on ${earlyAccessDate}. The module list is public now.`
+            : quotaLocked
+              ? `You have used your ${lockState?.quota?.limit ?? 2} included downloads this month. The list is public; the files return when the window resets.`
+              : downloadLocked
+                ? "The module list is public; the files unlock with a pass or a one-time purchase."
+                : "Course files are delivered by the Telegram bot. Your saved courses and progress stay free."
+        }
         footer={
           /* Telegram is how a course actually arrives, so it is pinned rather
-             than left to scroll away above a long module list. */
-          <Press
-            style={styles.sheetPrimary}
-            onPress={() => Linking.openURL(botLink(`dl_${c.slug}`))}
-            haptic
-            accessibilityLabel="Get the whole course on Telegram"
-          >
-            <Ionicons name="paper-plane" size={15} color={colors.onAccent} />
-            <Text style={styles.sheetPrimaryLabel}>Get it all on Telegram</Text>
-          </Press>
+             than left to scroll away above a long module list. A locked reader
+             gets the honest next step instead of a link the bot will refuse. */
+          earlyAccessLocked ? (
+            <Press
+              style={styles.sheetPrimary}
+              onPress={() => setDownloadsOpen(false)}
+              haptic
+              accessibilityLabel={`Opens to everyone ${earlyAccessDate}`}
+            >
+              <Ionicons name="time" size={15} color={colors.onAccent} />
+              <Text style={styles.sheetPrimaryLabel}>Opens {earlyAccessDate}</Text>
+            </Press>
+          ) : quotaLocked ? (
+            <Press
+              style={styles.sheetPrimary}
+              onPress={() => setDownloadsOpen(false)}
+              haptic
+              accessibilityLabel="Included downloads used this month"
+            >
+              <Ionicons name="hourglass" size={15} color={colors.onAccent} />
+              <Text style={styles.sheetPrimaryLabel}>Included downloads used</Text>
+            </Press>
+          ) : downloadLocked ? (
+            <Press
+              style={styles.sheetPrimary}
+              onPress={() => {
+                setDownloadsOpen(false);
+                router.push("/premium" as never);
+              }}
+              haptic
+              accessibilityLabel="Unlock with Premium"
+            >
+              <Ionicons name="lock-closed" size={15} color={colors.onAccent} />
+              <Text style={styles.sheetPrimaryLabel}>Unlock with Premium</Text>
+            </Press>
+          ) : (
+            <Press
+              style={styles.sheetPrimary}
+              onPress={() => Linking.openURL(botLink(`dl_${c.slug}`))}
+              haptic
+              accessibilityLabel="Get the whole course on Telegram"
+            >
+              <Ionicons name="paper-plane" size={15} color={colors.onAccent} />
+              <Text style={styles.sheetPrimaryLabel}>Get it all on Telegram</Text>
+            </Press>
+          )
         }
       >
         {!c.telegramFiles?.length && curriculum.length === 0 && (
@@ -1174,33 +1334,50 @@ export default function CourseDetailScreen() {
         {c.telegramFiles && c.telegramFiles.length > 0 && (
           <View>
             <Text style={styles.sheetGroupLabel}>LINKED FROM TELEGRAM</Text>
-            {c.telegramFiles.map((f) => (
-              <Press
-                key={f.id}
-                style={styles.lessonDownload}
-                onPress={() => Linking.openURL(botLink(`dlf_${f.id}`))}
-                haptic
-                accessibilityLabel={f.moduleTitle ? `${f.moduleTitle}, part ${f.partIndex}` : `Part ${f.partIndex}`}
-              >
-                <Ionicons name="download-outline" size={15} color={colors.dim} />
-                <View style={styles.rowText}>
-                  <Text style={styles.fileName} numberOfLines={2}>
-                    {f.moduleTitle ? `${f.moduleTitle} · Part ${f.partIndex}` : `Part ${f.partIndex}`}
-                  </Text>
-                  {/* These facts were crammed into one <Text> with no separators,
-                      so a filename ran straight into its size. A storage key is
-                      dropped rather than printed — it names nothing. */}
-                  <Text style={styles.fileMeta} numberOfLines={1}>
-                    {[
-                      f.fileName && !isOpaqueFileName(f.fileName) ? f.fileName : null,
-                      f.fileSizeMb ? `${f.fileSizeMb} MB` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
+            {c.telegramFiles.map((f) =>
+              f.id && !downloadLocked ? (
+                <Press
+                  key={f.id}
+                  style={styles.lessonDownload}
+                  onPress={() => Linking.openURL(botLink(`dlf_${f.id}`))}
+                  haptic
+                  accessibilityLabel={f.moduleTitle ? `${f.moduleTitle}, part ${f.partIndex}` : `Part ${f.partIndex}`}
+                >
+                  <Ionicons name="download-outline" size={15} color={colors.dim} />
+                  <View style={styles.rowText}>
+                    <Text style={styles.fileName} numberOfLines={2}>
+                      {f.moduleTitle ? `${f.moduleTitle} · Part ${f.partIndex}` : `Part ${f.partIndex}`}
+                    </Text>
+                    {/* These facts were crammed into one <Text> with no separators,
+                        so a filename ran straight into its size. A storage key is
+                        dropped rather than printed — it names nothing. */}
+                    <Text style={styles.fileMeta} numberOfLines={1}>
+                      {[
+                        f.fileName && !isOpaqueFileName(f.fileName) ? f.fileName : null,
+                        f.fileSizeMb ? `${f.fileSizeMb} MB` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                  </View>
+                </Press>
+              ) : (
+                <View
+                  key={f.id ?? `${f.moduleOrder}-${f.partIndex}`}
+                  style={styles.lessonDownload}
+                >
+                  <Ionicons name="lock-closed-outline" size={15} color={colors.dim} />
+                  <View style={styles.rowText}>
+                    <Text style={styles.fileName} numberOfLines={2}>
+                      {f.moduleTitle ? `${f.moduleTitle} · Part ${f.partIndex}` : `Part ${f.partIndex}`}
+                    </Text>
+                    <Text style={styles.fileMeta} numberOfLines={1}>
+                      {f.fileSizeMb ? `${f.fileSizeMb} MB · unlocks with a pass` : "Unlocks with a pass"}
+                    </Text>
+                  </View>
                 </View>
-              </Press>
-            ))}
+              ),
+            )}
           </View>
         )}
 
@@ -1223,7 +1400,7 @@ export default function CourseDetailScreen() {
                   Module {si + 1} — {s.title}
                 </Text>
                 <Text style={styles.muted}>{plural(s.lessons.length, "lesson")}</Text>
-                {c.isPremium && <Text style={styles.bestText}>{hasPremium ? "FAST" : "PREMIUM"}</Text>}
+                {c.isPremium && <Text style={styles.bestText}>{downloadLocked ? "PREMIUM" : "INCLUDED"}</Text>}
               </Press>
             </Link>
             {s.lessons.map((l) => (
@@ -1236,7 +1413,7 @@ export default function CourseDetailScreen() {
                   <Ionicons name="download-outline" size={15} color={colors.dim} />
                   <Text style={styles.lessonDownloadTitle} numberOfLines={1}>{l.title}</Text>
                   <Text style={styles.muted}>{formatDurationSec(l.durationSec)}</Text>
-                  {c.isPremium && <Text style={styles.bestText}>{hasPremium ? "FAST" : "PREMIUM"}</Text>}
+                  {c.isPremium && <Text style={styles.bestText}>{downloadLocked ? "PREMIUM" : "INCLUDED"}</Text>}
                 </Press>
               </Link>
             ))}

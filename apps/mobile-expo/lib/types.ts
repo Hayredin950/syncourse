@@ -15,6 +15,8 @@ export interface CourseSummary {
   isPremium: boolean;
   isNew?: boolean;
   publishedAt?: string;
+  /** Set only while a new drop is still Premium-first. */
+  earlyAccessUntil?: string | null;
   rank?: number;
   contentType?: string;
   /** First credit only; `lecturerNames` carries every teacher. */
@@ -81,7 +83,8 @@ export interface Review {
 }
 
 export interface TelegramFile {
-  id: string;
+  /** Null for a locked reader: the server withholds the delivery id. */
+  id: string | null;
   moduleTitle: string | null;
   moduleOrder: number;
   partIndex: number;
@@ -89,6 +92,22 @@ export interface TelegramFile {
   fileSizeMb: number | null;
   chatUsername: string | null;
   caption: string | null;
+}
+
+/** The live lock state for one course, decided by the server. */
+export interface CourseAccessState {
+  canDownload: boolean;
+  reason: "free" | "owned" | "subscription" | "legacy" | "locked" | "quota";
+  owned: boolean;
+  premiumActive: boolean;
+  expiresAt: string | null;
+  quota: { used: number; limit: number; remaining: number } | null;
+  extraDownloadOffered: boolean;
+  extraDownloadEtb: number;
+  memberPriceEtb: number | null;
+  memberDiscountPct: number;
+  extraDownloads: { used: number; limit: number } | null;
+  memberPurchases: { used: number; limit: number } | null;
 }
 
 export interface CourseProgress {
@@ -133,6 +152,8 @@ export interface CourseDetail extends CourseSummary {
   myRating: number;
   reviews: Review[];
   downloads: { total: number; last30: number; last7: number; today: number };
+  /** Server-decided lock state; older API responses omit it. */
+  access?: CourseAccessState;
   telegramFiles: TelegramFile[];
 }
 
@@ -521,6 +542,14 @@ export interface CheckoutResult {
     step2: { title: string; hint: string };
   };
   redirectUrl?: string;
+  /** Tikur Pay session: the gateway's own id and hosted page. */
+  paymentNumber?: string;
+  checkoutUrl?: string;
+  expiresAt?: string | null;
+  amount?: number;
+  currency?: string;
+  /** Receiving accounts for the session, keyed by rail. */
+  methods?: Record<string, { accountNumber?: string; accountName?: string; phoneNumber?: string }>;
 }
 
 export interface Category {
@@ -837,6 +866,73 @@ export interface PremiumPerks {
   planExpiresAt: string | null;
   telegramRoomUrl: string | null;
   supportEmail: string | null;
-  aiQuota: { free: number; premium: number };
+  aiQuota: { free: number; member: number; premium: number };
+  /** The real caps and prices the server enforces on extra courses. */
+  courseAccess?: {
+    downloadsPerMonth: number;
+    extraDownloadEtb: number;
+    extraDownloadCap: number;
+    purchaseAccessDays: number;
+    memberDiscounts: Record<string, number>;
+    memberPurchaseCap: number;
+  };
   perks: { id: string; label: string; detail: string }[];
+}
+
+/** One cell of the Free / One course / Premium comparison. */
+export interface CompareCell {
+  included: boolean;
+  text: string;
+}
+
+export interface CompareRow {
+  key: string;
+  label: string;
+  free: CompareCell;
+  course: CompareCell;
+  premium: CompareCell;
+}
+
+/** One plan with the derived numbers the comparison table shows. */
+export interface PlanRow extends Plan {
+  months: number;
+  downloadsIncluded: number;
+  costPerIncludedCourseEtb: number | null;
+  savingsVsMonthlyEtb: number;
+  savingsVsMonthlyPct: number;
+  memberDiscountPct: number;
+  memberPriceNormalEtb: number;
+  buyingSeparatelyEtb: number | null;
+  savingsVsBuyingEtb: number | null;
+}
+
+/**
+ * The public pricing summary. The website and the app both render this one
+ * response, so a table can never advertise a price the checkout refuses.
+ */
+export interface CoursePricing {
+  phase: "founding" | "standard";
+  currency: "ETB";
+  extraDownloadEtb: number;
+  extraDownloadCap: number;
+  extraDownloadWindowDays: number;
+  extraDownloadTiers: string[];
+  subscriptionDownloadsPerMonth: number;
+  purchaseAccessDays: number;
+  memberPurchaseCap: number;
+  memberDiscounts: Record<string, number>;
+  cheapestPlanEtb: number | null;
+  bands: { small: number; normal: number; big: number };
+  plans: PlanRow[];
+  ai: { free: number; member: number; premium: number };
+  earlyAccess: { days: number };
+  certificate: {
+    name: string;
+    numbered: boolean;
+    publicVerification: boolean;
+    includedWithPurchase: boolean;
+    includedWithSubscription: boolean;
+  };
+  comparison: CompareRow[];
+  notes: string[];
 }

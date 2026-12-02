@@ -24,6 +24,8 @@ export interface CourseSummary {
   previewVideoUrl?: string | null;
   rank?: number;
   isNew?: boolean;
+  /** Set only while a new drop is still Premium-first. */
+  earlyAccessUntil?: string | null;
   /** True when the signed-in reader already saved this course. */
   saved?: boolean;
 }
@@ -85,7 +87,8 @@ export interface ArchiveManifest {
 }
 
 export interface TelegramFile {
-  id: string;
+  /** Null for a locked reader: the server withholds the delivery id. */
+  id: string | null;
   moduleTitle: string | null;
   moduleOrder: number;
   partIndex: number;
@@ -94,6 +97,22 @@ export interface TelegramFile {
   chatUsername: string | null;
   caption: string | null;
   manifest: ArchiveManifest | null;
+}
+
+/** The live lock state for one course, decided by the server. */
+export interface CourseAccessState {
+  canDownload: boolean;
+  reason: "free" | "owned" | "subscription" | "legacy" | "locked" | "quota";
+  owned: boolean;
+  premiumActive: boolean;
+  expiresAt: string | null;
+  quota: { used: number; limit: number; remaining: number } | null;
+  extraDownloadOffered: boolean;
+  extraDownloadEtb: number;
+  memberPriceEtb: number | null;
+  memberDiscountPct: number;
+  extraDownloads: { used: number; limit: number } | null;
+  memberPurchases: { used: number; limit: number } | null;
 }
 
 export interface CourseDetail extends CourseSummary {
@@ -120,6 +139,8 @@ export interface CourseDetail extends CourseSummary {
   reviewTotal: number;
   reviews: ReviewRow[];
   downloads: { total: number; last30: number; last7: number; today: number; sparkline?: number[] };
+  /** Server-decided lock state; older API responses omit it. */
+  access?: CourseAccessState;
   telegramFiles: TelegramFile[];
 }
 

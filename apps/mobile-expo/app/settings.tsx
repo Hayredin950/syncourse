@@ -699,7 +699,7 @@ export default function SettingsScreen() {
                 ? profile.planExpiresAt
                   ? `Active until ${new Date(profile.planExpiresAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`
                   : "Active"
-                : "Subscribe to open every premium course and resource."}
+                : "Subscribe to browse every premium course and download two a month."}
             </Text>
           </View>
           <Press

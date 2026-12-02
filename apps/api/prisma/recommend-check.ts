@@ -22,7 +22,7 @@ import { warmUp } from './lib/db-warmup';
 
 const prisma = new PrismaClient();
 const feature = new FeatureService(prisma as never);
-const catalog = new CatalogService(prisma as never, feature);
+const catalog = new CatalogService(prisma as never, feature, {} as never);
 const resources = new ResourcesService(prisma as never, feature);
 const recommendations = new RecommendationsService(prisma as never, catalog, resources);
 const search = new SearchService(prisma as never, resources, feature);

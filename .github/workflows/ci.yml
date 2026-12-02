@@ -53,6 +53,7 @@ jobs:
           npm run test:auth -w apps/api
           npm run test:guard -w apps/api
           npm run test:payments -w apps/api
+          npm run test:course-pricing -w apps/api
           npm run test:parser -w apps/api
           npm run test:assistant-unit -w apps/api
           npm run test:bot-format -w apps/api

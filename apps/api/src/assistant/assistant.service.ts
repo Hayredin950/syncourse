@@ -12,6 +12,7 @@ import {
 } from './product';
 import { RetrievalService, keywordsOf, snippetOf, type Retrieval, type RetrievedCourse } from './retrieval/retrieval.service';
 import { HAS_BYTES_WHERE } from '../common/file-rules';
+import { assistantDailyCaps } from '../common/assistant-caps';
 
 export interface AssistantCitation {
   /** 1-based, matching `[n]` in the answer. */
@@ -258,15 +259,8 @@ export class AssistantService {
   }
 
   private dailyCap(tier: 'anon' | 'member' | 'premium' = 'anon'): number {
-    const raw =
-      tier === 'premium'
-        ? process.env.ASSISTANT_DAILY_PREMIUM
-        : tier === 'member'
-          ? process.env.ASSISTANT_DAILY_USER
-          : process.env.ASSISTANT_DAILY_ANON;
-    const fallback = tier === 'premium' ? 1000 : tier === 'member' ? 150 : 25;
-    const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback;
+    const caps = assistantDailyCaps();
+    return tier === 'premium' ? caps.premium : tier === 'member' ? caps.member : caps.free;
   }
 
   /** Active Premium is read from the plan, never trusted from the client. */

@@ -81,6 +81,36 @@ export function CoverArt({
           {/* Deliberately loud: a small corner pill got missed. The ribbon is
               inlined via `NewRibbon` because the shared CSS is immutable-cached. */}
           {course.isNew && <NewRibbon />}
+          {/* The real head start this drop still has. The date is in the title
+              so the badge says something checkable, not just "early access". */}
+          {course.earlyAccessUntil && (
+            <div
+              aria-label={`Premium members first until ${new Date(course.earlyAccessUntil).toLocaleDateString()}`}
+              title={`Premium members first until ${new Date(course.earlyAccessUntil).toLocaleDateString()}`}
+              style={{
+                position: "absolute",
+                right: 8,
+                bottom: 8,
+                zIndex: 11,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                padding: "4px 8px",
+                borderRadius: 999,
+                background: "rgba(14,13,11,.86)",
+                border: "1px solid rgba(243,143,39,.55)",
+                color: "#F39027",
+                fontFamily: "var(--app-font-mono, monospace)",
+                fontSize: 9.5,
+                fontWeight: 800,
+                letterSpacing: ".06em",
+                textTransform: "uppercase",
+                backdropFilter: "blur(6px)",
+              }}
+            >
+              <Crown size={9} aria-hidden /> Members first
+            </div>
+          )}
         </>
       )}
     </div>

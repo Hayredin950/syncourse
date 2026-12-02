@@ -955,7 +955,7 @@ export default function MePage() {
             <div className="dark-panel dark-panel--pad">
               <p style={{ margin: 0, fontSize: 13 }}>
                 {isPremium
-                  ? <>You're on <strong className="rating">Premium{activePlanName ? ` · ${activePlanName}` : ""}</strong>{user.planExpiresAt ? ` until ${formatDate(user.planExpiresAt)}.` : "."} Every premium course, resource and download is open on this account.</> 
+                  ? <>You're on <strong className="rating">Premium{activePlanName ? ` · ${activePlanName}` : ""}</strong>{user.planExpiresAt ? ` until ${formatDate(user.planExpiresAt)}.` : "."} You can browse every premium course and resource, with two course downloads every 30 days.</>
                   : <>Browsing, lists and tracking are yours. <strong>Premium courses, resources and their files need a pass.</strong></>}
               </p>
               {isPremium && upgradeQuote ? (
@@ -999,10 +999,10 @@ export default function MePage() {
             <div className="section-head"><h2>What Premium unlocks</h2></div>
             <div className="activity-row">
               {(perks?.perks ?? [
-                { id: "offline", label: "Offline library", detail: "Save app-hosted lessons for offline study." },
-                { id: "certificates", label: "Certificates", detail: "A numbered certificate per finished course." },
+                { id: "downloads", label: "2 course downloads a month", detail: "Any 2 premium courses every 30 days, with member prices after that." },
+                { id: "certificates", label: "Certificates of completion", detail: "A numbered certificate with a public verification page per finished course." },
                 { id: "ai", label: "Bigger AI quota", detail: "A much larger daily assistant allowance." },
-                { id: "early", label: "Early access", detail: "New lesson drops reach you first." },
+                { id: "early", label: "Early access", detail: "New courses open to members 7 days first." },
               ]).map((p) => (
                 <div className="activity-card" key={p.id}>
                   <span className="activity-icon"><Zap size={16} /></span>
@@ -1019,7 +1019,7 @@ export default function MePage() {
               </a>
             )}
             <p className="muted" style={{ fontSize: 11, marginTop: 10 }}>
-              Priority support: <Link href="/support" style={{ textDecoration: "underline" }}>{perks?.supportEmail || "Contact the team"}</Link>
+              Support: <Link href="/support" style={{ textDecoration: "underline" }}>{perks?.supportEmail || "Contact the team"}</Link>
               {" "}· assistant allowance: {perks?.aiQuota.premium ?? 1000} questions/day on Premium.
             </p>
             {!isPremium && (

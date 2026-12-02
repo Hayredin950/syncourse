@@ -5,11 +5,17 @@ import { plansList } from './plans';
 import { PricingService } from './pricing.service';
 import {
   COURSE_ACCESS_DAYS,
+  EXTRA_DOWNLOAD_CAP,
   EXTRA_DOWNLOAD_ETB,
+  MEMBER_DISCOUNTS,
+  MEMBER_PURCHASE_CAP,
   SUBSCRIPTION_DOWNLOAD_CAP,
   accessExpiry,
   coursePriceEtb,
   courseTierFromShape,
+  extraDownloadOffered,
+  memberDiscountPct,
+  memberPriceEtb,
   quotaExhausted,
   subscriptionUsageWindow,
   type CourseTier,
@@ -35,6 +41,15 @@ export interface CourseEntitlement {
   expiresAt: Date | null;
   quota: CourseQuota | null;
   extraDownloadEtb: number;
+  /** True when the flat rental is offered (small courses use the member price). */
+  extraDownloadOffered: boolean;
+  /** The member price while a pass is active, null for non-members. */
+  memberPriceEtb: number | null;
+  memberDiscountPct: number;
+  /** Rentals already started in this 30-day window. */
+  extraDownloads: { used: number; limit: number } | null;
+  /** Member-priced courses already bought in this 30-day window. */
+  memberPurchases: { used: number; limit: number } | null;
   /** Present only when a `consume` call actually granted a new row. */
   grantedAccessId?: string;
 }
@@ -85,6 +100,11 @@ export class AccessService {
     return { active: true, expiresAt: user.planExpiresAt };
   }
 
+  /** True while the reader's pass is live. Used by early-access gating. */
+  async isPremiumActive(userId: string | undefined, now = new Date()): Promise<boolean> {
+    return (await this.premiumState(userId, now)).active;
+  }
+
   private async activeSubscription(userId: string, now: Date) {
     return this.prisma.subscription
       .findFirst({
@@ -127,6 +147,8 @@ export class AccessService {
     tier: CourseTier;
     priceEtb: number;
     extraDownloadEtb: number;
+    extraDownloadOffered: boolean;
+    memberPrices: Record<string, number>;
     phase: string;
   }> {
     const [override, files, phase, plans] = await Promise.all([
@@ -155,7 +177,18 @@ export class AccessService {
         : inferred;
     const cheapest = Math.min(...plans.map((p) => p.priceEtb));
     const priceEtb = coursePriceEtb(phase, tier, override?.priceEtb, cheapest);
-    return { tier, priceEtb, extraDownloadEtb: EXTRA_DOWNLOAD_ETB, phase };
+    const memberPrices: Record<string, number> = {};
+    for (const [planId, pct] of Object.entries(MEMBER_DISCOUNTS)) {
+      memberPrices[planId] = memberPriceEtb(priceEtb, pct);
+    }
+    return {
+      tier,
+      priceEtb,
+      extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
+      extraDownloadOffered: extraDownloadOffered(tier),
+      memberPrices,
+      phase,
+    };
   }
 
   /**
@@ -165,6 +198,120 @@ export class AccessService {
    * only want to render a lock state must leave it false, so opening a course
    * page never spends one of the two included downloads.
    */
+  /** Fill the fields every entitlement shares, so no path can forget a cap. */
+  private entitlementBase(
+    overrides: Partial<CourseEntitlement> & { canDownload: boolean; reason: AccessReason },
+  ): CourseEntitlement {
+    return {
+      source: null,
+      premiumActive: false,
+      owned: false,
+      expiresAt: null,
+      quota: null,
+      extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
+      extraDownloadOffered: true,
+      memberPriceEtb: null,
+      memberDiscountPct: 0,
+      extraDownloads: null,
+      memberPurchases: null,
+      ...overrides,
+    };
+  }
+
+  /**
+   * The member view for an active pass: the discount tied to the plan length,
+   * the real member price for this course, and the two 30-day caps. The counts
+   * come from the same helpers the checkout uses, so a disabled button and a
+   * refused order can never disagree.
+   */
+  private async memberView(
+    userId: string,
+    sub: { planName?: string | null; periodStart?: Date | null } | null,
+    price: { priceEtb: number; extraDownloadOffered: boolean },
+    now: Date,
+  ) {
+    // A gift pass has no Subscription row, so the plan it granted comes from the
+    // redemption. Without this a comped member saw 0% on the course page while
+    // the checkout (which does read the redemption) applied the real discount.
+    let planId = sub?.planName ?? null;
+    if (!planId) {
+      const redemption = await this.prisma.redeemRedemption
+        .findFirst({
+          where: { userId },
+          orderBy: { redeemedAt: 'desc' },
+          include: { code: { select: { planName: true } } },
+        })
+        .catch((err) => {
+          if (isMissingTable(err)) return null;
+          throw err;
+        });
+      planId = redemption?.code.planName ?? null;
+    }
+    const pct = memberDiscountPct(planId);
+    const [extraUsed, purchaseUsed] = await Promise.all([
+      this.extraDownloadCount(userId, now),
+      this.memberPurchaseCount(userId, now),
+    ]);
+    return {
+      memberDiscountPct: pct,
+      memberPriceEtb: memberPriceEtb(price.priceEtb, pct),
+      extraDownloadOffered: price.extraDownloadOffered,
+      extraDownloads: { used: extraUsed, limit: EXTRA_DOWNLOAD_CAP },
+      memberPurchases: { used: purchaseUsed, limit: MEMBER_PURCHASE_CAP },
+    };
+  }
+
+  /** Rentals started in the rolling 30-day window the checkout enforces. */
+  async extraDownloadCount(userId: string, now = new Date()): Promise<number> {
+    return this.prisma.courseOrder
+      .count({
+        where: {
+          userId,
+          kind: 'extra_download',
+          status: { in: ['pending', 'approved'] },
+          createdAt: { gte: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
+        },
+      })
+      .catch((err) => {
+        if (isMissingTable(err)) return 0;
+        throw err;
+      });
+  }
+
+  /**
+   * Course orders bought below the regular band in the rolling 30-day window.
+   * Comparing the charged amount with the live price is what separates a member
+   * purchase from a full-price one without adding a column to `CourseOrder`.
+   */
+  async memberPurchaseCount(userId: string, now = new Date()): Promise<number> {
+    const since = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const orders = await this.prisma.courseOrder
+      .findMany({
+        where: {
+          userId,
+          kind: 'course',
+          status: { in: ['pending', 'approved'] },
+          createdAt: { gte: since },
+        },
+        select: { courseId: true, amountEtb: true },
+      })
+      .catch((err) => {
+        if (isMissingTable(err)) return [] as { courseId: string; amountEtb: number }[];
+        throw err;
+      });
+    let discounted = 0;
+    for (const order of orders) {
+      const course = await this.prisma.course.findUnique({
+        where: { id: order.courseId },
+        select: { id: true, isPremium: true },
+      });
+      if (!course) continue;
+      const price = await this.priceFor(course);
+      if (order.amountEtb < price.priceEtb) discounted += 1;
+    }
+    return discounted;
+  }
+
   async entitlement(
     userId: string | undefined,
     course: { id: string; isPremium: boolean },
@@ -172,30 +319,12 @@ export class AccessService {
   ): Promise<CourseEntitlement> {
     const now = new Date();
     if (!course.isPremium) {
-      return {
-        canDownload: true,
-        reason: 'free',
-        source: null,
-        premiumActive: false,
-        owned: false,
-        expiresAt: null,
-        quota: null,
-        extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-      };
+      return this.entitlementBase({ canDownload: true, reason: 'free' });
     }
 
     const premium = await this.premiumState(userId, now);
     if (!userId) {
-      return {
-        canDownload: false,
-        reason: 'locked',
-        source: null,
-        premiumActive: false,
-        owned: false,
-        expiresAt: null,
-        quota: null,
-        extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-      };
+      return this.entitlementBase({ canDownload: false, reason: 'locked' });
     }
 
     let grant: Awaited<ReturnType<AccessService['activeGrant']>> = null;
@@ -207,17 +336,25 @@ export class AccessService {
       newTables = false;
     }
 
+    const member = premium.active
+      ? await this.memberView(
+          userId,
+          await this.activeSubscription(userId, now),
+          await this.priceFor(course),
+          now,
+        )
+      : null;
+
     if (grant) {
-      return {
+      return this.entitlementBase({
         canDownload: true,
         reason: grant.source === 'subscription' ? 'subscription' : 'owned',
         source: grant.source,
         premiumActive: premium.active,
         owned: grant.source !== 'subscription',
         expiresAt: grant.expiresAt,
-        quota: null,
-        extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-      };
+        ...(member ?? {}),
+      });
     }
 
     // Pre-migration behaviour: an active plan still unlocks premium files. This
@@ -225,55 +362,33 @@ export class AccessService {
     // deployment that has the additive SQL applied.
     if (!newTables) {
       return premium.active
-        ? {
+        ? this.entitlementBase({
             canDownload: true,
             reason: 'legacy',
             source: 'premium',
             premiumActive: true,
-            owned: false,
             expiresAt: premium.expiresAt,
-            quota: null,
-            extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-          }
-        : {
-            canDownload: false,
-            reason: 'locked',
-            source: null,
-            premiumActive: false,
-            owned: false,
-            expiresAt: null,
-            quota: null,
-            extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-          };
+            ...(member ?? {}),
+          })
+        : this.entitlementBase({ canDownload: false, reason: 'locked' });
     }
 
     if (!premium.active) {
-      return {
-        canDownload: false,
-        reason: 'locked',
-        source: null,
-        premiumActive: false,
-        owned: false,
-        expiresAt: null,
-        quota: null,
-        extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-      };
+      return this.entitlementBase({ canDownload: false, reason: 'locked' });
     }
 
     const sub = await this.activeSubscription(userId, now);
     const window = subscriptionUsageWindow(sub?.periodStart, now);
     const limit = this.cap();
     if (!Number.isFinite(limit)) {
-      return {
+      return this.entitlementBase({
         canDownload: true,
         reason: 'subscription',
         source: 'subscription',
         premiumActive: true,
-        owned: false,
         expiresAt: sub?.periodEnd ?? premium.expiresAt,
-        quota: null,
-        extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-      };
+        ...(member ?? {}),
+      });
     }
 
     if (!opts.consume) {
@@ -293,27 +408,24 @@ export class AccessService {
         windowEnd: window.end,
       };
       if (quotaExhausted(used, limit)) {
-        return {
+        return this.entitlementBase({
           canDownload: false,
           reason: 'quota',
-          source: null,
           premiumActive: true,
-          owned: false,
           expiresAt: sub?.periodEnd ?? premium.expiresAt,
           quota,
-          extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-        };
+          ...(member ?? {}),
+        });
       }
-      return {
+      return this.entitlementBase({
         canDownload: true,
         reason: 'subscription',
         source: 'subscription',
         premiumActive: true,
-        owned: false,
         expiresAt: sub?.periodEnd ?? premium.expiresAt,
         quota,
-        extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
-      };
+        ...(member ?? {}),
+      });
     }
 
     const consumed = await this.consumeSubscriptionGrant(
@@ -324,12 +436,16 @@ export class AccessService {
       premium.expiresAt,
       limit,
     );
-    return {
+    // Re-read the caps after the write so the response counts the allowance it
+    // just spent; otherwise the page would say 2 of 2 left immediately after.
+    const after = member
+      ? await this.memberView(userId, sub, await this.priceFor(course), now)
+      : null;
+    return this.entitlementBase({
       canDownload: consumed.ok,
       reason: consumed.ok ? 'subscription' : 'quota',
       source: consumed.ok ? 'subscription' : null,
       premiumActive: true,
-      owned: false,
       expiresAt: consumed.expiresAt ?? sub?.periodEnd ?? premium.expiresAt,
       quota: {
         used: consumed.used,
@@ -338,9 +454,9 @@ export class AccessService {
         windowStart: window.start,
         windowEnd: window.end,
       },
-      extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
+      ...(after ?? member ?? {}),
       ...(consumed.grantedAccessId ? { grantedAccessId: consumed.grantedAccessId } : {}),
-    };
+    });
   }
 
   /**

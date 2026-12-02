@@ -67,6 +67,11 @@ export function CourseCard({ course, width = 132 }: { course: CourseSummary; wid
           <Text style={styles.addedText}>Added</Text>
         </View>
       )}
+      {course.earlyAccessUntil && (
+        <View style={styles.early}>
+          <Text style={styles.earlyText}>Members first</Text>
+        </View>
+      )}
       <Text numberOfLines={2} style={styles.title}>
         {course.title}
       </Text>
@@ -134,6 +139,18 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   addedText: { color: colors.onSuccess, fontSize: 9, fontWeight: "800" },
+  early: {
+    position: "absolute",
+    bottom: 8,
+    right: 8,
+    backgroundColor: colors.scrim,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  earlyText: { color: colors.accent, fontSize: 8.5, fontWeight: "800", letterSpacing: 0.2 },
   title: {
     color: colors.text,
     fontSize: 13,
