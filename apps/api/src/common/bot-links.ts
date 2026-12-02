@@ -108,6 +108,20 @@ export function normaliseChatRef(raw: string | null | undefined): string | null 
 }
 
 /**
+ * The gate links that still need an action.
+ *
+ * Telegram's answer is authoritative: `joined: true` means the reader is
+ * already in that chat, so the prompt must not offer the same join button
+ * again. `null` means "could not ask" and stays in the list with the fallback
+ * wording, because hiding it would lock out a member during an API outage.
+ */
+export function pendingGateLinks<T>(
+  checks: { link: T; joined: boolean | null }[],
+): T[] {
+  return checks.filter((check) => check.joined !== true).map((check) => check.link);
+}
+
+/**
  * Validate and canonicalise a dashboard link. Returns an error string instead
  * of throwing so the caller can pick its own HTTP shape.
  */

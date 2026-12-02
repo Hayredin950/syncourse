@@ -713,6 +713,10 @@ p { text-wrap: pretty; }
    page. Supporting copy is read, not scanned, so it keeps sentence case and a
    normal measure. */
 .activity-card span.muted { font-size: 12.5px; line-height: 1.5; letter-spacing: 0; text-transform: none; }
+/* Five benefit cards in a three-column grid left two orphan slots. Let the
+   cards wrap and share the row instead of holding a fixed column count. */
+.activity-row--benefits { display: flex; flex-wrap: wrap; }
+.activity-row--benefits .activity-card { flex: 1 1 240px; }
 
 /* horizontal ranked bars */
 .bar-list { display: flex; flex-direction: column; gap: 9px; }
@@ -890,9 +894,20 @@ p { text-wrap: pretty; }
 /* Course tags are read as content, not as a faint caption on a card. On the
    dark course page the default badge sat at ~4:1 against its own panel and the
    tags disappeared into the background; this is the same pill with a real
-   surface, border and near-white ink. */
-.tag-pill { --pill-bg: rgba(255,255,255,.11); --pill-border: rgba(255,255,255,.28); --pill-fg: #f4efe8; --pill-fw: 600; }
-.tag-pill:hover { --pill-bg: hsl(var(--primary) / .18); --pill-border: hsl(var(--primary) / .6); --pill-fg: hsl(var(--foreground)); }
+   surface, border and near-white ink. The selector is `.badge.tag-pill` because
+   phono.css loads after this file and defines `.badge` with literal colors — a
+   bare `.tag-pill` that only set custom properties lost on every declaration. */
+.badge.tag-pill {
+  background: rgba(245, 242, 234, .14);
+  border-color: rgba(245, 242, 234, .36);
+  color: #f5f2ea;
+  font-weight: 600;
+}
+.badge.tag-pill:hover {
+  background: hsl(var(--primary) / .2);
+  border-color: hsl(var(--primary) / .65);
+  color: hsl(var(--foreground));
+}
 /* selects reusing the badge pill (home dropdown rows): force the native
    dropdown popup to dark so options stay readable instead of white-on-white */
 select.badge { color-scheme: dark; }
@@ -1098,6 +1113,8 @@ select option { background: var(--s-3); color: var(--ink-1); }
 .method-card__body small { font-size: 10px; color: hsl(var(--muted-foreground)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .method-card__radio { margin-left: auto; width: 18px; height: 18px; border-radius: 50%; border: 1px solid hsl(var(--border)); display: grid; place-items: center; flex-shrink: 0; color: #211308; }
 .method-card.selected .method-card__radio { background: hsl(var(--primary)); border-color: hsl(var(--primary)); }
+/* One configured rail is not a choice: show it as a plain row, not a radio. */
+.method-single { display: flex; align-items: center; gap: 11px; margin: 6px 0 24px; padding: 13px 15px; border: 1px solid hsl(var(--border)); border-radius: var(--r-md); background: var(--s-2); color: hsl(var(--foreground)); }
 
 .plans-layout { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; align-items: start; }
 .plans-list { display: flex; flex-direction: column; gap: 9px; }
@@ -1121,6 +1138,12 @@ select option { background: var(--s-3); color: var(--ink-1); }
 .plan-summary p { margin-bottom: 14px; line-height: 1.6; }
 .plan-summary__support { display: block; text-align: center; margin-top: 12px; font-size: 12px; color: hsl(var(--muted-foreground)); text-decoration: none; }
 .plan-summary__support:hover { color: hsl(var(--foreground)); }
+
+.premium-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px; }
+.premium-steps > div { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid hsl(var(--border)); border-radius: var(--r-md); background: var(--s-2); }
+.premium-steps strong { font-size: 13px; }
+.premium-steps span:last-child { font-size: 12px; line-height: 1.55; color: hsl(var(--muted-foreground)); }
+.premium-step__n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: hsl(var(--primary)); color: #211308; font-size: 11px; font-weight: 800; }
 
 /* Subscription vs. one course: a side-by-side of what each actually grants. */
 .course-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -1148,7 +1171,12 @@ select option { background: var(--s-3); color: var(--ink-1); }
 .compare-yes { display: inline-flex; align-items: flex-start; gap: 6px; color: hsl(var(--foreground)); }
 .compare-yes svg { color: hsl(var(--primary)); flex-shrink: 0; margin-top: 1px; }
 .compare-save { color: hsl(var(--primary)); font-weight: 700; }
-.compare-notes { margin: 12px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: hsl(var(--muted-foreground)); line-height: 1.55; }
+.compare-assumption { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
+.compare-notes { margin: 14px 0 0; padding: 14px 16px; border: 1px solid hsl(var(--border)); border-radius: var(--r-md); background: var(--s-2); font-size: 12px; color: hsl(var(--muted-foreground)); line-height: 1.6; }
+.compare-notes strong { display: block; margin-bottom: 6px; color: hsl(var(--foreground)); font-size: 12.5px; }
+.compare-notes ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+.compare-table tfoot td { padding-top: 14px; padding-bottom: 14px; }
+.compare-table tfoot .btn { white-space: nowrap; }
 .compare-table--plans th[scope="row"] { width: 24%; }
 
 .plan { padding: 24px; border: 1px solid hsl(var(--border)); border-radius: var(--r-lg); background: var(--s-2); text-align: left; color: hsl(var(--foreground)); }
@@ -1299,6 +1327,7 @@ select option { background: var(--s-3); color: var(--ink-1); }
   .premium-hero__content { padding: 26px 20px; }
   .method-grid { grid-template-columns: 1fr; }
   .plans-layout { grid-template-columns: 1fr; }
+  .premium-steps { grid-template-columns: 1fr; }
   .course-compare { grid-template-columns: 1fr; }
   .plan-summary { position: static; }
   .grid { --card-min: 132px; gap: 25px 9px; }

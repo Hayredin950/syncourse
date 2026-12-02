@@ -12,6 +12,10 @@
   X-DNS-Prefetch-Control: on
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' blob: https:; connect-src 'self' https://syncourse-api.vercel.app https://*.vercel.app https://api.cloudinary.com https://res.cloudinary.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests
+  # HTML must revalidate on every visit. A course page cached for a week kept
+  # serving an older build after deploy, which looked like the module list was
+  # missing on that one course. Hashed assets below keep their long cache.
+  Cache-Control: public, max-age=0, must-revalidate
 
 # Immutable Next assets. The hash is in the file name, so a long cache is safe.
 /_next/static/*

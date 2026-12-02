@@ -90,7 +90,11 @@ export class PaymentsService {
     const planRows = plans.map((p) => {
       const months = Math.max(1, Math.round(p.durationDays / 30));
       const downloads = includedDownloads(p.durationDays);
-      const monthlyEquivalent = (monthly?.priceEtb ?? p.priceEtb) * (p.durationDays / 30);
+      // Use the advertised whole months, not durationDays / 30. The 6-month pass
+      // runs 182 days, so dividing by 30 produced 6.067 months and a saving of
+      // 208 ETB while 6 × 199 = 1,194 gives 195 ETB. A reader can check that
+      // multiplication, so the page must use the same number.
+      const monthlyEquivalent = (monthly?.priceEtb ?? p.priceEtb) * months;
       const savingsVsMonthlyEtb = Math.max(0, Math.round(monthlyEquivalent - p.priceEtb));
       const savingsVsMonthlyPct =
         monthlyEquivalent > 0 ? Math.round((savingsVsMonthlyEtb / monthlyEquivalent) * 100) : 0;

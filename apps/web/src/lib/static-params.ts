@@ -23,10 +23,32 @@ async function fetchJson(path: string): Promise<unknown> {
   return res.json();
 }
 
+/**
+ * The API caps `limit` at 100 per page. Fetching a single page silently dropped
+ * every course after the first 100 from the static export, so those URLs were
+ * answered by the 404 fallback and cached for a week. Page through the whole
+ * list instead of assuming the catalogue fits in one response.
+ */
+async function fetchAllSlugs(path: string): Promise<{ slug: string }[]> {
+  const pageSize = 100;
+  const out: { slug: string }[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const sep = path.includes("?") ? "&" : "?";
+    const d = (await fetchJson(`${path}${sep}limit=${pageSize}&offset=${offset}`)) as {
+      results?: { slug: string }[];
+      total?: number;
+    };
+    const page = d.results ?? [];
+    out.push(...page.map((r) => ({ slug: r.slug })));
+    if (page.length < pageSize) break;
+    if (typeof d.total === "number" && out.length >= d.total) break;
+  }
+  return out;
+}
+
 export async function courseSlugs(): Promise<{ slug: string }[]> {
   try {
-    const d = (await fetchJson("/courses?limit=100")) as { results?: { slug: string }[] };
-    const slugs = (d.results ?? []).map((c) => ({ slug: c.slug }));
+    const slugs = await fetchAllSlugs("/courses");
     return slugs.length ? slugs : [{ slug: "course" }];
   } catch {
     return [{ slug: "course" }];
@@ -35,8 +57,7 @@ export async function courseSlugs(): Promise<{ slug: string }[]> {
 
 export async function resourceSlugs(): Promise<{ slug: string }[]> {
   try {
-    const d = (await fetchJson("/resources?limit=100")) as { results?: { slug: string }[] };
-    const slugs = (d.results ?? []).map((r) => ({ slug: r.slug }));
+    const slugs = await fetchAllSlugs("/resources");
     return slugs.length ? slugs : [{ slug: "resource" }];
   } catch {
     return [{ slug: "resource" }];

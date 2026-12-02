@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { botLinkHref, parseTelegramLink, prepareBotLink } from './bot-links';
+import { botLinkHref, parseTelegramLink, pendingGateLinks, prepareBotLink } from './bot-links';
 
 test('reads public t.me links and @usernames', () => {
   assert.deepEqual(parseTelegramLink('@syncourse1'), {
@@ -67,4 +67,23 @@ test('prepareBotLink keeps price-independent shape and rejects bad input', () =>
   assert.ok(
     'error' in prepareBotLink({ label: 'x', url: '/premium', kind: 'internal', requireJoin: true }),
   );
+});
+
+test('the join gate only asks for chats the reader is not in', () => {
+  const checks = [
+    { link: { label: 'Join our channel' }, joined: true },
+    { link: { label: 'Join our group' }, joined: false },
+    { link: { label: 'Join the archive' }, joined: null },
+  ];
+  assert.deepEqual(pendingGateLinks(checks), [
+    { label: 'Join our group' },
+    { label: 'Join the archive' },
+  ]);
+  // A confirmed member gets no button at all.
+  assert.deepEqual(
+    pendingGateLinks([{ link: { label: 'Join our channel' }, joined: true }]),
+    [],
+  );
+  // An unverifiable check stays visible so an API outage cannot hide the link.
+  assert.equal(pendingGateLinks([{ link: { label: 'Join our group' }, joined: null }]).length, 1);
 });

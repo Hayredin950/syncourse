@@ -12,7 +12,7 @@ import { isUnsupportedArchive, parseManifest, type ArchiveManifest } from './con
 import { PipelineService } from '../pipeline/pipeline.service';
 import { HAS_BYTES_WHERE, HAS_FILES_WHERE, hasBytes, mbFromBytes } from '../common/file-rules';
 import { isNewContent } from '../common/new-content';
-import { botLinkHref } from '../common/bot-links';
+import { botLinkHref, pendingGateLinks } from '../common/bot-links';
 import {
   botHeader,
   catalogRowHtml,
@@ -3990,22 +3990,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // and never while the gate is off.
     if (await this.isAdmin(userId)) return true;
 
-    const results = await Promise.all(
-      checkable.map((link) => {
+    const checks = await Promise.all(
+      checkable.map(async (link) => {
         // /start and a download always ask Telegram again, so a reader who
         // joined earlier and left later is stopped on the next request.
         if (force) this.membershipCache.delete(`${userId}:${link.chatRef!}`);
-        return this.membership(link.chatRef!, userId);
+        return { link, joined: await this.membership(link.chatRef!, userId) };
       }),
     );
     // null is not a pass on its own: the reader still gets the prompt, but the
     // prompt tells them the button will let them in if the check is broken.
-    if (results.every((joined) => joined === true)) return true;
+    if (checks.every(({ joined }) => joined === true)) return true;
 
     const last = this.gateSentAt.get(userId) ?? 0;
     if (Date.now() - last < 15_000) return false;
     this.gateSentAt.set(userId, Date.now());
-    await this.sendGate(chatId, checkable, threadId, results.some((r) => r === null));
+    // Only ask for the chats Telegram says they are not in. Offering a join
+    // button for a channel the reader already joined is confusing and makes
+    // the gate look broken.
+    const missing = pendingGateLinks(checks);
+    await this.sendGate(
+      chatId,
+      missing,
+      threadId,
+      checks.some(({ joined }) => joined === null),
+    );
     return false;
   }
 
@@ -4052,10 +4061,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     for (const link of links) this.membershipCache.delete(`${userId}:${link.chatRef!}`);
-    const results = await Promise.all(
-      links.map((link) => this.membership(link.chatRef!, userId)),
+    const checks = await Promise.all(
+      links.map(async (link) => ({ link, joined: await this.membership(link.chatRef!, userId) })),
     );
-    if (results.every((joined) => joined === true)) {
+    if (checks.every(({ joined }) => joined === true)) {
       this.gateSentAt.delete(userId);
       await this.pushNav(userId, { key: 'home' });
       await this.sendWelcome(chatId, threadId, undefined, userId);
@@ -4064,20 +4073,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // Fail open only when nothing said no. A definitive "not a member" on any
     // required link always wins: an error on another link must not be used to
     // slip past a check that did succeed in saying no.
-    if (!results.some((joined) => joined === false)) {
+    if (!checks.some(({ joined }) => joined === false)) {
       this.logger.warn(`Gate check unavailable; admitting ${userId} on their confirmation.`);
       this.gateSentAt.delete(userId);
       await this.pushNav(userId, { key: 'home' });
       await this.sendWelcome(chatId, threadId, undefined, userId);
       return;
     }
+    // Only re-offer the chats Telegram still says they are outside, so a
+    // reader who already joined the channel is not asked to join it again.
+    const missing = pendingGateLinks(checks);
     await this.sendRich(
       chatId,
       `${this.brandHeader('Not yet')}\n\n` +
-        `Telegram still shows you outside ${links.map((l) => `<b>${esc(l.label)}</b>`).join(', ')}.\n` +
-        `Join first, then tap the button again.`,
+        `We still need you to join ${missing.map((l) => `<b>${esc(l.label)}</b>`).join(', ')}.\n` +
+        `Join first, then tap the button again.` +
+        (checks.some(({ joined }) => joined === null)
+          ? `\n\n<i>If you have already joined and the check keeps failing, tap the button again.</i>`
+          : ''),
       threadId,
-      this.gateKeyboard(links),
+      this.gateKeyboard(missing),
     );
   }
 

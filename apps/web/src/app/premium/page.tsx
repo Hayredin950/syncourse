@@ -311,6 +311,10 @@ export default function PremiumPage() {
   const methodLabel = methods.find((m) => m.value === method)?.label ?? method;
   /** Receiving accounts: the session's own copy first, then the server's config. */
   const rails = checkout?.methods ?? tikur?.rails ?? {};
+  // With one configured rail there is nothing to choose, so the page shows the
+  // rail plainly instead of a radio that looks like a decision. More methods
+  // keep the selectable cards.
+  const singleMethod = methods.length === 1 ? methods[0] : null;
   const heroImages = (home?.trending ?? []).slice(0, 6).map((c) => c.thumbnailUrl).filter(Boolean) as string[];
 
   return (
@@ -329,10 +333,13 @@ export default function PremiumPage() {
         )}
         <div className="premium-hero__content">
           <span className="eyebrow">Syncourse premium</span>
-          <h1 className="display">The whole catalogue.<br />One fixed pass.</h1>
+          <h1 className="display">
+            Browse everything.<br />Download {monthlyDownloads} courses a month.
+          </h1>
           <p>
-            Browse every premium course and resource, download any {monthlyDownloads} courses a
-            month, and get course deliveries in Telegram. One fixed pass — it never auto-renews.
+            Premium is one fixed pass, not unlimited access. You can see every course and module
+            list; the pass lets you download any {monthlyDownloads} premium courses every 30 days,
+            delivered in Telegram. It never auto-renews.
           </p>
           <div className="premium-hero__features">
             {[
@@ -398,10 +405,11 @@ export default function PremiumPage() {
       >
         <div className="section-head">
           <h2>Choose a fixed-duration plan</h2>
-          <span className="muted mono" style={{ fontSize: 10 }}>Fixed passes do not auto-renew</span>
         </div>
-        <p className="muted" style={{ fontSize: 12, margin: "0 0 18px", lineHeight: 1.6 }}>
+        <p className="muted" style={{ fontSize: 13, margin: "0 0 18px", lineHeight: 1.65 }}>
           Pay from CBE, Telebirr or M-Pesa. One secure checkout, verified against the bank ledger.
+          Every plan is a fixed pass: it does not renew automatically, and the price you see is the
+          price the server charges.
         </p>
 
         {status?.active && (
@@ -416,27 +424,38 @@ export default function PremiumPage() {
           </div>
         )}
 
-        {/* payment methods — cards, not pills */}
-        <div className="method-grid">
-          {methods.map((m) => (
-            <button
-              key={m.value}
-              className={`method-card ${method === m.value ? "selected" : ""}`}
-              onClick={() => {
-                setMethod(m.value);
-                setCheckout(null);
-                setPaid(false);
-              }}
-            >
-              <span className="method-card__icon icon-badge icon-badge--amber">{m.icon}</span>
-              <span className="method-card__body">
-                <strong>{m.label}</strong>
-                <small>{m.sub}</small>
-              </span>
-              <span className="method-card__radio">{method === m.value && <Check size={12} />}</span>
-            </button>
-          ))}
-        </div>
+        {/* payment methods — cards when there is a real choice */}
+        {methods.length > 1 && (
+          <div className="method-grid">
+            {methods.map((m) => (
+              <button
+                key={m.value}
+                className={`method-card ${method === m.value ? "selected" : ""}`}
+                onClick={() => {
+                  setMethod(m.value);
+                  setCheckout(null);
+                  setPaid(false);
+                }}
+              >
+                <span className="method-card__icon icon-badge icon-badge--amber">{m.icon}</span>
+                <span className="method-card__body">
+                  <strong>{m.label}</strong>
+                  <small>{m.sub}</small>
+                </span>
+                <span className="method-card__radio">{method === m.value && <Check size={12} />}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {singleMethod && (
+          <div className="method-single">
+            <span className="method-card__icon icon-badge icon-badge--amber">{singleMethod.icon}</span>
+            <span className="method-card__body">
+              <strong>{singleMethod.label}</strong>
+              <small>{singleMethod.sub}</small>
+            </span>
+          </div>
+        )}
         {tikur !== null && methods.length === 0 && (
           <div className="dark-panel dark-panel--pad-lg" style={{ marginTop: 12 }}>
             <h3>Payments are briefly unavailable</h3>
@@ -489,7 +508,7 @@ export default function PremiumPage() {
                         ? `Active until ${fmtDate(status?.active?.expiresAt)}`
                         : upgrade
                           ? `${quote?.creditEtb ?? 0} ETB credited · ends ${fmtDate(quote?.targetExpiry)}`
-                          : `${p.durationDays} days · access while signed in · no renewal`}
+                          : `${p.durationDays} days of Premium · no auto-renewal`}
                     </small>
                     {!blocked && !upgrade && p.weeklyEtb > 0 && (
                       <small className="muted" style={{ display: "block", marginTop: 2 }}>
@@ -563,10 +582,30 @@ export default function PremiumPage() {
                 <ArrowRight size={14} />
               </button>
               <Link href="/support" className="plan-summary__support">
-                <MessageCircle size={13} style={{ display: "inline", verticalAlign: "middle" }} /> Contact support — we answer fast
+                <MessageCircle size={13} style={{ display: "inline", verticalAlign: "middle" }} /> Contact support — we reply within 3 business days
               </Link>
             </aside>
           )}
+        </div>
+
+        {/* Three honest steps: the single most common pre-purchase question is
+            "what actually happens after I pay". */}
+        <div className="premium-steps">
+          <div>
+            <span className="premium-step__n">1</span>
+            <strong>Choose a fixed pass</strong>
+            <span>1, 3 or 6 months. Pay from CBE, Telebirr or M-Pesa.</span>
+          </div>
+          <div>
+            <span className="premium-step__n">2</span>
+            <strong>Pick your courses</strong>
+            <span>Any {monthlyDownloads} premium courses every 30 days. Extra rentals are {extraDownload} ETB.</span>
+          </div>
+          <div>
+            <span className="premium-step__n">3</span>
+            <strong>Get the files</strong>
+            <span>The bot sends them to your linked Telegram chat.</span>
+          </div>
         </div>
 
         {/* checkout flow */}
@@ -644,12 +683,11 @@ export default function PremiumPage() {
       >
         <div className="section-head">
           <h2>Compare Free, one course and Premium</h2>
-          <span className="muted mono" style={{ fontSize: 10 }}>Limits enforced by the API</span>
         </div>
-        <p className="muted" style={{ fontSize: 12.5, margin: "0 0 16px", lineHeight: 1.6 }}>
+        <p className="muted" style={{ fontSize: 13, margin: "0 0 16px", lineHeight: 1.65 }}>
           Premium is a bundle discount, not unlimited access. You browse every course and module
           list, then choose any {monthlyDownloads} courses every 30 days. A single course is cheaper
-          when you only need that one pack.
+          when you only need that one pack. These limits are applied automatically by the server.
         </p>
         <div className="compare-scroll">
           <table className="compare-table">
@@ -658,7 +696,12 @@ export default function PremiumPage() {
                 <th scope="col">What you get</th>
                 <th scope="col">Free</th>
                 <th scope="col">One course</th>
-                <th scope="col" className="recommended">Premium</th>
+                <th scope="col" className="recommended">
+                  Premium{" "}
+                  <span className="badge badge--solid" style={{ fontSize: 9, marginLeft: 6 }}>
+                    Recommended
+                  </span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -679,6 +722,22 @@ export default function PremiumPage() {
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row" />
+                <td>
+                  <Link href="/courses" className="btn">Browse courses</Link>
+                </td>
+                <td>
+                  <Link href="/courses" className="btn">Browse courses</Link>
+                </td>
+                <td className="recommended">
+                  <button type="button" className="btn primary" onClick={() => setTab("plans")}>
+                    Choose a plan
+                  </button>
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
         {comparison.length === 0 && (
@@ -691,7 +750,7 @@ export default function PremiumPage() {
       <section className="rail" style={{ marginTop: 34 }}>
         <div className="section-head">
           <h2>Compare the Premium plans</h2>
-          <span className="muted mono" style={{ fontSize: 10 }}>One price, no auto-renewal</span>
+          <span className="muted" style={{ fontSize: 12 }}>One price, no auto-renewal</span>
         </div>
         <div className="compare-scroll">
           <table className="compare-table compare-table--plans">
@@ -787,19 +846,46 @@ export default function PremiumPage() {
                 </td>
               </tr>
             </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row" />
+                {tablePlans.map((p) => (
+                  <td key={p.id} className={p.isBestValue ? "recommended" : ""}>
+                    <button
+                      type="button"
+                      className={`btn ${p.isBestValue ? "primary" : ""}`}
+                      onClick={() => {
+                        setSelected(p.id);
+                        setTab("plans");
+                      }}
+                    >
+                      Choose {p.name}
+                    </button>
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
           </table>
         </div>
         {tablePlans.length === 0 && (
           <p className="muted" style={{ fontSize: 12 }}>Loading the plan comparison…</p>
         )}
-        <ul className="compare-notes">
-          {(coursePricing?.notes ?? [
-            `Downloads reset every 30 days. Unused downloads do not roll over.`,
-            `A subscription download ends when the pass ends; a course you buy keeps ${purchaseDays} days.`,
-          ]).map((note) => (
-            <li key={note}>{note}</li>
-          ))}
-        </ul>
+        <p className="compare-assumption">
+          “Save vs paying monthly” multiplies the 1-month price by the plan’s whole months. “Save vs
+          buying separately” assumes every included download is used on a normal-priced course (
+          {coursePricing?.bands.normal ?? 149} ETB each); a cheaper course lowers that saving.
+        </p>
+        <div className="compare-notes">
+          <strong>Good to know</strong>
+          <ul>
+            {(coursePricing?.notes ?? [
+              `Downloads reset every 30 days. Unused downloads do not roll over.`,
+              `A subscription download ends when the pass ends; a course you buy keeps ${purchaseDays} days.`,
+            ]).map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </div>
       </section>
       </>
       )}
@@ -815,7 +901,7 @@ export default function PremiumPage() {
         aria-labelledby="premium-tab-included"
       >
         <div className="section-head"><h2>What your pass actually includes</h2></div>
-        <div className="activity-row">
+        <div className="activity-row activity-row--benefits">
           <div className="activity-card">
             <span className="activity-icon"><MessageCircle size={16} /></span>
             <span>

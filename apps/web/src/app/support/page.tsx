@@ -396,6 +396,11 @@ export default function SupportPage() {
           This opens a support ticket. If you are signed in and connected on Telegram, the answer
           arrives in that chat too.
         </p>
+        <p className="muted" style={{ fontSize: 12.5, margin: "0 0 14px", lineHeight: 1.6 }}>
+          Support will never ask for your password or send you a payment link in a private message.
+          Don’t post receipts or transaction IDs in the community group — use this form or{" "}
+          <code>/support</code> in the bot.
+        </p>
 
         {sent ? (
           <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>

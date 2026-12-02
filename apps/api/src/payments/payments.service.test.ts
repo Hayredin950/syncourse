@@ -257,3 +257,29 @@ test('production fails closed when no webhook secret is configured', async () =>
     assert.equal(db.subs.get('sub1')?.status, 'pending');
   });
 });
+
+test('the 6-month saving multiplies the price a reader can check', async () => {
+  const plans = [
+    { id: '1m', name: '1 Month', durationDays: 30, priceEtb: 199, priceUsd: 6.99, weeklyEtb: 46, isBestValue: false },
+    { id: '3m', name: '3 Months', durationDays: 90, priceEtb: 539, priceUsd: 18.99, weeklyEtb: 42, isBestValue: false },
+    { id: '6m', name: '6 Months', durationDays: 182, priceEtb: 999, priceUsd: 34.99, weeklyEtb: 38, isBestValue: true },
+  ];
+  const service = new PaymentsService(
+    {} as unknown as PrismaService,
+    {} as unknown as EmailService,
+    { configured: false } as never,
+    { currentPhase: async () => 'founding', list: async () => plans } as never,
+    {} as never,
+  );
+  const summary = await service.coursePricingSummary();
+  const six = summary.plans.find((p) => p.id === '6m');
+  const three = summary.plans.find((p) => p.id === '3m');
+  // 6 × 199 = 1,194, so the saving is 195 (16%), not 208 (17%) from 182/30.
+  assert.equal(six?.savingsVsMonthlyEtb, 195);
+  assert.equal(six?.savingsVsMonthlyPct, 16);
+  // 3 × 199 = 597, so the 3-month saving stays 58 (10%).
+  assert.equal(three?.savingsVsMonthlyEtb, 58);
+  assert.equal(three?.savingsVsMonthlyPct, 10);
+  // Downloads still follow the real 182-day pass: six allowances of two.
+  assert.equal(six?.downloadsIncluded, 12);
+});
