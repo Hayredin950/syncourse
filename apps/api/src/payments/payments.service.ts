@@ -717,7 +717,7 @@ export class PaymentsService {
 
         // The amount the order was opened for must still be a legitimate
         // price. A plan table edit between checkout and settlement should
-        // never make a 149 ETB transfer buy a 549 ETB pass; a prorated upgrade
+        // never make a 199 ETB transfer buy a 999 ETB pass; a prorated upgrade
         // is the one case where the charged amount is below the list price,
         // and it is re-derived from the live pass before it is accepted.
         const plan = planForId(payment.subscription.planName);

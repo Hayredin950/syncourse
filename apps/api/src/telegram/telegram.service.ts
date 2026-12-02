@@ -31,6 +31,7 @@ import {
   type FacetKind,
 } from './bot-format';
 import { SupportService } from '../support/support.service';
+import { plansList } from '../payments/plans';
 
 /** One attached Telegram file row — a course has many (one per module part). */
 type TelegramFileRow = TelegramCourseLink;
@@ -7108,12 +7109,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /** The upgrade message every premium file request ends on. */
   private async denyPremiumDownload(chatId: number, title: string, threadId?: number | null) {
+    const cheapest = Math.min(...plansList().map((plan) => plan.priceEtb));
+    const from = Number.isFinite(cheapest) ? cheapest : 199;
     await this.sendRich(
       chatId,
       `${this.brandHeader('Premium')}\n\n` +
         `⭐ <b>“${esc(title)}”</b> is a Premium course.\n` +
         `${DIV}\n` +
-        `Activate a plan on the website to unlock its files. Plans start at 149 ETB.\n\n` +
+        `Activate a plan on the website to unlock its files. Plans start at ${from} ETB.\n\n` +
         `<i>Already Premium? Connect Telegram from your account page so I can see your plan.</i>`,
       threadId,
       [

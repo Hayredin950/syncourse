@@ -2,10 +2,12 @@ import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/c
 import type { PlanPricing } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  DEFAULT_PLANS,
+  FOUNDING_MAX_PAID,
   type Plan,
+  type PricingPhaseState,
+  plansForPhase,
+  resolvePricingPhase,
   plansList,
-  resetPlans,
   setPlans,
 } from './plans';
 
@@ -18,9 +20,10 @@ const MAX_USD = 100_000;
  *
  * Prices used to be constants in `plans.ts`, so changing a tier meant a code
  * change and a redeploy, and the checkout could keep charging the old amount.
- * Overrides now live in `PlanPricing`; this service merges them into the
- * shipped defaults and publishes the result to `livePlans`, which every
- * checkout, proration and activation path reads synchronously.
+ * There are now two shipped books (founding and standard); this service picks
+ * the active one from the launch rules, overlays any `PlanPricing` rows, and
+ * publishes the result to `livePlans`, which every checkout, proration and
+ * activation path reads synchronously.
  *
  * The cache is deliberately short (60 s): a save refreshes immediately, and a
  * container that did not handle the save picks the change up within a minute.
@@ -32,6 +35,13 @@ export class PricingService implements OnModuleInit {
   private loadedAt = 0;
   private loading: Promise<Plan[]> | null = null;
   private warned = false;
+  private phaseState: PricingPhaseState = {
+    phase: 'founding',
+    endsAt: null,
+    paidCount: 0,
+    maxPaid: FOUNDING_MAX_PAID,
+    closedBy: null,
+  };
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -68,9 +78,19 @@ export class PricingService implements OnModuleInit {
   }
 
   private async load(): Promise<Plan[]> {
-    const rows = await this.prisma.planPricing.findMany();
+    const [rows, paidCount] = await Promise.all([
+      this.prisma.planPricing.findMany(),
+      this.paidCustomerCount(),
+    ]);
+
+    const phase = resolvePricingPhase({
+      paidCount,
+      endsAt: foundingDeadline(),
+      maxPaid: foundingMaxPaid(),
+    });
+    const base = plansForPhase(phase.phase);
     const byId = new Map(rows.map((row) => [row.planId, row]));
-    const merged = DEFAULT_PLANS.map((plan) => {
+    const merged = base.map((plan) => {
       const row = byId.get(plan.id);
       if (!row) return { ...plan };
       return {
@@ -88,23 +108,51 @@ export class PricingService implements OnModuleInit {
       p.isBestValue = p.id === best?.id;
     });
     setPlans(merged);
+    this.phaseState = phase;
     this.loadedAt = Date.now();
     return merged;
   }
 
-  /** Dashboard payload: live prices plus when/who last changed them. */
+  /**
+   * How many distinct readers have ever paid. This is the 300-customer cap,
+   * not a revenue count: a refunded or expired pass still means the launch
+   * offer reached a real customer.
+   */
+  private async paidCustomerCount(): Promise<number> {
+    try {
+      const rows = await this.prisma.$queryRaw<Array<{ count: bigint | number }>>`
+        SELECT COUNT(DISTINCT "userId") AS "count"
+        FROM "Subscription"
+        WHERE "status" = 'approved'`;
+      return Number(rows[0]?.count ?? 0);
+    } catch {
+      // Before the payments tables exist the count is unknown, not fatal.
+      return 0;
+    }
+  }
+
+  /** Dashboard payload: live prices, active phase, and when/who last changed. */
   async overview() {
     const plans = await this.ensureFresh(true);
     const rows: PlanPricing[] = await this.prisma.planPricing.findMany().catch(() => []);
     const byId = new Map(rows.map((row) => [row.planId, row]));
+    const defaults = plansForPhase(this.phaseState.phase);
     return {
+      phase: this.phaseState.phase,
+      founding: {
+        endsAt: this.phaseState.endsAt,
+        paidCount: this.phaseState.paidCount,
+        maxPaid: this.phaseState.maxPaid,
+        closedBy: this.phaseState.closedBy,
+      },
       plans: plans.map((plan) => {
         const row = byId.get(plan.id);
+        const fallback = defaults.find((p) => p.id === plan.id);
         return {
           ...plan,
-          defaultPriceEtb: DEFAULT_PLANS.find((p) => p.id === plan.id)?.priceEtb ?? plan.priceEtb,
-          defaultPriceUsd: DEFAULT_PLANS.find((p) => p.id === plan.id)?.priceUsd ?? plan.priceUsd,
-          defaultWeeklyEtb: DEFAULT_PLANS.find((p) => p.id === plan.id)?.weeklyEtb ?? plan.weeklyEtb,
+          defaultPriceEtb: fallback?.priceEtb ?? plan.priceEtb,
+          defaultPriceUsd: fallback?.priceUsd ?? plan.priceUsd,
+          defaultWeeklyEtb: fallback?.weeklyEtb ?? plan.weeklyEtb,
           updatedAt: row?.updatedAt ?? null,
           updatedBy: row?.updatedBy ?? null,
         };
@@ -121,7 +169,7 @@ export class PricingService implements OnModuleInit {
     planId: string,
     patch: { priceEtb?: number; priceUsd?: number; weeklyEtb?: number; isBestValue?: boolean },
   ) {
-    const base = DEFAULT_PLANS.find((p) => p.id === planId);
+    const base = plansForPhase(this.phaseState.phase).find((p) => p.id === planId);
     if (!base) throw new BadRequestException('Unknown plan');
 
     const current = plansList().find((p) => p.id === planId) ?? base;
@@ -167,17 +215,34 @@ export class PricingService implements OnModuleInit {
     return this.overview();
   }
 
-  /** Drop the override and go back to the shipped price for this tier. */
+  /** Drop the override and go back to the active book's price for this tier. */
   async reset(actorId: string, planId: string) {
-    if (!DEFAULT_PLANS.some((p) => p.id === planId)) {
+    if (!plansForPhase(this.phaseState.phase).some((p) => p.id === planId)) {
       throw new BadRequestException('Unknown plan');
     }
-    const deleted = await this.prisma.planPricing.deleteMany({ where: { planId } });
-    if (deleted.count === 0) resetPlans();
+    await this.prisma.planPricing.deleteMany({ where: { planId } });
     await this.ensureFresh(true);
-    this.logger.log(`Premium price for ${planId} reset to the default by ${actorId}`);
+    this.logger.log(`Premium price for ${planId} reset to the phase default by ${actorId}`);
     return this.overview();
   }
+}
+
+/**
+ * The launch deadline. It is intentionally explicit: the founding offer must
+ * not start burning days before the owner actually opens the doors, and the
+ * database already contains the owner's test purchases. Set this once, at
+ * launch, to the real 90-day deadline.
+ */
+function foundingDeadline(): Date | null {
+  const raw = process.env.PRICING_FOUNDING_ENDS_AT?.trim();
+  if (!raw) return null;
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function foundingMaxPaid(): number {
+  const raw = Number(process.env.PRICING_FOUNDING_MAX_PAID);
+  return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : FOUNDING_MAX_PAID;
 }
 
 function saneEtb(value: number | null | undefined, fallback: number): number {

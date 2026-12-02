@@ -188,7 +188,7 @@ test('a replayed webhook acknowledges but does not extend the plan', async () =>
 
 test('a prorated upgrade receipt shows what was charged, not the list price', async () => {
   const { db, service, receipts } = setup();
-  // A 3-month upgrade after crediting the live month costs 200 ETB, not 349.
+  // A 3-month upgrade after crediting the live month costs 340 ETB, not 539.
   db.subs.set('sub1', {
     id: 'sub1',
     userId: 'reader',
@@ -196,7 +196,7 @@ test('a prorated upgrade receipt shows what was charged, not the list price', as
     status: 'pending',
     periodStart: null,
     periodEnd: null,
-    amount: 200,
+    amount: 340,
     currency: 'ETB',
   });
   await withEnv({ PAYMENTS_WEBHOOK_SECRET: 'shared-secret' }, async () => {
@@ -205,7 +205,7 @@ test('a prorated upgrade receipt shows what was charged, not the list price', as
   // The receipt is deliberately fire-and-forget; let its microtask run.
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(receipts.length, 1);
-  assert.equal(receipts[0]?.amount, '200 ETB');
+  assert.equal(receipts[0]?.amount, '340 ETB');
   assert.equal(receipts[0]?.plan, '3 Months');
 });
 

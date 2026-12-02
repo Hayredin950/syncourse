@@ -17,19 +17,87 @@ export interface Plan {
 }
 
 /**
- * The shipped prices. These are the fallback, not the truth: an owner can
- * change any tier from the dashboard, and the change is stored in `PlanPricing`
- * (see PricingService). `livePlans` below is what every runtime path reads.
+ * The two price books.
+ *
+ * The founding book is the launch offer the owner approved on 2026-12-02:
+ * 199 / 539 / 999 ETB, courses below a month, and no 39% six-month discount.
+ * The standard book is the long-term list price: 249 / 649 / 1,199 ETB.
+ *
+ * `DEFAULT_PLANS` is the founding book because the code ships before launch.
+ * PricingService picks the active book from the phase rules below and then
+ * overlays any owner-saved `PlanPricing` rows, so a dashboard edit still wins.
  *
  * Names and durations stay code-owned on purpose — they describe what a pass
  * grants, not what it costs, and letting an edit silently change entitlement
  * length is how a "price change" would hand out free months.
  */
-export const DEFAULT_PLANS: Plan[] = [
-  { id: '1m', name: '1 Month', durationDays: 30, priceEtb: 149, priceUsd: 1.99, weeklyEtb: 35, isBestValue: false },
-  { id: '3m', name: '3 Months', durationDays: 90, priceEtb: 349, priceUsd: 3.99, weeklyEtb: 27, isBestValue: false },
-  { id: '6m', name: '6 Months', durationDays: 182, priceEtb: 549, priceUsd: 5.99, weeklyEtb: 21, isBestValue: true },
+export const FOUNDING_PLANS: Plan[] = [
+  { id: '1m', name: '1 Month', durationDays: 30, priceEtb: 199, priceUsd: 6.99, weeklyEtb: 46, isBestValue: false },
+  { id: '3m', name: '3 Months', durationDays: 90, priceEtb: 539, priceUsd: 18.99, weeklyEtb: 42, isBestValue: false },
+  { id: '6m', name: '6 Months', durationDays: 182, priceEtb: 999, priceUsd: 34.99, weeklyEtb: 38, isBestValue: true },
 ];
+
+export const STANDARD_PLANS: Plan[] = [
+  { id: '1m', name: '1 Month', durationDays: 30, priceEtb: 249, priceUsd: 6.99, weeklyEtb: 58, isBestValue: false },
+  { id: '3m', name: '3 Months', durationDays: 90, priceEtb: 649, priceUsd: 18.99, weeklyEtb: 50, isBestValue: false },
+  { id: '6m', name: '6 Months', durationDays: 182, priceEtb: 1_199, priceUsd: 34.99, weeklyEtb: 46, isBestValue: true },
+];
+
+export const DEFAULT_PLANS: Plan[] = FOUNDING_PLANS;
+
+/** The founding window: 90 days or 300 paid customers, whichever is first. */
+export const FOUNDING_DAYS = 90;
+export const FOUNDING_MAX_PAID = 300;
+
+export type PricingPhase = 'founding' | 'standard';
+
+export interface PricingPhaseState {
+  phase: PricingPhase;
+  /** Resolved end of the founding window; null means no date limit is set. */
+  endsAt: Date | null;
+  paidCount: number;
+  maxPaid: number;
+  /** Why the phase is standard, so the dashboard can explain it. */
+  closedBy: 'date' | 'count' | null;
+}
+
+export interface PricingPhaseInput {
+  now?: Date;
+  paidCount?: number;
+  /** Explicit deadline. When omitted the window has no date limit. */
+  endsAt?: Date | null;
+  maxPaid?: number;
+}
+
+/**
+ * The one place the launch/standard decision lives. Pure on purpose: the API
+ * passes the database count and the configured deadline, the tests pass
+ * fixtures, and no price path has to re-derive the rule.
+ *
+ * `paidCount` is distinct paying users, so 300 means 300 customers, not 300
+ * renewals. The date rule only applies once the owner has set a deadline at
+ * launch (`PRICING_FOUNDING_ENDS_AT`); before that the offer stays open and the
+ * 300-customer cap still guards it.
+ */
+export function resolvePricingPhase(input: PricingPhaseInput = {}): PricingPhaseState {
+  const now = input.now ?? new Date();
+  const paidCount = Math.max(0, Math.floor(input.paidCount ?? 0));
+  const maxPaid = Math.max(1, Math.floor(input.maxPaid ?? FOUNDING_MAX_PAID));
+  const endsAt = input.endsAt ?? null;
+
+  if (paidCount >= maxPaid) {
+    return { phase: 'standard', endsAt, paidCount, maxPaid, closedBy: 'count' };
+  }
+  if (endsAt && now.getTime() >= endsAt.getTime()) {
+    return { phase: 'standard', endsAt, paidCount, maxPaid, closedBy: 'date' };
+  }
+  return { phase: 'founding', endsAt, paidCount, maxPaid, closedBy: null };
+}
+
+/** The price book for a phase. Returns copies, never the exported arrays. */
+export function plansForPhase(phase: PricingPhase): Plan[] {
+  return (phase === 'standard' ? STANDARD_PLANS : FOUNDING_PLANS).map((plan) => ({ ...plan }));
+}
 
 /** Kept for tests and callers that want the shipped list, never the live one. */
 export const PLANS = DEFAULT_PLANS;

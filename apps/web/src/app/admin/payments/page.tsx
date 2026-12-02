@@ -35,6 +35,17 @@ type PlanDraft = {
   isBestValue: boolean;
 };
 
+type PricingOverview = {
+  plans: PlanPrice[];
+  phase: "founding" | "standard";
+  founding: {
+    endsAt: string | null;
+    paidCount: number;
+    maxPaid: number;
+    closedBy: "date" | "count" | null;
+  };
+};
+
 export default function AdminPayments() {
   const toast = useAdminToast();
   const [payments, setPayments] = useState<AdminPaymentRow[]>([]);
@@ -45,11 +56,14 @@ export default function AdminPayments() {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(25);
   const [pricing, setPricing] = useState<PlanPrice[]>([]);
+  const [pricingPhase, setPricingPhase] = useState<PricingOverview | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PlanDraft>>({});
   const [pricingBusy, setPricingBusy] = useState<string | null>(null);
   const [pricingError, setPricingError] = useState("");
 
-  const applyPricing = (rows: PlanPrice[]) => {
+  const applyPricing = (overview: PricingOverview) => {
+    const rows = overview.plans;
+    setPricingPhase(overview);
     setPricing(rows);
     setDrafts(
       Object.fromEntries(
@@ -67,8 +81,8 @@ export default function AdminPayments() {
   };
 
   useEffect(() => {
-    get<{ plans: PlanPrice[] }>("/admin/plan-pricing")
-      .then((res) => applyPricing(res.plans))
+    get<PricingOverview>("/admin/plan-pricing")
+      .then(applyPricing)
       .catch((e) => setPricingError(e instanceof Error ? e.message : "Could not load prices"));
   }, []);
 
@@ -78,13 +92,13 @@ export default function AdminPayments() {
     setPricingBusy(row.id);
     setPricingError("");
     try {
-      const res = await patch<{ plans: PlanPrice[] }>(`/admin/plan-pricing/${row.id}`, {
+      const res = await patch<PricingOverview>(`/admin/plan-pricing/${row.id}`, {
         priceEtb: Number(draft.priceEtb),
         priceUsd: Number(draft.priceUsd),
         weeklyEtb: Number(draft.weeklyEtb),
         isBestValue: draft.isBestValue,
       });
-      applyPricing(res.plans);
+      applyPricing(res);
       toast.success(`${row.name} now costs ${Number(draft.priceEtb).toLocaleString("en-US")} ETB — live everywhere.`);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not save the price";
@@ -99,8 +113,8 @@ export default function AdminPayments() {
     setPricingBusy(row.id);
     setPricingError("");
     try {
-      const res = await post<{ plans: PlanPrice[] }>(`/admin/plan-pricing/${row.id}/reset`);
-      applyPricing(res.plans);
+      const res = await post<PricingOverview>(`/admin/plan-pricing/${row.id}/reset`);
+      applyPricing(res);
       toast.info(`${row.name} is back to the default price.`);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not reset the price";
@@ -184,6 +198,36 @@ export default function AdminPayments() {
           <p className="admin-dim" style={{ marginTop: 0, color: "var(--destructive, #d9534f)" }} role="alert">
             {pricingError}
           </p>
+        )}
+        {pricingPhase && (
+          <div
+            className="admin-inline"
+            style={{
+              justifyContent: "space-between",
+              gap: 12,
+              padding: "10px 12px",
+              marginBottom: 12,
+              borderRadius: 8,
+              background: "hsl(var(--muted) / .35)",
+              flexWrap: "wrap",
+            }}
+          >
+            <span className="admin-inline" style={{ gap: 8 }}>
+              <strong>{pricingPhase.phase === "founding" ? "Founding price" : "Standard price"}</strong>
+              <span className="admin-dim">
+                {pricingPhase.phase === "founding"
+                  ? pricingPhase.founding.endsAt
+                    ? `Ends ${formatDate(pricingPhase.founding.endsAt)} or at ${pricingPhase.founding.maxPaid} paid customers.`
+                    : `Ends at ${pricingPhase.founding.maxPaid} paid customers (no deadline set).`
+                  : pricingPhase.founding.closedBy === "date"
+                    ? "The launch deadline passed, so the standard book is live."
+                    : "The paid-customer cap was reached, so the standard book is live."}
+              </span>
+            </span>
+            <span className="admin-dim" style={{ fontSize: 11 }}>
+              {pricingPhase.founding.paidCount.toLocaleString("en-US")} / {pricingPhase.founding.maxPaid.toLocaleString("en-US")} paid
+            </span>
+          </div>
         )}
         {pricing.length === 0 && !pricingError && <span className="admin-skeleton" style={{ height: 90, display: "block" }} />}
         <div className="admin-grid" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))" }}>

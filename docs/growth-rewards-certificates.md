@@ -22,7 +22,9 @@ an approved launch ladder. The decisions now live in D.3 (founding and standard
 prices, per-course bands, student/diaspora/bulk tiers, and the accepted
 two-download monthly cap) and D.4 (TikurPay, Telebirr, CBE and gateway fees, the
 real cost per sale, and the switch point between TikurPay modes). The earlier
-499 / 1,349 / 2,499 proposal is withdrawn.
+499 / 1,349 / 2,499 proposal is withdrawn. The subscription books are now
+implemented in `apps/api/src/payments/plans.ts`; per-course checkout and the
+download cap are not wired yet.
 
 ## 1. What already exists
 
@@ -149,10 +151,12 @@ catalogue on a pirate channel. Therefore:
 - **Market sheet first.** Before a price change, the owner records the local
   competitor set, a purchasing-power check, payment fees, content cost and the
   expected piracy loss. Prices come from that sheet, not from round numbers.
-- **The shipped 149 / 349 / 549 ETB are placeholders and are now replaced by a
-  decided launch ladder (D.3).** The code still serves the placeholders until
-  the owner applies the change through `PlanPricing` / `PriceChange`; this
-  document is the decision record, not a deploy. A flat price for the whole
+- **The shipped 149 / 349 / 549 ETB placeholders are gone; the launch ladder
+  (D.3) is now the code default.** `plans.ts` ships two books — founding
+  199 / 539 / 999 and standard 249 / 649 / 1,199 — and `PricingService` picks
+  the active one from the founding window, then overlays `PlanPricing` so a
+  dashboard save still wins. An owner override on a tier keeps that tier's
+  price across the phase change until it is reset. A flat price for the whole
   catalogue is still rejected: a single download can leak a pack, so the
   subscription and the per-course prices are set separately and the
   subscription carries the download cap.
@@ -260,9 +264,12 @@ What the data says:
 #### D.3 Approved launch pricing (2026-12-02)
 
 The owner accepted this ladder, the two-download cap, and a founding period that
-ends at **90 days or 300 paid customers, whichever comes first**. It is a
-decision record; the shipped code still serves 149/349/549 until the owner
-applies it through `PlanPricing` / `PriceChange`.
+ends at **90 days or 300 paid customers, whichever comes first**. The
+subscription books are implemented: `FOUNDING_PLANS` is the shipped default and
+`STANDARD_PLANS` takes over when the window closes. The date rule reads
+`PRICING_FOUNDING_ENDS_AT` (set it at launch, e.g.
+`2027-03-02T00:00:00Z`); the customer rule reads `PRICING_FOUNDING_MAX_PAID`
+(default 300) and counts distinct approved payers.
 
 **Founding price (days 1–90 or first 300 paid, whichever first).** This is a
 real, dated offer, not a fake Udemy strike-through.
@@ -333,6 +340,11 @@ Why these numbers:
   six-month plan cost less than ~5 normal courses.
 - No A/B test below ~300 visitors/week — the result would be noise. Use
   sequential cohorts instead.
+- The phase switch is automatic: `PricingService` counts distinct approved
+  payers and compares the configured deadline on each 60-second refresh. The
+  admin pricing page shows the active book, the deadline, and the customer
+  count. A time-based test cannot be re-run by clearing a timer; the switch is
+  one-way until the owner changes the configured deadline.
 - After the move to standard prices, watch four weeks. If paid conversion falls
   more than 20% and MRR does not recover, revert or keep the student tier at the
   founding price.
@@ -710,8 +722,9 @@ Rollout order (each shippable alone, each behind the `admin` feature gate):
    audit). Certificates are already public, so hardening them is the safest
    first visible change.
 2. **Price history + scheduling + previous/current display + market sheet.**
-   The launch ladder (D.1–D.4) is approved; applying it still requires
-   re-verifying the research rows and writing each change to `PriceChange`.
+   The launch ladder is implemented in `plans.ts` and `PricingService`; the
+   research rows are approved for planning. Future changes still go through
+   `PriceChange`.
 3. **Per-course access** (free / included / paid, `CourseAccess`), behind the
    gate. The policy is decided in D.3 — 6-month (180-day) access, 2 course
    downloads per subscription month — implement it before enabling; a
