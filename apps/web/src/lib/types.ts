@@ -676,6 +676,42 @@ export interface AdminPaymentRow {
   } | null;
 }
 
+export interface AdminCourseOrderRow {
+  id: string;
+  kind: string;
+  amountEtb: number;
+  currency: string;
+  status: string;
+  paymentMethod: string;
+  accessDays: number;
+  createdAt: string;
+  approvedAt: string | null;
+  rejectionReason: string | null;
+  pendingReason: string | null;
+  actualAmount: number | null;
+  actualCurrency: string | null;
+  paymentRail: string | null;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  gatewayMetadata: unknown;
+  user: { id: string; name: string; email: string; telegramUsername: string | null };
+  course: { id: string; title: string; slug: string; thumbnailUrl: string | null };
+  tikur: {
+    paymentNumber: string;
+    status: string;
+    amount: number;
+    currency: string;
+    reference: string | null;
+    payerName: string | null;
+    bankCode: string | null;
+    verificationId: string | null;
+    verifiedAt: string | null;
+    expiresAt: string | null;
+    raw: unknown;
+  } | null;
+}
+
 export interface AdminLecturerRow {
   id: string;
   name: string;

@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { BadgeCheck, CheckCheck, CreditCard, ReceiptText, RotateCcw, Search } from "lucide-react";
+import { BadgeCheck, BookOpen, CheckCheck, CreditCard, ReceiptText, RotateCcw, Search } from "lucide-react";
 import { get, patch, post } from "@/lib/api";
-import type { AdminPaymentRow } from "@/lib/types";
+import type { AdminCourseOrderRow, AdminPaymentRow } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 import { moneyByCurrency, relativeTime } from "@/lib/metrics";
 import { useAdminToast } from "@/components/admin/AdminToast";
@@ -57,7 +57,7 @@ export default function AdminPayments() {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<AdminPaymentRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
-  const [tab, setTab] = useState<"payments" | "pricing">("payments");
+  const [tab, setTab] = useState<"payments" | "pricing" | "course-sales">("payments");
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(25);
   const [pricing, setPricing] = useState<PlanPrice[]>([]);
@@ -65,6 +65,19 @@ export default function AdminPayments() {
   const [drafts, setDrafts] = useState<Record<string, PlanDraft>>({});
   const [pricingBusy, setPricingBusy] = useState<string | null>(null);
   const [pricingError, setPricingError] = useState("");
+
+  // Course sales are a separate ledger with a separate decision, so they get
+  // their own queue, filters and dialog rather than being folded into plans.
+  const [courseOrders, setCourseOrders] = useState<AdminCourseOrderRow[]>([]);
+  const [courseLoading, setCourseLoading] = useState(true);
+  const [courseQuery, setCourseQuery] = useState("");
+  const [courseScope, setCourseScope] = useState("pending");
+  const [courseBusyId, setCourseBusyId] = useState<string | null>(null);
+  const [courseDetailId, setCourseDetailId] = useState<string | null>(null);
+  const [courseRejecting, setCourseRejecting] = useState<AdminCourseOrderRow | null>(null);
+  const [courseRejectReason, setCourseRejectReason] = useState("");
+  const [coursePage, setCoursePage] = useState(1);
+  const [coursePerPage, setCoursePerPage] = useState(25);
 
   const applyPricing = (overview: PricingOverview) => {
     const rows = overview.plans;
@@ -135,6 +148,14 @@ export default function AdminPayments() {
       .then(setPayments)
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    get<AdminCourseOrderRow[]>("/admin/course-orders")
+      .then(setCourseOrders)
+      .catch((e) => toast.error(e.message))
+      .finally(() => setCourseLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -215,6 +236,94 @@ export default function AdminPayments() {
     }
   };
 
+  const courseCounts = useMemo(
+    () => ({
+      pending: courseOrders.filter((o) => o.status === "pending").length,
+      approved: courseOrders.filter((o) => o.status === "approved").length,
+      rejected: courseOrders.filter((o) => o.status === "rejected").length,
+    }),
+    [courseOrders],
+  );
+
+  const courseApprovedValue = useMemo(
+    () =>
+      moneyByCurrency(
+        courseOrders
+          .filter((o) => o.status === "approved")
+          .map((o) => ({ amount: o.actualAmount ?? o.amountEtb, currency: o.actualCurrency ?? o.currency })),
+      ),
+    [courseOrders],
+  );
+
+  const courseFiltered = useMemo(() => {
+    const q = courseQuery.trim().toLowerCase();
+    return courseOrders.filter((o) => {
+      const refs = [o.tikur?.reference, o.tikur?.paymentNumber, o.tikur?.verificationId]
+        .filter(Boolean)
+        .join(" ");
+      if (
+        q &&
+        !`${o.user.name} ${o.user.email} ${o.course.title} ${refs}`.toLowerCase().includes(q)
+      )
+        return false;
+      if (courseScope !== "all" && o.status !== courseScope) return false;
+      return true;
+    });
+  }, [courseOrders, courseQuery, courseScope]);
+
+  const courseSafePage = clampPage(coursePage, courseFiltered.length, coursePerPage);
+  const courseVisible = courseFiltered.slice(
+    (courseSafePage - 1) * coursePerPage,
+    courseSafePage * coursePerPage,
+  );
+  const courseDetail = courseDetailId
+    ? courseOrders.find((o) => o.id === courseDetailId) ?? null
+    : null;
+
+  const reviewCourse = async (
+    o: AdminCourseOrderRow,
+    status: "approved" | "rejected",
+    reason?: string,
+  ): Promise<boolean> => {
+    if (status === "rejected" && !reason) {
+      setCourseRejectReason("");
+      setCourseRejecting(o);
+      return false;
+    }
+    setCourseBusyId(o.id);
+    try {
+      const res = await patch<{ status: string; message: string }>(`/admin/course-orders/${o.id}`, {
+        status,
+        ...(reason ? { reason } : {}),
+      });
+      setCourseOrders((prev) =>
+        prev.map((x) =>
+          x.id === o.id
+            ? {
+                ...x,
+                status: res.status,
+                ...(status === "rejected"
+                  ? { rejectionReason: reason ?? null, pendingReason: null }
+                  : {
+                      actualAmount: x.actualAmount ?? x.amountEtb,
+                      actualCurrency: x.actualCurrency ?? x.currency,
+                      pendingReason: null,
+                    }),
+              }
+            : x,
+        ),
+      );
+      if (status === "approved") toast.success(res.message);
+      else toast.info(res.message);
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not update that course payment");
+      return false;
+    } finally {
+      setCourseBusyId(null);
+    }
+  };
+
   return (
     <div>
       <div className="admin-page-head">
@@ -231,6 +340,7 @@ export default function AdminPayments() {
       <div className="admin-tabs" role="tablist" aria-label="Payments sections">
         {([
           ["payments", "Payments", `${counts.pending} awaiting review`],
+          ["course-sales", "Course sales", `${courseCounts.pending} awaiting review`],
           ["pricing", "Premium pricing", "What every plan costs"],
         ] as const).map(([id, label, hint]) => (
           <button
@@ -548,6 +658,181 @@ export default function AdminPayments() {
       </>
       )}
 
+      {tab === "course-sales" && (
+      <>
+      <div className="admin-minitiles" style={{ marginBottom: 14 }}>
+        <div className={`admin-minitile ${courseCounts.pending > 0 ? "admin-minitile--attn" : ""}`}>
+          <strong>{courseCounts.pending.toLocaleString("en-US")}</strong>
+          <span>Awaiting review</span>
+        </div>
+        <div className="admin-minitile">
+          <strong>{courseCounts.approved.toLocaleString("en-US")}</strong>
+          <span>Approved</span>
+        </div>
+        <div className="admin-minitile">
+          <strong style={{ fontSize: 14 }}>{courseApprovedValue}</strong>
+          <span>Course value loaded</span>
+        </div>
+      </div>
+
+      <div className="admin-toolbar">
+        <span className="admin-search">
+          <Search size={14} />
+          <input
+            className="admin-input"
+            placeholder="Student, email, course or reference…"
+            value={courseQuery}
+            onChange={(e) => {
+              setCourseQuery(e.target.value);
+              setCoursePage(1);
+            }}
+            aria-label="Search course sales"
+          />
+        </span>
+        <div className="admin-seg" role="group" aria-label="Filter course sales">
+          {[
+            ["pending", `Pending${courseCounts.pending ? ` (${courseCounts.pending})` : ""}`],
+            ["approved", "Approved"],
+            ["rejected", "Rejected"],
+            ["all", "All"],
+          ].map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              aria-pressed={courseScope === val}
+              onClick={() => {
+                setCourseScope(val);
+                setCoursePage(1);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="admin-toolbar__count">
+          {courseFiltered.length === courseOrders.length
+            ? `${courseOrders.length} loaded`
+            : `${courseFiltered.length} of ${courseOrders.length}`}
+        </span>
+      </div>
+
+      <div className="admin-card admin-card--flush">
+        {courseLoading &&
+          Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="admin-row">
+              <span className="admin-skeleton" style={{ height: 38, flex: 1 }} />
+            </div>
+          ))}
+        {!courseLoading && courseVisible.length === 0 && (
+          <AdminEmpty
+            icon={courseScope === "pending" ? <CheckCheck size={18} /> : <BookOpen size={18} />}
+            title={
+              courseScope === "pending"
+                ? "No course payment is waiting"
+                : courseOrders.length === 0
+                  ? "No course sales yet"
+                  : "Nothing matches those filters"
+            }
+            hint={
+              courseScope === "pending"
+                ? "Course orders settle automatically. A payment only appears here when the bank amount differs and a person must decide."
+                : courseOrders.length === 0
+                  ? "A course checkout lands here as soon as one is opened."
+                  : "Search matches students, emails, course titles and bank references."
+            }
+            action={
+              courseScope === "pending"
+                ? { label: "Show all course sales", onClick: () => setCourseScope("all") }
+                : undefined
+            }
+          />
+        )}
+        {courseVisible.map((o) => (
+          <div key={o.id} className="admin-row admin-row--top">
+            <div className="admin-row__main">
+              <div className="admin-inline" style={{ gap: 7, flexWrap: "wrap" }}>
+                <Link href={`/admin/users/detail?id=${o.user.id}`} className="admin-row__title">
+                  {o.user.name}
+                </Link>
+                <span className="admin-dim">{o.user.email}</span>
+                <PaymentStatus status={o.status} />
+              </div>
+              <div className="admin-row__meta">
+                {o.course.title} · {o.kind === "extra_download" ? "Extra download" : "Course purchase"} ·{" "}
+                {o.amountEtb.toLocaleString("en-US")} {o.currency} · {relativeTime(o.createdAt)}{" "}
+                <span className="admin-dim">({formatDate(o.createdAt)})</span>
+              </div>
+              {(o.tikur?.reference || o.tikur?.paymentNumber) && (
+                <div className="admin-row__meta" style={{ fontFamily: "var(--app-font-mono)" }}>
+                  Ref {[o.tikur?.reference, o.tikur?.paymentNumber].filter(Boolean).join(" · ")}
+                </div>
+              )}
+              {o.pendingReason && (
+                <div className="admin-row__meta" style={{ color: "hsl(var(--accent))" }}>
+                  {o.pendingReason}
+                </div>
+              )}
+              {o.user.telegramUsername && <div className="admin-row__meta">Telegram @{o.user.telegramUsername}</div>}
+            </div>
+            <div className="admin-row__actions">
+              <button
+                type="button"
+                className="admin-btn admin-btn--quiet admin-btn--sm"
+                onClick={() => setCourseDetailId(o.id)}
+              >
+                <ReceiptText size={12} /> Details
+              </button>
+              {o.status === "pending" && (
+                <>
+                  <ConfirmButton
+                    label={courseBusyId === o.id ? "Working…" : "Approve"}
+                    question={
+                      `Approve ${o.user.name}'s payment of ${o.amountEtb.toLocaleString("en-US")} ${o.currency} ` +
+                      `for “${o.course.title}”? ` +
+                      (o.actualAmount != null && o.actualAmount !== o.amountEtb
+                        ? `The bank reported ${o.actualAmount.toLocaleString("en-US")} ${o.actualCurrency ?? o.currency}. `
+                        : "") +
+                      (o.kind === "extra_download"
+                        ? "One extra download is unlocked immediately; there is no undo here."
+                        : "The course is unlocked for 180 days immediately; there is no undo here.")
+                    }
+                    confirmLabel="Yes, approve"
+                    busy={courseBusyId === o.id}
+                    icon={false}
+                    className="admin-btn admin-btn--success admin-btn--sm"
+                    confirmClassName="admin-btn admin-btn--success-solid"
+                    onConfirm={() => void reviewCourse(o, "approved")}
+                  />
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--danger admin-btn--sm"
+                    disabled={courseBusyId === o.id}
+                    onClick={() => void reviewCourse(o, "rejected")}
+                  >
+                    Reject
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+        <Pagination
+          page={courseSafePage}
+          perPage={coursePerPage}
+          total={courseFiltered.length}
+          onPage={setCoursePage}
+          onPerPage={setCoursePerPage}
+          noun="course orders"
+        />
+      </div>
+
+      <p className="admin-section-head__hint" style={{ marginTop: 10 }}>
+        Course orders settle automatically when the gateway confirms the exact amount. This queue exists for the
+        exceptions: a short transfer, a receipt a person must judge, or a gateway session that needs a final answer.
+      </p>
+      </>
+      )}
+
       <Modal
         open={!!detail}
         onClose={() => setDetailId(null)}
@@ -801,6 +1086,278 @@ export default function AdminPayments() {
           Required. A rejection without a reason cannot be submitted.
         </p>
       </Modal>
+
+      <Modal
+        open={!!courseDetail}
+        onClose={() => setCourseDetailId(null)}
+        title="Course payment detail"
+        subtitle={
+          courseDetail
+            ? `${courseDetail.user.name} · ${courseDetail.course.title} · ${formatDate(courseDetail.createdAt)}`
+            : undefined
+        }
+        width={720}
+        footer={
+          courseDetail?.status === "pending" ? (
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", width: "100%" }}>
+              <ConfirmButton
+                label={courseBusyId === courseDetail.id ? "Working…" : "Approve payment"}
+                question={
+                  `Approve ${courseDetail.user.name}'s ${courseDetail.amountEtb.toLocaleString("en-US")} ${courseDetail.currency} ` +
+                  `payment for “${courseDetail.course.title}”? ` +
+                  (courseDetail.actualAmount != null && courseDetail.actualAmount !== courseDetail.amountEtb
+                    ? `The bank reported ${courseDetail.actualAmount.toLocaleString("en-US")} ${courseDetail.actualCurrency ?? courseDetail.currency}. `
+                    : "") +
+                  (courseDetail.kind === "extra_download"
+                    ? "One extra download is unlocked immediately."
+                    : "The course is unlocked for 180 days immediately.")
+                }
+                confirmLabel="Yes, approve"
+                busy={courseBusyId === courseDetail.id}
+                icon={false}
+                className="admin-btn admin-btn--success admin-btn--sm"
+                confirmClassName="admin-btn admin-btn--success-solid"
+                onConfirm={() => void reviewCourse(courseDetail, "approved")}
+              />
+              <button
+                type="button"
+                className="admin-btn admin-btn--danger admin-btn--sm"
+                disabled={courseBusyId === courseDetail.id}
+                onClick={() => void reviewCourse(courseDetail, "rejected")}
+              >
+                Reject payment
+              </button>
+            </div>
+          ) : undefined
+        }
+      >
+        {courseDetail && (
+          <div>
+            <div className="admin-inline" style={{ gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+              <PaymentStatus status={courseDetail.status} />
+              <span className="admin-dim">
+                Created {formatDate(courseDetail.createdAt)} · {relativeTime(courseDetail.createdAt)}
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                gap: "14px 20px",
+                marginBottom: 18,
+              }}
+            >
+              <PaymentFact
+                label="Student"
+                value={`${courseDetail.user.name} · ${courseDetail.user.email}`}
+              />
+              <PaymentFact
+                label="Telegram"
+                value={
+                  courseDetail.user.telegramUsername ? `@${courseDetail.user.telegramUsername}` : "Not linked"
+                }
+              />
+              <PaymentFact label="Course" value={courseDetail.course.title} />
+              <PaymentFact
+                label="What was bought"
+                value={
+                  courseDetail.kind === "extra_download"
+                    ? "Extra download"
+                    : `Course purchase · ${courseDetail.accessDays} days`
+                }
+              />
+              <PaymentFact label="Checkout method" value={courseDetail.paymentMethod} />
+              <PaymentFact
+                label="Price charged"
+                value={`${courseDetail.amountEtb.toLocaleString("en-US")} ${courseDetail.currency}`}
+              />
+              <PaymentFact
+                label="Actually paid"
+                value={
+                  courseDetail.actualAmount != null
+                    ? `${courseDetail.actualAmount.toLocaleString("en-US")} ${courseDetail.actualCurrency ?? courseDetail.currency}`
+                    : "Not recorded yet"
+                }
+              />
+              <PaymentFact label="Payment rail" value={courseDetail.paymentRail ?? "Not reported"} />
+              <PaymentFact
+                label="Reviewer"
+                value={
+                  courseDetail.reviewedAt
+                    ? `${courseDetail.reviewedByName ?? courseDetail.reviewedBy} · ${relativeTime(courseDetail.reviewedAt)}`
+                    : "Automatic / not reviewed"
+                }
+              />
+            </div>
+
+            {courseDetail.pendingReason && (
+              <div
+                style={{
+                  padding: "11px 13px",
+                  marginBottom: 12,
+                  border: "1px solid hsl(var(--accent) / .35)",
+                  borderRadius: 8,
+                  background: "hsl(var(--accent) / .08)",
+                  fontSize: 12.5,
+                  lineHeight: 1.6,
+                }}
+              >
+                <strong>Why it is waiting:</strong> {courseDetail.pendingReason}
+              </div>
+            )}
+            {courseDetail.rejectionReason && (
+              <div
+                style={{
+                  padding: "11px 13px",
+                  marginBottom: 12,
+                  border: "1px solid #f0a08a55",
+                  borderRadius: 8,
+                  background: "#f0a08a12",
+                  fontSize: 12.5,
+                  lineHeight: 1.6,
+                }}
+              >
+                <strong>Why it was rejected:</strong> {courseDetail.rejectionReason}
+              </div>
+            )}
+
+            {courseDetail.tikur && (
+              <div style={{ marginBottom: 16 }}>
+                <span
+                  className="admin-dim"
+                  style={{
+                    display: "block",
+                    fontSize: 10,
+                    textTransform: "uppercase",
+                    letterSpacing: ".06em",
+                    marginBottom: 8,
+                  }}
+                >
+                  Gateway session
+                </span>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                    gap: "10px 20px",
+                    padding: "12px 14px",
+                    border: "1px solid hsl(var(--border))",
+                    borderRadius: 8,
+                    background: "var(--s-1)",
+                  }}
+                >
+                  <PaymentFact label="Payment number" value={courseDetail.tikur.paymentNumber} mono />
+                  <PaymentFact label="Gateway status" value={courseDetail.tikur.status} />
+                  <PaymentFact
+                    label="Gateway amount"
+                    value={`${courseDetail.tikur.amount.toLocaleString("en-US")} ${courseDetail.tikur.currency}`}
+                  />
+                  <PaymentFact label="Bank / rail code" value={courseDetail.tikur.bankCode ?? "—"} />
+                  <PaymentFact label="Payer name" value={courseDetail.tikur.payerName ?? "—"} />
+                  <PaymentFact label="Receipt reference" value={courseDetail.tikur.reference ?? "—"} mono />
+                  <PaymentFact
+                    label="Verification id"
+                    value={courseDetail.tikur.verificationId ?? "—"}
+                    mono
+                  />
+                  <PaymentFact
+                    label="Verified at"
+                    value={courseDetail.tikur.verifiedAt ? formatDate(courseDetail.tikur.verifiedAt) : "—"}
+                  />
+                  <PaymentFact
+                    label="Session expires"
+                    value={courseDetail.tikur.expiresAt ? formatDate(courseDetail.tikur.expiresAt) : "—"}
+                  />
+                </div>
+              </div>
+            )}
+
+            <details>
+              <summary style={{ cursor: "pointer", fontSize: 12, fontWeight: 700 }}>
+                Raw gateway metadata
+              </summary>
+              <pre
+                style={{
+                  margin: "8px 0 0",
+                  padding: 10,
+                  maxHeight: 260,
+                  overflow: "auto",
+                  background: "var(--s-1)",
+                  border: "1px solid hsl(var(--border))",
+                  borderRadius: 8,
+                  fontSize: 10.5,
+                  lineHeight: 1.55,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                }}
+              >
+                {courseDetail.gatewayMetadata != null || courseDetail.tikur?.raw != null
+                  ? JSON.stringify(courseDetail.gatewayMetadata ?? courseDetail.tikur?.raw, null, 2)
+                  : "No gateway payload is stored for this course payment."}
+              </pre>
+            </details>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!courseRejecting}
+        onClose={() => setCourseRejecting(null)}
+        title="Reject this course payment"
+        subtitle={
+          courseRejecting
+            ? `${courseRejecting.user.name} · ${courseRejecting.course.title} · ${courseRejecting.amountEtb.toLocaleString(
+                "en-US",
+              )} ${courseRejecting.currency}`
+            : undefined
+        }
+        width={520}
+        footer={
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", width: "100%" }}>
+            <button
+              type="button"
+              className="admin-btn admin-btn--ghost admin-btn--sm"
+              onClick={() => setCourseRejecting(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn--danger admin-btn--sm"
+              disabled={!courseRejectReason.trim() || !!courseBusyId}
+              onClick={async () => {
+                if (!courseRejecting) return;
+                const ok = await reviewCourse(courseRejecting, "rejected", courseRejectReason.trim());
+                if (ok) setCourseRejecting(null);
+              }}
+            >
+              {courseBusyId ? "Rejecting…" : "Reject payment"}
+            </button>
+          </div>
+        }
+      >
+        <p className="admin-dim" style={{ marginTop: 0, lineHeight: 1.65 }}>
+          The reason is stored on the course order and stays visible in this panel. The student keeps
+          the order history and gains no access.
+        </p>
+        <label className="admin-label" htmlFor="course-reject-reason">
+          Reason for rejection
+        </label>
+        <textarea
+          id="course-reject-reason"
+          className="admin-input"
+          rows={4}
+          autoFocus
+          value={courseRejectReason}
+          onChange={(e) => setCourseRejectReason(e.target.value)}
+          placeholder="For example: the transfer was for the wrong amount, or the receipt was already used."
+          style={{ resize: "vertical", minHeight: 96 }}
+        />
+        <p className="admin-section-head__hint" style={{ margin: "8px 0 0" }}>
+          Required. A rejection without a reason cannot be submitted.
+        </p>
+      </Modal>
     </div>
   );
 }
@@ -850,5 +1407,7 @@ function PaymentStatus({ status }: { status: string }) {
       </span>
     );
   if (status === "rejected") return <span className="admin-status admin-status--bad">Rejected</span>;
+  if (status === "expired") return <span className="admin-status admin-status--idle">Expired</span>;
+  if (status === "refunded") return <span className="admin-status admin-status--idle">Refunded</span>;
   return <span className="admin-status admin-status--warn">Pending</span>;
 }

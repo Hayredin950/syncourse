@@ -927,6 +927,17 @@ model CourseOrder {
   paymentMethod String             @default("tikurpay")
   /// Kind `course` gets 180 days; kind `extra_download` follows the subscription.
   accessDays    Int                @default(180)
+  /// Review metadata, mirrored from Subscription so a course payment is as
+  /// explainable as a plan payment. Additive: readable before the SQL lands.
+  rejectionReason String?
+  pendingReason   String?
+  /// What the bank says actually arrived, kept apart from the order price.
+  actualAmount    Float?
+  actualCurrency  String?
+  paymentRail     String?
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  gatewayMetadata Json?
   createdAt     DateTime           @default(now())
   approvedAt    DateTime?
   user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -859,14 +859,28 @@ export class PaymentsService {
       });
     } catch (err) {
       await this.prisma.courseOrder
-        .update({ where: { id: order.id }, data: { status: 'rejected' } })
+        .update({
+          where: { id: order.id },
+          data: {
+            status: 'rejected',
+            rejectionReason:
+              'The payment gateway could not open a checkout session. Nothing was charged.',
+          },
+        })
         .catch(() => undefined);
       throw err;
     }
 
     if (!session?.success || !session.payment_number || !session.checkout_url) {
       await this.prisma.courseOrder
-        .update({ where: { id: order.id }, data: { status: 'rejected' } })
+        .update({
+          where: { id: order.id },
+          data: {
+            status: 'rejected',
+            rejectionReason:
+              'The payment gateway did not return a checkout session. Nothing was charged.',
+          },
+        })
         .catch(() => undefined);
       throw new BadGatewayException('The payment gateway did not return a checkout session. Try again.');
     }
@@ -929,6 +943,12 @@ export class PaymentsService {
         where: { id: payment.id, status: 'pending' },
         data: { status: 'expired' },
       });
+      await this.prisma.courseOrder
+        .updateMany({
+          where: { id: order.id, status: 'pending' },
+          data: { status: 'expired', pendingReason: null },
+        })
+        .catch(() => undefined);
       throw new BadRequestException('That checkout window has closed. Start a new one — nothing was charged.');
     }
 
@@ -959,9 +979,22 @@ export class PaymentsService {
       throw new BadRequestException('That receipt belongs to a different checkout.');
     }
     if (typeof result.amount === 'number' && Math.abs(result.amount - payment.amount) > 0.01) {
-      throw new BadRequestException(
-        `The transfer was ${result.amount.toLocaleString()} ETB but this order costs ${payment.amount.toLocaleString()} ETB. Nothing was unlocked.`,
-      );
+      const reason = `The transfer was ${result.amount.toLocaleString()} ETB but this order costs ${payment.amount.toLocaleString()} ETB. Nothing was unlocked.`;
+      // Park the real figure on the order so the review queue explains the
+      // mismatch even though this particular submit got a hard error.
+      await this.prisma.courseOrder
+        .update({
+          where: { id: order.id },
+          data: {
+            pendingReason: `${reason} Waiting for a person to review the difference.`,
+            actualAmount: result.amount,
+            actualCurrency: result.currency ?? payment.currency,
+            paymentRail: result.bankCode ?? bank ?? null,
+            gatewayMetadata: result as unknown as Prisma.InputJsonValue,
+          },
+        })
+        .catch(() => undefined);
+      throw new BadRequestException(reason);
     }
 
     const settled = await this.settleCourseTikur(payment.id, {
@@ -1009,10 +1042,23 @@ export class PaymentsService {
     }
     if (this.tikurSaysPaid(remote.status)) {
       if (typeof remote.amount === 'number' && Math.abs(remote.amount - payment.amount) > 0.01) {
+        const reason = `The bank settled ${remote.amount.toLocaleString()} ETB but this course costs ${payment.amount.toLocaleString()} ETB. Waiting for a person to review the difference.`;
         this.logger.error(
           `Tikur Pay ${paymentNumber}: settled ${remote.amount} but expected ${payment.amount} — course not unlocked`,
         );
-        return { status: 'review', paymentNumber, amount: payment.amount, currency: payment.currency };
+        await this.prisma.courseOrder
+          .update({
+            where: { id: payment.courseOrderId },
+            data: {
+              pendingReason: reason,
+              actualAmount: remote.amount,
+              actualCurrency: remote.currency ?? payment.currency,
+              paymentRail: remote.bank ?? payment.bankCode ?? null,
+              gatewayMetadata: remote as unknown as Prisma.InputJsonValue,
+            },
+          })
+          .catch(() => undefined);
+        return { status: 'review', paymentNumber, amount: payment.amount, currency: payment.currency, reason };
       }
       const ref = remote.verification_id || payment.paymentNumber;
       await this.settleCourseTikur(payment.id, {
@@ -1029,6 +1075,15 @@ export class PaymentsService {
         where: { id: payment.id, status: 'pending' },
         data: { status: 'expired' },
       });
+      // The checkout window closed with nothing paid, so stop showing the
+      // order as a payment a person still has to answer. A late settlement
+      // can still flip it back to approved.
+      await this.prisma.courseOrder
+        .updateMany({
+          where: { id: payment.courseOrderId, status: 'pending' },
+          data: { status: 'expired', pendingReason: null },
+        })
+        .catch(() => undefined);
       return { status: 'expired', paymentNumber, amount: payment.amount, currency: payment.currency };
     }
     return { status: payment.status, paymentNumber, amount: payment.amount, currency: payment.currency };
@@ -1081,7 +1136,18 @@ export class PaymentsService {
 
         await tx.courseOrder.update({
           where: { id: payment.order.id },
-          data: { status: 'approved', approvedAt: now },
+          data: {
+            status: 'approved',
+            approvedAt: now,
+            pendingReason: null,
+            rejectionReason: null,
+            // Settlement is automatic, so there is no reviewer. The bank's
+            // own figures are what the admin panel must show.
+            actualAmount: payment.amount,
+            actualCurrency: payment.currency,
+            paymentRail: proof.bankCode,
+            gatewayMetadata: proof.raw,
+          },
         });
 
         const live = await tx.subscription.findFirst({
@@ -1376,6 +1442,62 @@ export class PaymentsService {
       where: { paymentNumber: event.paymentNumber },
     });
     if (!payment) {
+      // Course orders keep their own session table. Check it second so the
+      // subscription path above keeps its exact behaviour.
+      const coursePayment = await this.prisma.courseTikurPayment.findUnique({
+        where: { paymentNumber: event.paymentNumber },
+        include: { order: true },
+      });
+      if (coursePayment) {
+        if (this.tikurSaysPaid(event.status)) {
+          if (
+            typeof event.amount === 'number' &&
+            Math.abs(event.amount - coursePayment.amount) > 0.01
+          ) {
+            const reason = `The bank settled ${event.amount.toLocaleString()} ETB but this course costs ${coursePayment.amount.toLocaleString()} ETB. Waiting for a person to review the difference.`;
+            this.logger.error(
+              `Tikur webhook ${event.paymentNumber}: amount ${event.amount} does not match course price ${coursePayment.amount}`,
+            );
+            await this.prisma.courseOrder
+              .update({
+                where: { id: coursePayment.courseOrderId },
+                data: {
+                  pendingReason: reason,
+                  actualAmount: event.amount,
+                  actualCurrency: event.currency ?? coursePayment.currency,
+                  paymentRail: event.bankCode ?? coursePayment.bankCode ?? null,
+                  gatewayMetadata: body as Prisma.InputJsonValue,
+                },
+              })
+              .catch(() => undefined);
+            return { received: true, ignored: 'amount' };
+          }
+          await this.settleCourseTikur(coursePayment.id, {
+            reference: TikurPayClient.normalizeReference(
+              event.verificationId || coursePayment.paymentNumber,
+            ),
+            payerName: event.payerName,
+            bankCode: event.bankCode,
+            verificationId: event.verificationId,
+            raw: body as Prisma.InputJsonValue,
+          });
+          return { received: true, status: 'completed' };
+        }
+        if (event.status === 'expired' || event.status === 'failed') {
+          await this.prisma.courseTikurPayment.updateMany({
+            where: { id: coursePayment.id, status: 'pending' },
+            data: { status: 'expired' },
+          });
+          await this.prisma.courseOrder
+            .updateMany({
+              where: { id: coursePayment.courseOrderId, status: 'pending' },
+              data: { status: 'expired', pendingReason: null },
+            })
+            .catch(() => undefined);
+          return { received: true, status: 'expired' };
+        }
+        return { received: true, status: 'ignored' };
+      }
       // Could be a test ping, or a key rotated on another deployment. Nothing
       // here is allowed to create an entitlement from an unknown id.
       this.logger.warn(`Tikur webhook for unknown session ${event.paymentNumber}`);

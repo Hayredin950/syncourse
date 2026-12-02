@@ -14,6 +14,7 @@ import { PipelineService } from '../pipeline/pipeline.service';
 import { SupportService, type SupportSettingsInput } from '../support/support.service';
 import { planForId, plansList, premiumExpiresAt } from '../payments/plans';
 import { PricingService } from '../payments/pricing.service';
+import { AccessService } from '../payments/access.service';
 import { HAS_BYTES_WHERE } from '../common/file-rules';
 import {
   botLinkHref,
@@ -202,6 +203,7 @@ export class AdminService {
     private readonly support: SupportService,
     private readonly pipeline: PipelineService,
     private readonly pricing: PricingService,
+    private readonly access: AccessService,
   ) {}
 
   /**
@@ -1259,6 +1261,188 @@ export class AdminService {
       id: updated.id,
       status: updated.status,
       message: status === 'approved' ? `${sub.user.name} is now Premium` : 'Payment rejected',
+    };
+  }
+
+  /**
+   * Course sales queue: every pending course order, then recent history.
+   *
+   * Same shape as the subscription queue so a reviewer learns one panel. Pending
+   * rows come in full and oldest-first, so an underpayment the gateway parked
+   * for review cannot fall off the bottom and be forgotten.
+   */
+  async listCourseOrders(userId: string) {
+    await this.assertStaff(userId);
+    const include = {
+      user: { select: { id: true, name: true, email: true, telegramUsername: true } },
+      course: { select: { id: true, title: true, slug: true, thumbnailUrl: true } },
+      tikur: true,
+    } as const;
+    const [pending, recent] = await Promise.all([
+      this.prisma.courseOrder.findMany({
+        where: { status: 'pending' },
+        orderBy: { createdAt: 'asc' },
+        take: 200,
+        include,
+      }),
+      this.prisma.courseOrder.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include,
+      }),
+    ]);
+    const seen = new Set(pending.map((o) => o.id));
+    const orders = [...pending, ...recent.filter((o) => !seen.has(o.id))];
+    const reviewerIds = [...new Set(orders.map((o) => o.reviewedBy).filter(Boolean))] as string[];
+    const reviewers = reviewerIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: reviewerIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+    const reviewerName = new Map(reviewers.map((r) => [r.id, r.name || r.email]));
+    return orders.map((o) => ({
+      id: o.id,
+      kind: o.kind,
+      amountEtb: o.amountEtb,
+      currency: o.currency,
+      status: o.status,
+      paymentMethod: o.paymentMethod,
+      accessDays: o.accessDays,
+      createdAt: o.createdAt,
+      approvedAt: o.approvedAt,
+      rejectionReason: o.rejectionReason,
+      pendingReason: o.pendingReason,
+      actualAmount: o.actualAmount,
+      actualCurrency: o.actualCurrency,
+      paymentRail: o.paymentRail,
+      reviewedBy: o.reviewedBy,
+      reviewedByName: o.reviewedBy ? reviewerName.get(o.reviewedBy) ?? o.reviewedBy : null,
+      reviewedAt: o.reviewedAt,
+      gatewayMetadata: o.gatewayMetadata,
+      user: o.user,
+      course: o.course,
+      tikur: o.tikur
+        ? {
+            paymentNumber: o.tikur.paymentNumber,
+            status: o.tikur.status,
+            amount: o.tikur.amount,
+            currency: o.tikur.currency,
+            reference: o.tikur.reference,
+            payerName: o.tikur.payerName,
+            bankCode: o.tikur.bankCode,
+            verificationId: o.tikur.verificationId,
+            verifiedAt: o.tikur.verifiedAt,
+            expiresAt: o.tikur.expiresAt,
+            raw: o.tikur.raw,
+          }
+        : null,
+    }));
+  }
+
+  /**
+   * Approve or reject one course order.
+   *
+   * Approving grants the same CourseAccess row a gateway settlement would, so
+   * a reviewer resolving an underpayment is not a second, different entitlement
+   * path. The claim is conditional so two reviewers cannot both approve.
+   */
+  async reviewCourseOrder(
+    userId: string,
+    orderId: string,
+    status: 'approved' | 'rejected',
+    reason?: string,
+  ) {
+    await this.assertStaff(userId);
+    const order = await this.prisma.courseOrder.findUnique({
+      where: { id: orderId },
+      include: {
+        user: { select: { id: true, name: true } },
+        course: { select: { title: true, slug: true } },
+      },
+    });
+    if (!order) throw new NotFoundException('Course order not found');
+    if (order.status === status) {
+      return {
+        id: order.id,
+        status: order.status,
+        message:
+          status === 'approved'
+            ? `${order.user.name} already owns “${order.course.title}”`
+            : 'That course payment is already rejected',
+      };
+    }
+    if (order.status === 'approved') {
+      throw new BadRequestException('Approved course payments cannot be changed here');
+    }
+    if (status === 'rejected' && !reason?.trim()) {
+      throw new BadRequestException('Say why the course payment is being rejected.');
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const claim = await tx.courseOrder.updateMany({
+        where: { id: orderId, status: { not: 'approved' } },
+        data: {
+          status,
+          approvedAt: status === 'approved' ? now : null,
+          reviewedBy: userId,
+          reviewedAt: now,
+          pendingReason: null,
+          rejectionReason: status === 'rejected' ? reason!.trim() : null,
+        },
+      });
+      if (claim.count === 0) return null;
+
+      const fresh = await tx.courseOrder.findUniqueOrThrow({ where: { id: orderId } });
+      if (status === 'approved') {
+        // Never replace a bank figure written by the gateway between the read
+        // and this approval. Only fill the ledger when nothing was recorded.
+        if (fresh.actualAmount == null) {
+          await tx.courseOrder.update({
+            where: { id: orderId },
+            data: {
+              actualAmount: fresh.amountEtb,
+              actualCurrency: fresh.currency,
+            },
+          });
+        }
+        const live = await tx.subscription.findFirst({
+          where: { userId: fresh.userId, status: 'approved', periodEnd: { gt: now } },
+          orderBy: { periodEnd: 'desc' },
+          select: { periodEnd: true },
+        });
+        await this.access.grantForOrder(tx, fresh, live?.periodEnd ?? null, now);
+        await tx.notification.create({
+          data: {
+            userId: fresh.userId,
+            type: 'course_unlocked',
+            title: 'Course unlocked',
+            body:
+              fresh.kind === 'extra_download'
+                ? `Your extra download for “${order.course.title}” is ready.`
+                : `“${order.course.title}” is yours for 180 days. Download it from the course page.`,
+            deepLink: `/courses/${order.course.slug}`,
+          },
+        });
+      }
+      return fresh;
+    });
+
+    if (!updated) {
+      return {
+        id: order.id,
+        status: 'approved',
+        message: `${order.user.name} already owns “${order.course.title}”`,
+      };
+    }
+    return {
+      id: updated.id,
+      status: updated.status,
+      message:
+        status === 'approved'
+          ? `“${order.course.title}” is now open for ${order.user.name}`
+          : 'Course payment rejected',
     };
   }
 

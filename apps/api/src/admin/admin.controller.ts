@@ -732,6 +732,22 @@ export class AdminController {
     return this.admin.reviewPayment(user.id, id, dto.status, dto.reason);
   }
 
+  // --- Course sales queue ---
+
+  @Get('course-orders')
+  listCourseOrders(@CurrentUser() user: AuthUser) {
+    return this.admin.listCourseOrders(user.id);
+  }
+
+  @Patch('course-orders/:id')
+  reviewCourseOrder(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AdminPaymentActionDto,
+  ) {
+    return this.admin.reviewCourseOrder(user.id, id, dto.status, dto.reason);
+  }
+
   // --- Premium pricing ---
 
   @Get('plan-pricing')

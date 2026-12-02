@@ -111,10 +111,42 @@ interface RefRow {
   verified?: boolean;
 }
 
+interface CourseOrderRow {
+  id: string;
+  userId: string;
+  courseId: string;
+  kind: string;
+  amountEtb: number;
+  currency: string;
+  status: string;
+  accessDays: number;
+  approvedAt?: Date | null;
+  pendingReason?: string | null;
+  rejectionReason?: string | null;
+  actualAmount?: number | null;
+  actualCurrency?: string | null;
+  paymentRail?: string | null;
+  gatewayMetadata?: unknown;
+}
+
+interface CoursePaymentRow {
+  id: string;
+  courseOrderId: string;
+  paymentNumber: string;
+  amount: number;
+  currency: string;
+  status: string;
+  reference: string | null;
+  expiresAt: Date | null;
+  verifiedAt: Date | null;
+}
+
 /** A small relational stand-in that mirrors the conditional update semantics. */
 class FakeDb {
   subs = new Map<string, SubRow>();
   payments = new Map<string, PaymentRow>();
+  courseOrders = new Map<string, CourseOrderRow>();
+  coursePayments = new Map<string, CoursePaymentRow>();
   refs = new Map<string, RefRow>();
   users = new Map<string, UserRow>();
   private seq = 0;
@@ -204,13 +236,76 @@ class FakeDb {
     create: async ({ data }: { data: unknown }) => ({ id: 'n1', ...(data as object) }),
   };
 
-  // Per-course tables are optional at runtime; this fake has none, which is
-  // exactly the pre-migration state the fallbacks must survive.
+  // Per-course tables. The queue a reviewer sees is backed by these rows, so
+  // the underpayment test below can assert on the stored bank figure.
   courseTikurPayment = {
-    findFirst: async () => null,
+    findFirst: async ({
+      where,
+    }: {
+      where: { reference?: string; NOT?: { id: string } };
+    }) => {
+      const row = [...this.coursePayments.values()].find(
+        (p) =>
+          (!where.reference || p.reference === where.reference) &&
+          p.id !== where.NOT?.id,
+      );
+      return row ?? null;
+    },
+    findUnique: async ({
+      where,
+    }: {
+      where: { id?: string; courseOrderId?: string; paymentNumber?: string };
+    }) => {
+      if (where.id) return this.coursePayments.get(where.id) ?? null;
+      return (
+        [...this.coursePayments.values()].find(
+          (p) =>
+            (where.courseOrderId && p.courseOrderId === where.courseOrderId) ||
+            (where.paymentNumber && p.paymentNumber === where.paymentNumber),
+        ) ?? null
+      );
+    },
+    updateMany: async ({
+      where,
+      data,
+    }: {
+      where: { id: string; status?: string };
+      data: Partial<CoursePaymentRow>;
+    }) => {
+      const row = this.coursePayments.get(where.id);
+      if (!row) return { count: 0 };
+      if (where.status && row.status !== where.status) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
+    },
+    create: async ({ data }: { data: Omit<CoursePaymentRow, 'id'> }) => {
+      const row: CoursePaymentRow = { id: `cp_${++this.seq}`, ...data } as CoursePaymentRow;
+      this.coursePayments.set(row.id, row);
+      return row;
+    },
   };
   courseOrder = {
-    findUnique: async () => null,
+    findUnique: async ({ where }: { where: { id: string } }) =>
+      this.courseOrders.get(where.id) ?? null,
+    update: async ({ where, data }: { where: { id: string }; data: Partial<CourseOrderRow> }) => {
+      const row = this.courseOrders.get(where.id);
+      if (!row) throw new Error('missing course order');
+      Object.assign(row, data);
+      return row;
+    },
+    updateMany: async ({
+      where,
+      data,
+    }: {
+      where: { id: string; status?: string };
+      data: Partial<CourseOrderRow>;
+    }) => {
+      const row = this.courseOrders.get(where.id);
+      if (!row) return { count: 0 };
+      if (where.status && row.status !== where.status) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
+    },
   };
 
   paymentReference = {
@@ -357,6 +452,52 @@ test('a transfer for the wrong amount is refused and unlocks nothing', async () 
   assert.equal(db.users.get('reader')?.planType, 'free');
   assert.equal(db.subs.get('sub1')?.status, 'pending');
   assert.equal(db.payments.get('tp_1')?.status, 'pending');
+});
+
+test('an underpaid course order keeps the bank figure for the review queue', async () => {
+  const { db, tikur, service } = setup();
+  db.courseOrders.set('co1', {
+    id: 'co1',
+    userId: 'reader',
+    courseId: 'course1',
+    kind: 'course',
+    amountEtb: PRICE,
+    currency: 'ETB',
+    status: 'pending',
+    accessDays: 180,
+  });
+  db.coursePayments.set('cp1', {
+    id: 'cp1',
+    courseOrderId: 'co1',
+    paymentNumber: 'course_pay_1',
+    amount: PRICE,
+    currency: 'ETB',
+    status: 'pending',
+    reference: null,
+    expiresAt: new Date(Date.now() + 10 * 60_000),
+    verifiedAt: null,
+  });
+  // One birr arrives for a course that costs PRICE.
+  tikur.verifyResult = {
+    success: true,
+    status: 'completed',
+    amount: 1,
+    currency: 'ETB',
+    bankCode: 'CBE',
+    verificationId: 'FT26SHORT',
+  };
+
+  await assert.rejects(() => service.tikurCourseVerify('reader', 'co1', 'FT26SHORT'), /1 ETB/);
+
+  // Nothing was unlocked, but the order explains itself to a reviewer: the
+  // real amount, the rail, and why it is waiting must all be stored.
+  const order = db.courseOrders.get('co1');
+  assert.equal(order?.status, 'pending');
+  assert.equal(order?.actualAmount, 1);
+  assert.equal(order?.actualCurrency, 'ETB');
+  assert.equal(order?.paymentRail, 'CBE');
+  assert.match(order?.pendingReason ?? '', /Waiting for a person/);
+  assert.equal(db.coursePayments.get('cp1')?.status, 'pending');
 });
 
 test('a receipt already claimed by another account cannot be reused', async () => {
