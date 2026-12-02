@@ -121,8 +121,9 @@ export class PaymentsController {
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,
     @Query('approved') approved?: string,
+    @Body() body: { reason?: string } = {},
   ) {
-    return this.payments.verifySubscription(user.id, id, approved !== 'false');
+    return this.payments.verifySubscription(user.id, id, approved !== 'false', body.reason);
   }
 
   @Public()

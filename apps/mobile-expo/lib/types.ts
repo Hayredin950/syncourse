@@ -82,6 +82,20 @@ export interface Review {
   replies?: Review[];
 }
 
+/** A read-only table of contents produced by the guard without extracting. */
+export interface ArchiveManifestEntry {
+  name: string;
+  size: number;
+  kind: string;
+}
+export interface ArchiveManifest {
+  entryCount: number;
+  totalBytes: number;
+  truncated: boolean;
+  entries: ArchiveManifestEntry[];
+  kinds: { label: string; count: number; bytes: number }[];
+}
+
 export interface TelegramFile {
   /** Null for a locked reader: the server withholds the delivery id. */
   id: string | null;
@@ -92,6 +106,8 @@ export interface TelegramFile {
   fileSizeMb: number | null;
   chatUsername: string | null;
   caption: string | null;
+  /** Promotional ZIP contents; the file id above is still withheld when locked. */
+  manifest: ArchiveManifest | null;
 }
 
 /** The live lock state for one course, decided by the server. */

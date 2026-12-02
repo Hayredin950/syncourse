@@ -887,6 +887,12 @@ p { text-wrap: pretty; }
    colour with its card animates too. */
 /* The smallest of the pills, and the only one that is also a caption. */
 .badge { --pill-py: 6px; --pill-px: 10px; --pill-fs: 11px; --pill-fw: 500; --pill-gap: 5px; --pill-bg: rgba(255,255,255,.05); --pill-border: rgba(255,255,255,.10); --pill-fg: #c9c0b5; }
+/* Course tags are read as content, not as a faint caption on a card. On the
+   dark course page the default badge sat at ~4:1 against its own panel and the
+   tags disappeared into the background; this is the same pill with a real
+   surface, border and near-white ink. */
+.tag-pill { --pill-bg: rgba(255,255,255,.11); --pill-border: rgba(255,255,255,.28); --pill-fg: #f4efe8; --pill-fw: 600; }
+.tag-pill:hover { --pill-bg: hsl(var(--primary) / .18); --pill-border: hsl(var(--primary) / .6); --pill-fg: hsl(var(--foreground)); }
 /* selects reusing the badge pill (home dropdown rows): force the native
    dropdown popup to dark so options stay readable instead of white-on-white */
 select.badge { color-scheme: dark; }
@@ -1069,6 +1075,19 @@ select option { background: var(--s-3); color: var(--ink-1); }
 .premium-hero__features strong { font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .premium-hero__features span { font-size: 11px; color: hsl(var(--muted-foreground)); }
 .premium-hero__features .rating { color: hsl(var(--primary)); }
+
+/* Tabs: three questions, one at a time. The strip scrolls on a phone instead
+   of wrapping into a second row that pushes the plan down. */
+.premium-tabs { display: flex; gap: 6px; margin-top: 26px; padding: 6px; border: 1px solid hsl(var(--border)); border-radius: var(--r-lg); background: var(--s-2); overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.premium-tab { flex: 1 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 11px 16px; border: 1px solid transparent; border-radius: var(--r-md); background: transparent; color: hsl(var(--muted-foreground)); text-align: left; cursor: pointer; min-width: 150px; }
+.premium-tab strong { font-size: 13px; color: inherit; white-space: nowrap; }
+.premium-tab small { font-size: 10.5px; color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.premium-tab:hover { color: hsl(var(--foreground)); background: hsl(var(--foreground) / .035); }
+.premium-tab.active { background: hsl(var(--primary) / .13); border-color: hsl(var(--primary) / .5); color: hsl(var(--foreground)); }
+.premium-tab.active small { color: hsl(var(--primary)); }
+.premium-panel { animation: premium-panel-in .18s ease; }
+@keyframes premium-panel-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .premium-panel { animation: none; } }
 
 .method-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 6px 0 24px; }
 .method-card { display: flex; align-items: center; gap: 11px; padding: 13px 15px; border: 1px solid hsl(var(--border)); border-radius: var(--r-md); background: var(--s-2); color: hsl(var(--foreground)); text-align: left; cursor: pointer; }
@@ -1345,6 +1364,18 @@ select option { background: var(--s-3); color: var(--ink-1); }
 .files-note strong { color: hsl(var(--primary)); font-weight: 700; }
 .files-cta { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; font-size: 12px; white-space: nowrap; flex: 0 0 auto; }
 .file-module + .file-module { border-top: 1px solid hsl(var(--border)); }
+/* Locked readers still get the module list — titles, part counts, sizes — so
+   they can judge the course before buying. No row links are rendered. */
+.file-preview { margin-top: 18px; text-align: left; }
+.file-preview__lock { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 3px 7px; border: 1px solid hsl(var(--border)); border-radius: var(--r-full); font-size: 9.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
+/* A locked module keeps its archive table of contents: enough to sell the
+   course, never enough to download it. */
+.file-preview__archive { padding: 0 16px 10px 40px; }
+.file-preview__part { display: block; margin-bottom: 2px; font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
+.file-preview__archive .archive-preview { margin: 2px 0 0; }
+@media (max-width: 720px) {
+  .file-preview__archive { padding-left: 16px; }
+}
 .file-module__head { display: flex; align-items: center; gap: 10px; padding: 13px 16px 11px; }
 .file-module__index { font-size: 10px; font-weight: 800; letter-spacing: .14em; color: hsl(var(--primary)); flex: 0 0 auto; }
 .file-module__title { font-size: 13px; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

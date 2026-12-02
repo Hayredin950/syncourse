@@ -122,6 +122,21 @@ const METHODS = [
 
 type MethodValue = (typeof METHODS)[number]["value"];
 
+/**
+ * The page used to be one long column: hero, benefits, plans, two comparison
+ * tables, another benefit list and the gift box all stacked together. Every
+ * section was true, but read top to bottom it was a wall — the plan the reader
+ * came to buy sat between two walls of evidence. Three tabs keep each question
+ * in one place: what it costs, how it compares, and what is included.
+ */
+type PremiumTab = "plans" | "compare" | "included";
+
+const TABS: { id: PremiumTab; label: string; hint: string }[] = [
+  { id: "plans", label: "Choose a plan", hint: "Prices and checkout" },
+  { id: "compare", label: "Compare", hint: "Free, one course, Premium" },
+  { id: "included", label: "What's included", hint: "Benefits and gift codes" },
+];
+
 export default function PremiumPage() {
   const router = useRouter();
   const { token } = useAuth();
@@ -142,6 +157,7 @@ export default function PremiumPage() {
   const [redeeming, setRedeeming] = useState(false);
   const [status, setStatus] = useState<PlanStatus | null>(null);
   const [coursePricing, setCoursePricing] = useState<CoursePricing | null>(null);
+  const [tab, setTab] = useState<PremiumTab>("plans");
 
   const loadStatus = useCallback(() => {
     get<PlanStatus>("/payments/plan-status")
@@ -351,8 +367,35 @@ export default function PremiumPage() {
         </div>
       </div>
 
-      {/* payment method + fixed-duration plan header */}
-      <section className="rail" style={{ marginTop: 40 }}>
+      {/* One question per tab. The plan selector is the default because that is
+          what the page is for; evidence and fine print stay one tap away instead
+          of pushing the price off the first screen. */}
+      <nav className="premium-tabs" role="tablist" aria-label="Premium sections">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`premium-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`premium-panel-${t.id}`}
+            className={`premium-tab ${tab === t.id ? "active" : ""}`}
+            onClick={() => setTab(t.id)}
+          >
+            <strong>{t.label}</strong>
+            <small>{t.hint}</small>
+          </button>
+        ))}
+      </nav>
+
+      {tab === "plans" && (
+      <section
+        className="rail premium-panel"
+        style={{ marginTop: 22 }}
+        role="tabpanel"
+        id="premium-panel-plans"
+        aria-labelledby="premium-tab-plans"
+      >
         <div className="section-head">
           <h2>Choose a fixed-duration plan</h2>
           <span className="muted mono" style={{ fontSize: 10 }}>Fixed passes do not auto-renew</span>
@@ -586,10 +629,19 @@ export default function PremiumPage() {
           </div>
         )}
       </section>
+      )}
 
+      {tab === "compare" && (
+      <>
       {/* Table A: what each option gives you. Every row and number is returned
           by the API, so this table cannot advertise a rule checkout refuses. */}
-      <section className="rail" style={{ marginTop: 34 }}>
+      <section
+        className="rail premium-panel"
+        style={{ marginTop: 22 }}
+        role="tabpanel"
+        id="premium-panel-compare"
+        aria-labelledby="premium-tab-compare"
+      >
         <div className="section-head">
           <h2>Compare Free, one course and Premium</h2>
           <span className="muted mono" style={{ fontSize: 10 }}>Limits enforced by the API</span>
@@ -749,9 +801,19 @@ export default function PremiumPage() {
           ))}
         </ul>
       </section>
+      </>
+      )}
 
+      {tab === "included" && (
+      <>
       {/* Honest list of what the pass does today — no "unlimited" claims. */}
-      <section className="rail" style={{ marginTop: 34 }}>
+      <section
+        className="rail premium-panel"
+        style={{ marginTop: 22 }}
+        role="tabpanel"
+        id="premium-panel-included"
+        aria-labelledby="premium-tab-included"
+      >
         <div className="section-head"><h2>What your pass actually includes</h2></div>
         <div className="activity-row">
           <div className="activity-card">
@@ -830,6 +892,8 @@ export default function PremiumPage() {
           </div>
         </div>
       </section>
+      </>
+      )}
 
       <p className="muted" style={{ fontSize: 11, marginTop: 25 }}>
         By subscribing you agree to Syncourse{" "}

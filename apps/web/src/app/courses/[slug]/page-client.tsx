@@ -905,7 +905,7 @@ export function CourseDetailView({ slug }: { slug: string }) {
             <b>TAGS</b>
             <span className="pills">
               {course.tags.map((t) => (
-                <Link key={t} href={`/search?q=${encodeURIComponent(t)}`} className="badge">
+                <Link key={t} href={`/search?q=${encodeURIComponent(t)}`} className="badge tag-pill">
                   {t}
                 </Link>
               ))}
@@ -1287,6 +1287,64 @@ export function CourseDetailView({ slug }: { slug: string }) {
                     <Link href="/premium" className="btn primary">
                       <Crown size={14} /> Unlock with Premium
                     </Link>
+                    {/* The module list is the promotion. A locked reader keeps
+                        the titles, part counts and sizes; the API already nulls
+                        the file id, name and Telegram handle, so there is
+                        nothing here that can start a download. */}
+                    <div className="file-preview" aria-label="Modules in this course">
+                      {(filesExpanded ? fileModules : fileModules.slice(0, 4)).map((m, mi) => (
+                        <div className="file-module" key={m.key}>
+                          <div className="file-module__head">
+                            <span className="file-module__index">{String(mi + 1).padStart(2, "0")}</span>
+                            <span className="file-module__title">{m.title ?? "Course archive"}</span>
+                            <span className="file-module__meta mono">
+                              {plural(m.files.length, "part")}
+                              {m.sizeMb > 0 ? ` · ${Math.round(m.sizeMb)} MB` : ""}
+                            </span>
+                            <span className="file-preview__lock">
+                              <Lock size={11} /> Locked
+                            </span>
+                          </div>
+                          {/* The manifest is the promotional table of contents
+                              the API already sends to locked readers: names,
+                              kinds and sizes of the files inside each archive.
+                              It starts collapsed, so the module list stays a
+                              quick scan rather than a wall of filenames. */}
+                          {m.files.map((f) =>
+                            f.manifest ? (
+                              <div className="file-preview__archive" key={`${m.key}-${f.partIndex}`}>
+                                {m.files.length > 1 && (
+                                  <span className="file-preview__part mono">
+                                    Part {String(f.partIndex).padStart(2, "0")}
+                                  </span>
+                                )}
+                                <ArchivePreview manifest={f.manifest} />
+                              </div>
+                            ) : null,
+                          )}
+                        </div>
+                      ))}
+                      {fileModules.length > 4 && (
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          onClick={() => setFilesExpanded((v) => !v)}
+                          aria-expanded={filesExpanded}
+                          style={{ width: "100%", justifyContent: "center", marginTop: 4 }}
+                        >
+                          <ChevronDown
+                            size={14}
+                            style={{
+                              transform: filesExpanded ? "rotate(180deg)" : undefined,
+                              transition: "transform .15s ease",
+                            }}
+                          />
+                          {filesExpanded
+                            ? "Show fewer modules"
+                            : `Show all ${fileModules.length} modules`}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <>

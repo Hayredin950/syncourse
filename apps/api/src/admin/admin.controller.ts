@@ -249,6 +249,11 @@ class AdminCategoryDto {
 class AdminPaymentActionDto {
   @IsString()
   status: 'approved' | 'rejected';
+
+  /** Required in practice for a rejection: the queue must say why. */
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }
 
 class AdminRedeemDto {
@@ -724,7 +729,7 @@ export class AdminController {
     @Param('id') id: string,
     @Body() dto: AdminPaymentActionDto,
   ) {
-    return this.admin.reviewPayment(user.id, id, dto.status);
+    return this.admin.reviewPayment(user.id, id, dto.status, dto.reason);
   }
 
   // --- Premium pricing ---

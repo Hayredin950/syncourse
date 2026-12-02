@@ -29,6 +29,8 @@ interface FakeSub {
   periodEnd: Date | null;
   amount?: number;
   currency?: string;
+  actualAmount?: number;
+  actualCurrency?: string;
 }
 
 class FakeDb {
@@ -172,6 +174,29 @@ test('staff approval grants the plan exactly once', async () => {
   assert.ok(Math.abs(daysAhead(db.users.get('reader')!.planExpiresAt!) - 30) < 0.01);
   // A rejected second click must not send a second "Premium is active".
   assert.equal(db.notifications.length, 1);
+});
+
+test('staff approval keeps the amount the bank actually reported', async () => {
+  const { db, service } = setup();
+  // A reviewer may approve a partial transfer for goodwill. The ledger must
+  // still say 1 ETB, not silently round it up to the 149 ETB list price.
+  db.subs.set('sub1', {
+    id: 'sub1',
+    userId: 'reader',
+    planName: '1m',
+    status: 'pending',
+    periodStart: null,
+    periodEnd: null,
+    amount: 149,
+    currency: 'ETB',
+    actualAmount: 1,
+    actualCurrency: 'ETB',
+  });
+  await service.verifySubscription('staff', 'sub1', true);
+  const sub = db.subs.get('sub1');
+  assert.equal(sub?.status, 'approved');
+  assert.equal(sub?.actualAmount, 1);
+  assert.equal(sub?.actualCurrency, 'ETB');
 });
 
 test('a replayed webhook acknowledges but does not extend the plan', async () => {

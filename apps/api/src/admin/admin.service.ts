@@ -253,6 +253,7 @@ export class AdminService {
       sectionCount: c._count.sections,
       fileCount: c._count.telegramFiles,
       createdAt: c.createdAt,
+      publishedAt: c.publishedAt,
       updatedAt: c.updatedAt,
       level: c.level?.name ?? null,
       // One cell, every teacher: "Andrei Neagoie, Daniel Bourke".
@@ -1097,6 +1098,7 @@ export class AdminService {
         include: {
           user: { select: { id: true, name: true, email: true, telegramUsername: true } },
           paymentRefs: true,
+          tikur: true,
         },
       }),
       this.prisma.subscription.findMany({
@@ -1105,11 +1107,20 @@ export class AdminService {
         include: {
           user: { select: { id: true, name: true, email: true, telegramUsername: true } },
           paymentRefs: true,
+          tikur: true,
         },
       }),
     ]);
     const seen = new Set(pending.map((s) => s.id));
     const subs = [...pending, ...recent.filter((s) => !seen.has(s.id))];
+    const reviewerIds = [...new Set(subs.map((s) => s.reviewedBy).filter(Boolean))] as string[];
+    const reviewers = reviewerIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: reviewerIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+    const reviewerName = new Map(reviewers.map((r) => [r.id, r.name || r.email]));
     return subs.map((s) => ({
       id: s.id,
       planName: s.planName,
@@ -1119,8 +1130,32 @@ export class AdminService {
       status: s.status,
       txReference: s.txReference,
       createdAt: s.createdAt,
+      rejectionReason: s.rejectionReason,
+      pendingReason: s.pendingReason,
+      actualAmount: s.actualAmount,
+      actualCurrency: s.actualCurrency,
+      paymentRail: s.paymentRail,
+      reviewedBy: s.reviewedBy,
+      reviewedByName: s.reviewedBy ? reviewerName.get(s.reviewedBy) ?? s.reviewedBy : null,
+      reviewedAt: s.reviewedAt,
+      gatewayMetadata: s.gatewayMetadata,
       user: s.user,
       references: s.paymentRefs,
+      tikur: s.tikur
+        ? {
+            paymentNumber: s.tikur.paymentNumber,
+            status: s.tikur.status,
+            amount: s.tikur.amount,
+            currency: s.tikur.currency,
+            reference: s.tikur.reference,
+            payerName: s.tikur.payerName,
+            bankCode: s.tikur.bankCode,
+            verificationId: s.tikur.verificationId,
+            verifiedAt: s.tikur.verifiedAt,
+            expiresAt: s.tikur.expiresAt,
+            raw: s.tikur.raw,
+          }
+        : null,
     }));
   }
 
@@ -1152,7 +1187,12 @@ export class AdminService {
   }
 
   /** Approve/reject a payment. Approving also upgrades the user to premium. */
-  async reviewPayment(userId: string, subscriptionId: string, status: 'approved' | 'rejected') {
+  async reviewPayment(
+    userId: string,
+    subscriptionId: string,
+    status: 'approved' | 'rejected',
+    reason?: string,
+  ) {
     await this.assertStaff(userId);
     const sub = await this.prisma.subscription.findUnique({
       where: { id: subscriptionId },
@@ -1185,6 +1225,15 @@ export class AdminService {
           status,
           periodStart: status === 'approved' ? now : undefined,
           periodEnd: status === 'approved' ? expiresAt : undefined,
+          reviewedBy: userId,
+          reviewedAt: now,
+          pendingReason: null,
+          rejectionReason: status === 'rejected' ? reason?.trim() || 'Rejected by staff review.' : null,
+          // Never replace what the gateway says actually arrived with the list
+          // price. A partial transfer stays visible after a manual approval; it
+          // is the one number a reviewer must be able to trust later.
+          actualAmount: status === 'approved' ? sub.actualAmount ?? sub.amount : undefined,
+          actualCurrency: status === 'approved' ? sub.actualCurrency ?? sub.currency : undefined,
         },
       });
       if (status === 'approved') {

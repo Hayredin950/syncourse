@@ -522,6 +522,7 @@ export interface AdminCourseRow {
   sectionCount: number;
   fileCount: number;
   createdAt: string;
+  publishedAt: string;
   updatedAt: string;
   level: string | null;
   /** Every teacher, already joined for the table cell: "Andrei Neagoie, Daniel Bourke". */
@@ -649,8 +650,30 @@ export interface AdminPaymentRow {
   status: string;
   txReference: string | null;
   createdAt: string;
+  rejectionReason: string | null;
+  pendingReason: string | null;
+  actualAmount: number | null;
+  actualCurrency: string | null;
+  paymentRail: string | null;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  gatewayMetadata: unknown;
   user: { id: string; name: string; email: string; telegramUsername: string | null };
   references: { id: string; reference: string; verified: boolean; submittedAt: string }[];
+  tikur: {
+    paymentNumber: string;
+    status: string;
+    amount: number;
+    currency: string;
+    reference: string | null;
+    payerName: string | null;
+    bankCode: string | null;
+    verificationId: string | null;
+    verifiedAt: string | null;
+    expiresAt: string | null;
+    raw: unknown;
+  } | null;
 }
 
 export interface AdminLecturerRow {

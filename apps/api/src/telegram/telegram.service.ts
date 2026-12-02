@@ -289,12 +289,6 @@ export function botStartLink(payload: string): string {
   return `https://t.me/${BOT_USERNAME}?start=${encodeURIComponent(payload)}`;
 }
 
-/** Days a course announcement stays in the public channel before it is removed. */
-const CHANNEL_POST_TTL_DAYS = Math.min(
-  Math.max(Number(process.env.TELEGRAM_CHANNEL_TTL_DAYS) || 6, 5),
-  7,
-);
-
 /**
  * The persistent buttons under the message box. Telegram keeps a reply
  * keyboard until another one replaces it, so every /start sets it once and the
@@ -1395,15 +1389,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         break;
       case '/channelsweep':
         if (await this.isAdmin(fromId)) {
-          const [expired, deleted] = await Promise.all([
-            this.expireChannelCoursePosts(30),
-            this.removeDeletedCoursePosts(30),
-          ]);
+          const deleted = await this.removeDeletedCoursePosts(30);
           await this.sendText(
             chatId,
             `🧹 <b>Channel sweep</b>\n\n` +
-              `⏳ Expired: <b>${expired.removed}</b> removed · <b>${expired.kept}</b> too old for the Bot API (run the channel-expire workflow).\n` +
-              `🗑 Deleted courses: <b>${deleted.removed}</b> removed · <b>${deleted.kept}</b> kept.`,
+              `🗑 Deleted courses: <b>${deleted.removed}</b> removed · <b>${deleted.kept}</b> kept.\n` +
+              `📌 Live announcements are kept indefinitely — the channel is an archive now.`,
             threadId,
           );
         } else {
@@ -1421,10 +1412,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               `${roleIcon(d.group)} <b>Group</b> · <code>${esc(d.group)}</code>\n` +
               `${DIV}\n` +
               `📚 <b>${d.total}</b> courses · 📣 <b>${d.announced}</b> announced · 🟢 <b>${d.live}</b> live\n` +
-              `⏳ <b>${d.dueToExpire}</b> due to expire · 🆕 <b>${d.neverAnnounced}</b> never announced\n` +
-              `🗄 <b>${d.missingGroupCopy}</b> expired without an archive copy\n` +
+              `🆕 <b>${d.neverAnnounced}</b> never announced · 🗄 <b>${d.missingGroupCopy}</b> without a group copy\n` +
               (d.fixed
-                ? `${DIV}\n✅ Repaired: ${d.fixed.posted} posted · ${d.fixed.updated} updated · ${d.fixed.expired} expired · ${d.fixed.deleted} removed\n`
+                ? `${DIV}\n✅ Repaired: ${d.fixed.posted} posted · ${d.fixed.updated} updated · ${d.fixed.deleted} removed\n`
                 : '') +
               (roleIcon(d.channel) === '❌' || roleIcon(d.group) === '❌'
                 ? `${DIV}\n<b>Fix access</b>\n` +
@@ -3504,55 +3494,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Remove channel announcements older than the TTL. The group copy stays.
-   *
-   * The Bot API refuses deletions older than 48 hours, so anything the bot
-   * cannot remove is reported as `kept` and left for the MTProto worker, which
-   * is not bound by that limit.
-   */
-  async expireChannelCoursePosts(limit = 30): Promise<{ checked: number; removed: number; kept: number }> {
-    const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
-    const cutoff = new Date(Date.now() - CHANNEL_POST_TTL_DAYS * 24 * 60 * 60 * 1000);
-    const courses = await this.prisma.course
-      .findMany({
-        where: { deletedAt: null, channelMessageId: { not: null }, channelPostedAt: { lte: cutoff } },
-        select: { id: true, channelMessageId: true, channelPostedAt: true },
-        orderBy: { channelPostedAt: 'asc' },
-        take: Math.min(Math.max(limit, 1), 50),
-      })
-      .catch(() => []);
-    // The Bot API refuses anything older than 48 hours. Do not burn a call on
-    // posts the MTProto worker has to remove anyway.
-    const botDeleteFloor = Date.now() - 47 * 60 * 60 * 1000;
-    let removed = 0;
-    let kept = 0;
-    for (const course of courses) {
-      if (!course.channelPostedAt || course.channelPostedAt.getTime() < botDeleteFloor) {
-        kept++;
-        continue;
-      }
-      const ok = await this.deleteChannelMessage(chat, Number(course.channelMessageId));
-      if (!ok) {
-        kept++;
-        continue;
-      }
-      await this.prisma.course
-        .update({
-          where: { id: course.id },
-          data: {
-            channelMessageId: null,
-            channelPostKind: null,
-            channelPostHash: null,
-            channelPostedAt: null,
-          },
-        })
-        .catch(() => undefined);
-      removed++;
-    }
-    return { checked: courses.length, removed, kept };
-  }
-
-  /**
    * A soft-deleted course must disappear from the channel. The group post is
    * the archive and is intentionally left alone.
    */
@@ -3616,10 +3557,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     total: number;
     announced: number;
     live: number;
-    dueToExpire: number;
     neverAnnounced: number;
     missingGroupCopy: number;
-    fixed?: { posted: number; updated: number; expired: number; deleted: number };
+    fixed?: { posted: number; updated: number; deleted: number };
   }> {
     const channel = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
     const group = GROUP_CHAT_ID;
@@ -3654,14 +3594,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         none: { AND: [HAS_BYTES_WHERE, { scanStatus: { notIn: settled } }] },
       },
     };
-    const cutoff = new Date(Date.now() - CHANNEL_POST_TTL_DAYS * 24 * 60 * 60 * 1000);
-    const [total, announced, live, dueToExpire, neverAnnounced, missingGroupCopy] = await Promise.all([
+    const [total, announced, live, neverAnnounced, missingGroupCopy] = await Promise.all([
       this.prisma.course.count({ where: { deletedAt: null } }),
       this.prisma.course.count({ where: { deletedAt: null, channelAnnouncedAt: { not: null } } }),
       this.prisma.course.count({ where: { deletedAt: null, channelMessageId: { not: null } } }),
-      this.prisma.course.count({
-        where: { deletedAt: null, channelMessageId: { not: null }, channelPostedAt: { lte: cutoff } },
-      }),
       this.prisma.course.count({ where: { ...settledWhere, channelAnnouncedAt: null } }),
       this.prisma.course.count({
         // A live post already appears in the linked discussion group. Only an
@@ -3674,7 +3610,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         },
       }),
     ]);
-    let fixed: { posted: number; updated: number; expired: number; deleted: number } | undefined;
+    let fixed: { posted: number; updated: number; deleted: number } | undefined;
     const canFix =
       /administrator|creator/.test(channelRole) && /administrator|creator|member/.test(groupRole);
     if (fix && canFix) {
@@ -3682,7 +3618,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       fixed = {
         posted: run.posted,
         updated: run.updated,
-        expired: run.expired.removed,
         deleted: run.deleted.removed,
       };
     }
@@ -3693,7 +3628,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       total,
       announced,
       live,
-      dueToExpire,
       neverAnnounced,
       missingGroupCopy,
       fixed,
@@ -3773,10 +3707,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             .catch(() => [])
         : [];
     const courses = [...unposted, ...changed, ...unmirrored];
-    // Clean up first: expired announcements and soft-deleted courses leave the
-    // channel before new ones arrive, so the feed stays tidy.
-    const expired = await this.expireChannelCoursePosts(limit).catch(() => ({ checked: 0, removed: 0, kept: 0 }));
+    // Channel announcements are permanent now: only posts for soft-deleted
+    // courses leave. Everything else is edited in place, never aged out.
     const deleted = await this.removeDeletedCoursePosts(limit).catch(() => ({ checked: 0, removed: 0, kept: 0 }));
+    const expired = { checked: 0, removed: 0, kept: 0 };
     let posted = 0;
     let updated = 0;
     let skipped = 0;

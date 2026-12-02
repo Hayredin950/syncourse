@@ -346,7 +346,13 @@ export class PaymentsService {
       message:
         'Reference received. We could not reach the bank right now, so it is queued for a person to check — you will not be charged twice.',
     };
-    if (!this.tikur.configured) return pendingReview;
+    const queueForReview = async () => {
+      await this.prisma.subscription
+        .update({ where: { id: sub.id }, data: { pendingReason: pendingReview.message } })
+        .catch(() => undefined);
+      return pendingReview;
+    };
+    if (!this.tikur.configured) return queueForReview();
 
     /**
      * A receipt the gateway can read and reject is not a maybe. Leaving that
@@ -358,7 +364,7 @@ export class PaymentsService {
     const reject = async (message: string) => {
       await this.prisma.subscription.updateMany({
         where: { id: sub.id, status: 'pending' },
-        data: { status: 'rejected', txReference: normalized },
+        data: { status: 'rejected', txReference: normalized, rejectionReason: message },
       });
       return { submitted: false, status: 'rejected', verified: false, message };
     };
@@ -376,7 +382,7 @@ export class PaymentsService {
         return reject(err.message);
       }
       this.logger.warn(`Manual reference ${raw} could not be auto-verified: ${(err as Error).message}`);
-      return pendingReview;
+      return queueForReview();
     }
 
     if (result.verified !== true || result.success === false) {
@@ -435,7 +441,12 @@ export class PaymentsService {
    * subscription by id. Only a pending payment may be approved, and only once —
    * a second approval would extend the same payment twice.
    */
-  async verifySubscription(actorId: string, subscriptionId: string, approved: boolean) {
+  async verifySubscription(
+    actorId: string,
+    subscriptionId: string,
+    approved: boolean,
+    reason?: string,
+  ) {
     const actor = await this.prisma.user.findUnique({
       where: { id: actorId },
       select: { isStaff: true },
@@ -450,10 +461,29 @@ export class PaymentsService {
     if (approved) {
       const activated = await this.activate(sub.userId, sub);
       if (!activated) throw new BadRequestException('That payment has already been approved');
+      await this.prisma.subscription.update({
+        where: { id: subscriptionId },
+        data: {
+          reviewedBy: actorId,
+          reviewedAt: new Date(),
+          // Keep the gateway-reported amount when there is one; only fill it
+          // from the order when the payment arrived without a bank figure.
+          actualAmount: sub.actualAmount ?? sub.amount,
+          actualCurrency: sub.actualCurrency ?? sub.currency,
+          pendingReason: null,
+          rejectionReason: null,
+        },
+      });
     } else {
       await this.prisma.subscription.update({
         where: { id: subscriptionId },
-        data: { status: 'rejected' },
+        data: {
+          status: 'rejected',
+          rejectionReason: reason?.trim() || 'Rejected by staff review.',
+          reviewedBy: actorId,
+          reviewedAt: new Date(),
+          pendingReason: null,
+        },
       });
     }
     return this.prisma.subscription.findUnique({ where: { id: subscriptionId } });
@@ -581,14 +611,28 @@ export class PaymentsService {
       // A subscription with no session can never be paid, so it must not sit in
       // the pending queue looking like an abandoned transfer.
       await this.prisma.subscription
-        .update({ where: { id: subscription.id }, data: { status: 'rejected', txReference: 'checkout-failed' } })
+        .update({
+          where: { id: subscription.id },
+          data: {
+            status: 'rejected',
+            txReference: 'checkout-failed',
+            rejectionReason: 'The payment gateway could not open a checkout session.',
+          },
+        })
         .catch(() => undefined);
       throw err;
     }
 
     if (!session?.success || !session.payment_number || !session.checkout_url) {
       await this.prisma.subscription
-        .update({ where: { id: subscription.id }, data: { status: 'rejected', txReference: 'checkout-invalid' } })
+        .update({
+          where: { id: subscription.id },
+          data: {
+            status: 'rejected',
+            txReference: 'checkout-invalid',
+            rejectionReason: 'The payment gateway returned an incomplete checkout session.',
+          },
+        })
         .catch(() => undefined);
       throw new BadGatewayException('The payment gateway did not return a checkout session. Try again.');
     }
@@ -1192,9 +1236,20 @@ export class PaymentsService {
       throw new BadRequestException('That receipt belongs to a different checkout.');
     }
     if (typeof result.amount === 'number' && Math.abs(result.amount - payment.amount) > 0.01) {
-      throw new BadRequestException(
-        `The transfer was ${result.amount.toLocaleString()} ETB but this plan costs ${payment.amount.toLocaleString()} ETB. Nothing was unlocked.`,
-      );
+      const reason = `The transfer was ${result.amount.toLocaleString()} ETB but this plan costs ${payment.amount.toLocaleString()} ETB. Nothing was unlocked.`;
+      await this.prisma.subscription
+        .update({
+          where: { id: subscriptionId },
+          data: {
+            pendingReason: reason,
+            actualAmount: result.amount,
+            actualCurrency: result.currency ?? payment.currency,
+            paymentRail: result.bankCode ?? bank ?? null,
+            gatewayMetadata: result as unknown as Prisma.InputJsonValue,
+          },
+        })
+        .catch(() => undefined);
+      throw new BadRequestException(reason);
     }
 
     const settled = await this.settleTikur(payment.id, {
@@ -1253,16 +1308,29 @@ export class PaymentsService {
 
     if (this.tikurSaysPaid(remote.status)) {
       if (typeof remote.amount === 'number' && Math.abs(remote.amount - payment.amount) > 0.01) {
+        const reason = `The bank settled ${remote.amount.toLocaleString()} ETB but the plan costs ${payment.amount.toLocaleString()} ETB. Waiting for a person to review the difference.`;
         this.logger.error(
           `Tikur Pay ${paymentNumber}: settled ${remote.amount} but expected ${payment.amount} — not activating`,
         );
-        return { status: 'review', paymentNumber, amount: payment.amount, currency: payment.currency };
+        await this.prisma.subscription
+          .update({
+            where: { id: payment.subscriptionId },
+            data: {
+              pendingReason: reason,
+              actualAmount: remote.amount,
+              actualCurrency: remote.currency ?? payment.currency,
+              paymentRail: remote.bank ?? payment.bankCode ?? null,
+              gatewayMetadata: remote as unknown as Prisma.InputJsonValue,
+            },
+          })
+          .catch(() => undefined);
+        return { status: 'review', paymentNumber, amount: payment.amount, currency: payment.currency, reason };
       }
       const ref = remote.verification_id || payment.paymentNumber;
       await this.settleTikur(payment.id, {
         reference: TikurPayClient.normalizeReference(ref),
         payerName: remote.payer ?? null,
-        bankCode: null,
+        bankCode: remote.bank ?? null,
         verificationId: remote.verification_id ?? null,
         raw: remote as unknown as Prisma.InputJsonValue,
       });
@@ -1316,9 +1384,22 @@ export class PaymentsService {
 
     if (this.tikurSaysPaid(event.status)) {
       if (typeof event.amount === 'number' && Math.abs(event.amount - payment.amount) > 0.01) {
+        const reason = `The bank settled ${event.amount.toLocaleString()} ETB but the plan costs ${payment.amount.toLocaleString()} ETB. Waiting for a person to review the difference.`;
         this.logger.error(
           `Tikur webhook ${event.paymentNumber}: amount ${event.amount} does not match ${payment.amount}`,
         );
+        await this.prisma.subscription
+          .update({
+            where: { id: payment.subscriptionId },
+            data: {
+              pendingReason: reason,
+              actualAmount: event.amount,
+              actualCurrency: event.currency ?? payment.currency,
+              paymentRail: event.bankCode ?? payment.bankCode ?? null,
+              gatewayMetadata: body as Prisma.InputJsonValue,
+            },
+          })
+          .catch(() => undefined);
         return { received: true, ignored: 'amount' };
       }
       await this.settleTikur(payment.id, {
@@ -1426,7 +1507,15 @@ export class PaymentsService {
         });
         await tx.subscription.update({
           where: { id: payment.subscriptionId },
-          data: { txReference: proof.reference },
+          data: {
+            txReference: proof.reference,
+            actualAmount: payment.amount,
+            actualCurrency: payment.currency,
+            paymentRail: proof.bankCode ?? payment.bankCode ?? null,
+            gatewayMetadata: proof.raw,
+            pendingReason: null,
+            rejectionReason: null,
+          },
         });
         return false;
       });
@@ -1492,6 +1581,7 @@ export class PaymentsService {
       paymentNumber: typeof number === 'string' ? number : undefined,
       status: String(pick('status', 'event', 'type') ?? ''),
       amount: typeof pick('amount') === 'number' ? (pick('amount') as number) : undefined,
+      currency: (pick('currency', 'currencyCode') as string | undefined) ?? undefined,
       payerName: (pick('payerName', 'payer', 'customerName') as string | undefined) ?? null,
       bankCode: (pick('bankCode', 'bank') as string | undefined) ?? null,
       verificationId: (pick('verificationId', 'verification_id', 'reference') as string | undefined) ?? null,

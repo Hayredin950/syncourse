@@ -59,15 +59,29 @@ export default function PremiumScreen() {
   const { data: plans, isLoading, error, refetch, isRefetching } = useQuery({
     queryKey: ["plans"],
     queryFn: api.plans,
+    // Prices are money. A cached list from an old app session must never be
+    // what the reader decides on, so this screen refetches on every mount and
+    // when it returns to the foreground. The checkout itself is still the
+    // authority: it takes a plan id, never an amount, and re-derives the charge
+    // on the server from the current price book.
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnReconnect: true,
   });
   const pricingQ = useQuery({
     queryKey: ["course-pricing"],
     queryFn: () => api.get<CoursePricing>("/payments/course/pricing"),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnReconnect: true,
   });
   const pricing = pricingQ.data;
 
   const [method, setMethod] = useState<string>("tikur");
   const [selected, setSelected] = useState<string>("");
+  const [tab, setTab] = useState<"plans" | "compare" | "included">("plans");
   const [checkout, setCheckout] = useState<CheckoutResult | null>(null);
   const [paid, setPaid] = useState(false);
 
@@ -84,8 +98,13 @@ export default function PremiumScreen() {
   };
 
   const checkoutMut = useMutation({
-    mutationFn: (planId: string) =>
-      api.post<CheckoutResult>("/payments/tikur/checkout", { planId }),
+    mutationFn: async (planId: string) => {
+      // Pull the live book once more before opening the session. This is a
+      // freshness check, not a trust boundary — the API derives the amount from
+      // the plan id and ignores anything the client thinks it costs.
+      await refetch();
+      return api.post<CheckoutResult>("/payments/tikur/checkout", { planId });
+    },
     onSuccess: (r: CheckoutResult) => {
       setCheckout(r);
       setPaid(false);
@@ -221,6 +240,32 @@ export default function PremiumScreen() {
         </View>
       )}
 
+      {/* One question per tab. The price and the pay button stay on the first
+          screen instead of sitting under a wall of evidence. */}
+      <View style={styles.tabs}>
+        {([
+          ["plans", "Plans", "Prices"],
+          ["compare", "Compare", "Free vs Premium"],
+          ["included", "Included", "Benefits"],
+        ] as const).map(([id, label, hint]) => {
+          const on = tab === id;
+          return (
+            <Press
+              key={id}
+              style={[styles.tab, on && styles.tabOn]}
+              onPress={() => setTab(id)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${label}, ${hint}`}
+            >
+              <Text style={[styles.tabText, on && styles.tabTextOn]}>{label}</Text>
+              <Text style={[styles.tabHint, on && styles.tabHintOn]}>{hint}</Text>
+            </Press>
+          );
+        })}
+      </View>
+
+      {tab === "included" && (
       <View style={styles.benefits}>
         {benefits.map((b) => (
           <View key={b.title} style={styles.benefit}>
@@ -234,7 +279,10 @@ export default function PremiumScreen() {
           </View>
         ))}
       </View>
+      )}
 
+      {tab === "plans" && (
+      <>
       <Text style={styles.heading}>How would you like to pay?</Text>
       <Text style={styles.sub}>
         Every plan runs for a fixed number of days — nothing auto-renews and no card is kept on file.
@@ -335,6 +383,11 @@ export default function PremiumScreen() {
                 {current.durationDays} days of Premium, paid with {methodLabel}. Includes {downloads}{" "}
                 course downloads a month; a course you buy separately keeps {purchaseDays} days.
               </Text>
+              <Text style={styles.finePrint}>
+                The server confirms the exact amount before the checkout opens. If the price changed
+                since this screen loaded, the current amount is what you pay — never a stale lower
+                price from an older app.
+              </Text>
               <Press
                 style={styles.primaryBtn}
                 disabled={checkoutMut.isPending}
@@ -421,6 +474,15 @@ export default function PremiumScreen() {
                 </View>
               </View>
 
+              {checkout.amount != null && current && checkout.amount !== current.priceEtb && (
+                <Note
+                  text={`The live price changed from ${etb(current.priceEtb)} to ${etb(
+                    checkout.amount,
+                  )}. The server charged the current price, not the stale one this screen loaded.`}
+                  style={styles.noteGap}
+                />
+              )}
+
               {!!checkout.methods && Object.keys(checkout.methods).length > 0 && (
                 <View style={styles.rails}>
                   {Object.entries(checkout.methods).map(([key, rail]) => (
@@ -461,6 +523,11 @@ export default function PremiumScreen() {
         </View>
       )}
 
+      </>
+      )}
+
+      {tab === "compare" && (
+      <>
       {/* Table A: the real limits, side by side. Every row is returned by the
           API, so this screen cannot advertise a rule checkout refuses. */}
       <Text style={styles.heading}>Compare Free, one course and Premium</Text>
@@ -573,6 +640,8 @@ export default function PremiumScreen() {
           ))}
         </View>
       )}
+      </>
+      )}
 
       <View style={styles.legal}>
         <Text style={styles.legalText}>By subscribing you agree to our</Text>
@@ -642,6 +711,31 @@ const styles = StyleSheet.create({
   grow: { flex: 1, minWidth: 0 },
   muted: { color: colors.muted, fontSize: 12, lineHeight: 17 },
   benefits: { gap: 12, marginTop: 22 },
+  tabs: {
+    flexDirection: "row",
+    gap: 6,
+    marginTop: 22,
+    padding: 5,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  tab: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  tabOn: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  tabText: { color: colors.muted, fontSize: 12.5, fontWeight: "700" },
+  tabTextOn: { color: colors.text },
+  tabHint: { color: colors.muted, fontSize: 9.5, marginTop: 1 },
+  tabHintOn: { color: colors.accent },
   benefit: { flexDirection: "row", alignItems: "center", gap: 12 },
   benefitIcon: {
     width: 40,

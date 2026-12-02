@@ -12,7 +12,8 @@ import AdminEmpty from "@/components/admin/AdminEmpty";
 import ConfirmButton from "@/components/admin/ConfirmButton";
 import Pagination, { clampPage } from "@/components/admin/Pagination";
 
-type Sort = "updated" | "downloads" | "rating" | "title";
+type Sort = "updated" | "published" | "created" | "downloads" | "rating" | "title";
+type DateField = "created" | "published" | "updated";
 
 export default function AdminCourses() {
   const toast = useAdminToast();
@@ -21,6 +22,9 @@ export default function AdminCourses() {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("live");
   const [sort, setSort] = useState<Sort>("updated");
+  const [dateField, setDateField] = useState<DateField>("created");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(25);
   const [busySlug, setBusySlug] = useState<string | null>(null);
@@ -35,20 +39,34 @@ export default function AdminCourses() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const fromTs = from ? new Date(`${from}T00:00:00`).getTime() : null;
+    const toTs = to ? new Date(`${to}T23:59:59.999`).getTime() : null;
+    const dateOf = (c: AdminCourseRow) =>
+      new Date(
+        dateField === "published" ? c.publishedAt : dateField === "updated" ? c.updatedAt : c.createdAt,
+      ).getTime();
     const rows = courses.filter((c) => {
       if (q && !`${c.title} ${c.lecturer ?? ""} ${c.organization ?? ""}`.toLowerCase().includes(q)) return false;
       if (scope === "live" && c.deleted) return false;
       if (scope === "premium" && !c.isPremium) return false;
       if (scope === "deleted" && !c.deleted) return false;
+      // A date range is inclusive of both days, so "from 1 Dec to 1 Dec"
+      // still returns everything published that day.
+      const ts = dateOf(c);
+      if (fromTs !== null && ts < fromTs) return false;
+      if (toTs !== null && ts > toTs) return false;
       return true;
     });
     const sorted = [...rows];
     if (sort === "downloads") sorted.sort((a, b) => b.downloadCount - a.downloadCount);
     else if (sort === "rating") sorted.sort((a, b) => b.ratingAvg - a.ratingAvg);
     else if (sort === "title") sorted.sort((a, b) => a.title.localeCompare(b.title));
+    else if (sort === "published")
+      sorted.sort((a, b) => +new Date(b.publishedAt) - +new Date(a.publishedAt));
+    else if (sort === "created") sorted.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
     else sorted.sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
     return sorted;
-  }, [courses, query, scope, sort]);
+  }, [courses, query, scope, sort, dateField, from, to]);
 
   const safePage = clampPage(page, filtered.length, perPage);
   const visible = filtered.slice((safePage - 1) * perPage, safePage * perPage);
@@ -71,6 +89,8 @@ export default function AdminCourses() {
   const clearFilters = () => {
     setQuery("");
     setScope("all");
+    setFrom("");
+    setTo("");
     setPage(1);
   };
 
@@ -129,11 +149,58 @@ export default function AdminCourses() {
         </div>
         <select
           className="admin-select"
+          value={dateField}
+          onChange={(e) => {
+            setDateField(e.target.value as DateField);
+            setPage(1);
+          }}
+          aria-label="Date field"
+        >
+          <option value="created">Created date</option>
+          <option value="published">Published date</option>
+          <option value="updated">Updated date</option>
+        </select>
+        <span
+          className="admin-inline"
+          style={{ gap: 6, alignItems: "center" }}
+          role="group"
+          aria-label="Date range"
+        >
+          <input
+            type="date"
+            className="admin-input"
+            style={{ width: 140 }}
+            value={from}
+            max={to || undefined}
+            onChange={(e) => {
+              setFrom(e.target.value);
+              setPage(1);
+            }}
+            aria-label="From date"
+          />
+          <span className="admin-toolbar__count" aria-hidden="true">to</span>
+          <input
+            type="date"
+            className="admin-input"
+            style={{ width: 140 }}
+            value={to}
+            min={from || undefined}
+            onChange={(e) => {
+              setTo(e.target.value);
+              setPage(1);
+            }}
+            aria-label="To date"
+          />
+        </span>
+        <select
+          className="admin-select"
           value={sort}
           onChange={(e) => setSort(e.target.value as Sort)}
           aria-label="Sort courses"
         >
           <option value="updated">Recently updated</option>
+          <option value="published">Recently published</option>
+          <option value="created">Newest created</option>
           <option value="downloads">Most downloads</option>
           <option value="rating">Highest rated</option>
           <option value="title">Title A–Z</option>
@@ -154,7 +221,7 @@ export default function AdminCourses() {
               <th className="admin-table__num">Files</th>
               <th className="admin-table__num">Rating</th>
               <th className="admin-table__num">Downloads</th>
-              <th>Updated</th>
+              <th>Published</th>
               <th />
             </tr>
           </thead>
@@ -222,8 +289,13 @@ export default function AdminCourses() {
                 <td className="admin-table__num" data-label="Downloads">
                   {c.downloadCount.toLocaleString("en-US")}
                 </td>
-                <td className="admin-table__quiet" data-role="wide" data-label="Updated">
-                  {formatDate(c.updatedAt)}
+                <td className="admin-table__quiet" data-role="wide" data-label="Published">
+                  {formatDate(c.publishedAt)}
+                  {c.updatedAt !== c.publishedAt && (
+                    <span className="admin-cell-sub" style={{ display: "block" }}>
+                      edited {formatDate(c.updatedAt)}
+                    </span>
+                  )}
                 </td>
                 <td className="admin-table__actions">
                   <Link

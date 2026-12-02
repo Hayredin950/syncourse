@@ -16,7 +16,7 @@ import { Press } from "../../../components/Press";
 import { Sheet } from "../../../components/Sheet";
 import { SkCourse } from "../../../components/Skeleton";
 import { colors, radius } from "../../../lib/tokens";
-import { formatDurationSec, isOpaqueFileName, mediaTitle, plural, type Category, type CourseDetail, type CourseProgress, type CourseSummary, type Review, type TelegramFile } from "../../../lib/types";
+import { formatDurationSec, isOpaqueFileName, mediaTitle, plural, type ArchiveManifest, type Category, type CourseDetail, type CourseProgress, type CourseSummary, type Review, type TelegramFile } from "../../../lib/types";
 import { Stars, StarPicker, StarRow } from "../../../components/StarRating";
 
 const BOT_USERNAME = "syncourse_bot";
@@ -54,6 +54,67 @@ function groupTelegramFiles(files: TelegramFile[]) {
     g.sizeMb += f.fileSizeMb ?? 0;
   }
   return groups;
+}
+
+/** Bytes in the same short form the file rows use, without pulling in a table. */
+function archiveSize(bytes: number) {
+  if (!(bytes > 0)) return "0 KB";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/**
+ * The ZIP's table of contents, collapsed by default.
+ *
+ * Locked readers keep this: it answers "what am I buying?" with names, kinds
+ * and sizes, while the server still withholds the delivery id. It is also the
+ * one place a multi-hundred-MB download is explained before it starts.
+ */
+function ArchivePreview({ manifest }: { manifest: ArchiveManifest }) {
+  const [open, setOpen] = useState(false);
+  const kinds = manifest.kinds
+    .slice(0, 3)
+    .map((k) => `${k.count} ${k.label}`)
+    .join(" · ");
+  return (
+    <View style={styles.archive}>
+      <Press
+        style={styles.archiveToggle}
+        onPress={() => setOpen((v) => !v)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel="What is inside this archive"
+      >
+        <Ionicons name="archive-outline" size={13} color={colors.dim} />
+        <Text style={styles.archiveSummary} numberOfLines={1}>
+          <Text style={styles.archiveStrong}>What&apos;s inside</Text> — {plural(manifest.entryCount, "file")} ·{" "}
+          {archiveSize(manifest.totalBytes)}
+          {kinds ? ` · ${kinds}` : ""}
+        </Text>
+        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={13} color={colors.dim} />
+      </Press>
+      {open && (
+        <View style={styles.archiveList}>
+          {manifest.entries.map((entry, i) => (
+            <View style={styles.archiveRow} key={`${entry.name}-${i}`}>
+              <Text style={styles.archiveName} numberOfLines={2}>
+                {entry.name}
+              </Text>
+              <Text style={styles.archiveMeta}>
+                {entry.kind} · {archiveSize(entry.size)}
+              </Text>
+            </View>
+          ))}
+          {manifest.truncated && (
+            <Text style={styles.archiveMore}>
+              Showing the first {manifest.entries.length} of {manifest.entryCount} entries.
+            </Text>
+          )}
+        </View>
+      )}
+    </View>
+  );
 }
 
 export default function CourseDetailScreen() {
@@ -1199,31 +1260,37 @@ export default function CourseDetailScreen() {
                   )}
                 </View>
                 {m.files.map((file) => (
-                  <View key={file.id} style={styles.lessonDownload}>
-                    <Text style={styles.filePartNum}>{String(file.partIndex).padStart(2, "0")}</Text>
-                    <View style={styles.rowText}>
-                      <Text style={styles.fileName} numberOfLines={2}>
-                        {mediaTitle(file, `Part ${file.partIndex}`)}
-                      </Text>
-                      <Text style={styles.fileMeta}>
-                        {file.fileSizeMb ? `${file.fileSizeMb} MB` : "Telegram attachment"}
-                      </Text>
+                  // `file.id` is null for a locked reader, so it cannot be the
+                  // key: every part would share the same key and React would
+                  // reconcile the wrong row. The module + part number is stable.
+                  <View key={`${m.key}-${file.partIndex}`}>
+                    <View style={styles.lessonDownload}>
+                      <Text style={styles.filePartNum}>{String(file.partIndex).padStart(2, "0")}</Text>
+                      <View style={styles.rowText}>
+                        <Text style={styles.fileName} numberOfLines={2}>
+                          {mediaTitle(file, `Part ${file.partIndex}`)}
+                        </Text>
+                        <Text style={styles.fileMeta}>
+                          {file.fileSizeMb ? `${file.fileSizeMb} MB` : "Telegram attachment"}
+                        </Text>
+                      </View>
+                      {!downloadLocked && file.id && (
+                        <Press
+                          style={styles.bulkBtn}
+                          haptic
+                          accessibilityLabel={`Download part ${file.partIndex}`}
+                          onPress={() => {
+                            // One part per button: the bot delivers this attachment alone,
+                            // so nobody pulls 300 MB to re-fetch the one part that failed.
+                            Linking.openURL(botLink(`dlf_${file.id}`));
+                          }}
+                        >
+                          <Ionicons name="download" size={12} color={colors.onAccent} />
+                          <Text style={styles.bulkBtnLabel}>Part {file.partIndex}</Text>
+                        </Press>
+                      )}
                     </View>
-                    {!downloadLocked && file.id && (
-                      <Press
-                        style={styles.bulkBtn}
-                        haptic
-                        accessibilityLabel={`Download part ${file.partIndex}`}
-                        onPress={() => {
-                          // One part per button: the bot delivers this attachment alone,
-                          // so nobody pulls 300 MB to re-fetch the one part that failed.
-                          Linking.openURL(botLink(`dlf_${file.id}`));
-                        }}
-                      >
-                        <Ionicons name="download" size={12} color={colors.onAccent} />
-                        <Text style={styles.bulkBtnLabel}>Part {file.partIndex}</Text>
-                      </Press>
-                    )}
+                    {file.manifest && <ArchivePreview manifest={file.manifest} />}
                   </View>
                 ))}
               </View>
@@ -2039,6 +2106,17 @@ const styles = StyleSheet.create({
   fileModuleTitle: { color: colors.text, fontSize: 13, fontWeight: "700" },
   fileModuleMeta: { color: colors.dim, fontSize: 11, marginTop: 2 },
   filePartNum: { color: colors.dim, fontSize: 11, fontWeight: "800", letterSpacing: 1 },
+  // Collapsed ZIP contents under a part. The names are promotion; the delivery
+  // id stays on the server, so this is safe to show to a locked reader.
+  archive: { marginTop: 4, marginLeft: 2 },
+  archiveToggle: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
+  archiveSummary: { flex: 1, minWidth: 0, color: colors.dim, fontSize: 11 },
+  archiveStrong: { color: colors.accent, fontWeight: "700" },
+  archiveList: { paddingLeft: 21, paddingBottom: 4 },
+  archiveRow: { flexDirection: "row", alignItems: "baseline", gap: 8, paddingVertical: 2 },
+  archiveName: { flex: 1, minWidth: 0, color: colors.body, fontSize: 11, lineHeight: 16 },
+  archiveMeta: { color: colors.dim, fontSize: 10 },
+  archiveMore: { color: colors.dim, fontSize: 10, marginTop: 4 },
   ghostBtn: {
     alignItems: "center",
     justifyContent: "center",

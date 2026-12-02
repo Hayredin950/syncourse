@@ -178,17 +178,16 @@ model Course {
   sourceUrl       String? // where the course content lives (e.g. t.me/…/id) — set by feed ingestion
   /// Public-channel post for this course. Stored so a later edit updates the
   /// same post instead of posting a duplicate; kind is photo|text because the
-  /// Bot API uses different edit methods for each. The channel copy is deleted
-  /// after a few days; the group copy below is the permanent archive.
+  /// Bot API uses different edit methods for each. Announcements stay in the
+  /// channel indefinitely; only a soft-deleted course is removed.
   channelMessageId BigInt?
   channelPostKind  String?
   channelPostHash  String?
   channelPostedAt  DateTime?
-  /// Set once when the course is first announced. It survives channel expiry so
-  /// a maintenance run never re-posts an old course and bumps the channel.
+  /// Set once when the course is first announced. It survives edits and
+  /// soft-deletes, so a maintenance run never re-posts an old course.
   channelAnnouncedAt DateTime?
-  /// Community-group mirror. It is never expired, so a course stays findable
-  /// in the group after its channel announcement is removed.
+  /// Community-group mirror of the same card, kept for discussion and search.
   groupMessageId  BigInt?
   groupPostKind   String?
   groupPostHash   String?
@@ -836,6 +835,24 @@ model Subscription {
   currency      String             @default("ETB")
   status        String             @default("pending") // pending | approved | rejected | expired
   txReference   String?
+  /// Why a person or the gateway rejected this payment. Written whenever a
+  /// pending row closes without granting Premium, so the queue is explainable
+  /// long after the gateway response is gone.
+  rejectionReason String?
+  /// Why the payment is waiting for a human instead of settling automatically.
+  pendingReason   String?
+  /// What the bank/gateway says actually arrived. Kept separate from `amount`
+  /// (the price charged) because a partial transfer must be reviewable, not
+  /// silently rounded into a full pass.
+  actualAmount    Float?
+  actualCurrency  String?
+  /// telebirr | cbe | mpesa | bank | … as reported by the gateway.
+  paymentRail     String?
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  /// The gateway's own status/receipt payload, for a reviewer who needs the
+  /// source record rather than our summary of it.
+  gatewayMetadata Json?
   periodStart   DateTime?
   periodEnd     DateTime?
   createdAt     DateTime           @default(now())
