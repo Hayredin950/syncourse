@@ -19,7 +19,8 @@ export class PipelineService {
   private readonly logger = new Logger(PipelineService.name);
   /** Debounce bursts (a draft with 30 files calls this 30 times). */
   private lastKick = 0;
-  private lastLarge = 0;
+  /** Per shard: a bot dispatch must not suppress a user-shard one. */
+  private lastLarge: Record<'bot' | 'user', number> = { bot: 0, user: 0 };
   /** Warn once per instance, not on every upload, so the logs stay useful. */
   private warnedNoToken = false;
 
@@ -87,8 +88,8 @@ export class PipelineService {
       return false;
     }
     const now = Date.now();
-    if (now - this.lastLarge < 5 * 60_000) return true;
-    this.lastLarge = now;
+    if (now - this.lastLarge[shard] < 5 * 60_000) return true;
+    this.lastLarge[shard] = now;
     const repo = (process.env.GITHUB_REPO ?? 'Hayredin950/syncourse').trim();
     // A run already holds (or is waiting for) the single MTProto slot. Queueing
     // another one would only pin a session and delay the one that is working.
