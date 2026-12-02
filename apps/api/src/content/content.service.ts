@@ -4,6 +4,7 @@ import { signMediaUrl, fileNameFromUrl } from '../common/signed-url.util';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
 import { NotificationsService } from '../notifications/notifications.service';
 import { FeatureService } from '../features/features.service';
+import { AccessService } from '../payments/access.service';
 
 @Injectable()
 export class ContentService {
@@ -11,6 +12,7 @@ export class ContentService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly feature: FeatureService,
+    private readonly access: AccessService,
   ) {}
 
   /**
@@ -78,11 +80,19 @@ export class ContentService {
     // This endpoint is public, so without this check the raw storage URLs in
     // `attachments` / `notes` bypassed the signed-URL entitlement entirely.
     const premiumActive = await this.isPremium(userId);
+    // A purchased course or a live subscription grant unlocks the notes and
+    // attachments even when the reader has no plan. The cap only limits new
+    // downloads, not a course that is already in their library.
+    const entitlement =
+      lesson.course.isPremium && userId
+        ? await this.access.entitlement(userId, lesson.course)
+        : null;
+    const courseUnlocked = premiumActive || Boolean(entitlement?.owned) || Boolean(entitlement?.canDownload);
     // Early access: a course published inside its seven-day window is Premium
     // first, previews included, so the head start is real rather than cosmetic.
     const early = isEarlyAccess(lesson.course.publishedAt);
     const locked =
-      !premiumActive && (early || (lesson.course.isPremium && !lesson.isPreview));
+      !courseUnlocked && (early || (lesson.course.isPremium && !lesson.isPreview));
     const secret = process.env.JWT_SECRET || 'dev-only-secret-change-me';
     const sign = (url: string | null) => (url ? signMediaUrl(url, secret).url : null);
 
@@ -166,8 +176,13 @@ export class ContentService {
       }
     } else if (!lesson.isPreview) {
       if (!userId) throw new ForbiddenException('Sign in to watch this lesson');
-      if (lesson.course.isPremium && !(await this.isPremium(userId))) {
-        throw new ForbiddenException('This course requires Premium');
+      if (lesson.course.isPremium) {
+        const ent = await this.access.entitlement(userId, lesson.course);
+        // Streaming is not a "course download": a subscriber who has used the
+        // monthly allowance can still watch a course they already opened.
+        if (!ent.premiumActive && !ent.canDownload) {
+          throw new ForbiddenException('This course requires Premium or a course purchase');
+        }
       }
     }
 
@@ -198,8 +213,17 @@ export class ContentService {
       }
     } else if (!lesson.isPreview) {
       if (!userId) throw new ForbiddenException('Sign in to download this file');
-      if (lesson.course.isPremium && !(await this.isPremium(userId))) {
-        throw new ForbiddenException('This course requires Premium');
+      if (lesson.course.isPremium) {
+        // Issuing the signed URL is the delivery point for a web download, so
+        // this is where a subscription allowance is stamped.
+        const ent = await this.access.entitlement(userId, lesson.course, { consume: true });
+        if (!ent.canDownload) {
+          throw new ForbiddenException(
+            ent.reason === 'quota'
+              ? 'You have used both included course downloads this month. Buy an extra download for this course for 99 ETB from the course page, or wait for next month.'
+              : 'This course requires Premium or a course purchase',
+          );
+        }
       }
     }
 
@@ -238,8 +262,9 @@ export class ContentService {
 
   /** Preview lessons are open; the rest need sign-in, and premium courses a plan. */
   private async assertCanDownload(
-    lesson: { isPreview: boolean; course: { isPremium: boolean; publishedAt: Date } },
+    lesson: { isPreview: boolean; courseId: string; course: { isPremium: boolean; publishedAt: Date } },
     userId: string | undefined,
+    consume = true,
   ): Promise<void> {
     const early = isEarlyAccess(lesson.course.publishedAt);
     if (early) {
@@ -252,7 +277,18 @@ export class ContentService {
     if (lesson.isPreview) return;
     if (!userId) throw new ForbiddenException('Sign in to download this lesson');
     if (lesson.course.isPremium) {
-      if (!(await this.isPremium(userId))) throw new ForbiddenException('This course requires Premium');
+      const ent = await this.access.entitlement(
+        userId,
+        { id: lesson.courseId, isPremium: lesson.course.isPremium },
+        { consume },
+      );
+      if (!ent.canDownload) {
+        throw new ForbiddenException(
+          ent.reason === 'quota'
+            ? 'You have used both included course downloads this month. Buy an extra download for this course for 99 ETB from the course page, or wait for next month.'
+            : 'This course requires Premium or a course purchase',
+        );
+      }
     }
   }
 
@@ -309,9 +345,6 @@ export class ContentService {
     if (!user) throw new NotFoundException('User not found');
     const premiumActive =
       user.planType === 'premium' && (!user.planExpiresAt || user.planExpiresAt > new Date());
-    if (!premiumActive) {
-      throw new ForbiddenException('The offline library is a Premium feature');
-    }
 
     const course = await this.prisma.course.findUnique({
       where: { slug },
@@ -329,6 +362,15 @@ export class ContentService {
     });
     if (!course || course.deletedAt) throw new NotFoundException('Course not found');
     await this.assertCourseVisible(course.id, userId);
+
+    // A purchased course is in the reader's library even without a plan, so it
+    // keeps its offline download. Everything else needs the active plan.
+    const entitlement = course.isPremium
+      ? await this.access.entitlement(userId, course)
+      : null;
+    if (!premiumActive && !entitlement?.canDownload) {
+      throw new ForbiddenException('The offline library is a Premium feature');
+    }
 
     // Archive courses are delivered as Telegram files. There is no app-hosted
     // media to save, and silently returning an empty manifest made the download

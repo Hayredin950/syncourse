@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { earlyAccessUntil, isEarlyAccess } from '../common/early-access';
 import { pdfText } from '../common/pdf-text';
 import { HAS_BYTES_WHERE } from '../common/file-rules';
+import { AccessService } from '../payments/access.service';
 
 const APP_URL = () => (process.env.PUBLIC_APP_URL || 'https://syncourse.pages.dev').replace(/\/+$/, '');
 
@@ -18,7 +19,10 @@ function newSerial(): string {
 
 @Injectable()
 export class ProgressService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: AccessService,
+  ) {}
 
   private async isPremium(userId?: string): Promise<boolean> {
     if (!userId) return false;
@@ -27,6 +31,22 @@ export class ProgressService {
       select: { planType: true, planExpiresAt: true },
     });
     return !!user && user.planType === 'premium' && (!user.planExpiresAt || user.planExpiresAt > new Date());
+  }
+
+  /**
+   * A purchased course is unlocked even without a plan, and a subscription
+   * grant counts as unlocked for the course it covers. Early access still needs
+   * either a plan or a grant for that course.
+   */
+  private async courseUnlocked(
+    userId: string | undefined,
+    course: { id: string; isPremium: boolean },
+  ): Promise<boolean> {
+    if (!course.isPremium) return true;
+    if (await this.isPremium(userId)) return true;
+    if (!userId) return false;
+    const ent = await this.access.entitlement(userId, course).catch(() => null);
+    return Boolean(ent?.canDownload);
   }
 
   /**
@@ -72,7 +92,7 @@ export class ProgressService {
       if (!lesson) throw new NotFoundException('That lesson is not part of this course.');
 
       const early = isEarlyAccess(course.publishedAt);
-      if ((early || (course.isPremium && !lesson.isPreview)) && !(await this.isPremium(userId))) {
+      if ((early || (course.isPremium && !lesson.isPreview)) && !(await this.courseUnlocked(userId, course))) {
         throw new ForbiddenException(
           early
             ? 'This lesson opens to everyone soon — Premium members have it first'
@@ -105,7 +125,7 @@ export class ProgressService {
             'Download this course first — progress starts once the files are in your library.',
           );
         }
-        if (course.isPremium && !(await this.isPremium(userId))) {
+        if (course.isPremium && !(await this.courseUnlocked(userId, course))) {
           throw new ForbiddenException('This course is part of Premium');
         }
         await this.prisma.courseFileProgress.upsert({

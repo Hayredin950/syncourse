@@ -60,6 +60,7 @@ import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  ArchiveManifest,
   GuardFinding,
   GuardReport,
   InspectKind,
@@ -1258,7 +1259,7 @@ async function record(
   status: GuardStatus,
   findings: GuardFinding[],
   ref?: StoredRef | null,
-  opts: { reviewNeeded?: boolean } = {},
+  opts: { reviewNeeded?: boolean; manifest?: ArchiveManifest | null } = {},
 ): Promise<void> {
   const reviewNeeded = opts.reviewNeeded === true;
   await prisma.telegramCourseLink.update({
@@ -1271,6 +1272,9 @@ async function record(
       ...(reviewNeeded ? {} : { reviewAlertedAt: null }),
       scanRemoveEntries: null,
       scanReviewAction: null,
+      ...(opts.manifest
+        ? { manifestJson: JSON.stringify(opts.manifest), manifestAt: new Date() }
+        : {}),
       ...(ref
         ? {
             vaultChatId: BigInt(ref.chatId),
@@ -1288,7 +1292,7 @@ async function recordMedia(
   status: GuardStatus,
   findings: GuardFinding[],
   ref?: StoredRef | null,
-  opts: { reviewNeeded?: boolean } = {},
+  opts: { reviewNeeded?: boolean; manifest?: ArchiveManifest | null } = {},
 ): Promise<void> {
   const reviewNeeded = opts.reviewNeeded === true;
   await prisma.resourceMedia.update({
@@ -1301,6 +1305,9 @@ async function recordMedia(
       ...(reviewNeeded ? {} : { reviewAlertedAt: null }),
       scanRemoveEntries: null,
       scanReviewAction: null,
+      ...(opts.manifest
+        ? { manifestJson: JSON.stringify(opts.manifest), manifestAt: new Date() }
+        : {}),
       ...(ref
         ? {
             vaultChatId: BigInt(ref.chatId),
@@ -1496,6 +1503,8 @@ async function scanDownloaded(
   report: GuardReport;
   cleanedPath: string | null;
   residual: GuardFinding[];
+  /** Manifest of the deliverable copy (cleaned when present, else original). */
+  manifest?: ArchiveManifest;
 }> {
   if (kind !== 'zip') {
     if (sizeMb > args.inMemoryMb) {
@@ -1535,8 +1544,13 @@ async function scanDownloaded(
     const cleanedPath = `${path}.clean`;
     await writeFile(cleanedPath, cleaned);
     // Only findings that survive the strip belong in the review list.
-    const residual = analyzeContent(name, cleaned, { allowed: allowed() }).findings;
-    return { report, cleanedPath, residual };
+    const cleanedReport = analyzeContent(name, cleaned, { allowed: allowed() });
+    return {
+      report,
+      cleanedPath,
+      residual: cleanedReport.findings,
+      manifest: cleanedReport.manifest,
+    };
   }
 
   const report = await scanZipPath(path, { allowed: allowed() });
@@ -1546,8 +1560,13 @@ async function scanDownloaded(
   }
   const stripped = await stripZipPath(path, removable);
   if (!stripped) return { report, cleanedPath: null, residual: report.findings };
-  const residual = (await scanZipPath(path, { allowed: allowed() })).findings;
-  return { report, cleanedPath: path, residual };
+  const cleanedReport = await scanZipPath(path, { allowed: allowed() });
+  return {
+    report,
+    cleanedPath: path,
+    residual: cleanedReport.findings,
+    manifest: cleanedReport.manifest,
+  };
 }
 
 /**
@@ -1567,6 +1586,7 @@ async function uploadSplitPack(
   base: LinkRow,
   residual: GuardFinding[],
   partMb: number,
+  manifest?: ArchiveManifest,
 ): Promise<number | null> {
   const work = join(tmpdir(), `syncourse-resplit-${base.id}-${Date.now()}`);
   await mkdir(work, { recursive: true });
@@ -1631,6 +1651,9 @@ async function uploadSplitPack(
           reviewAlertedAt: null,
           scanRemoveEntries: null,
           scanReviewAction: null,
+          ...(manifest
+            ? { manifestJson: JSON.stringify(manifest), manifestAt: new Date() }
+            : {}),
           // Keep the original position instead of restarting at 1.
           partIndex: base.partIndex + index,
         };
@@ -1748,7 +1771,7 @@ async function processLink(
       console.log(`– ${label}: unrecognised container`);
       return 'unsupported';
     }
-    const { report, cleanedPath, residual } = await scanDownloaded(
+    const { report, cleanedPath, residual, manifest } = await scanDownloaded(
       dest,
       name,
       sizeMb,
@@ -1780,6 +1803,7 @@ async function processLink(
             link,
             report.findings,
             args.partMb,
+            report.manifest,
           );
           if (parts) {
             console.log(`✓ ${label}: clean copy moved to vault as ${parts} part(s)`);
@@ -1791,7 +1815,7 @@ async function processLink(
         }
         const ref = await uploadCleaned(sink, vault, dest, name);
         if (ref) {
-          await record(link.id, 'clean', [], ref);
+          await record(link.id, 'clean', [], ref, { manifest: report.manifest });
           await dropOldVaultCopy(client, link);
           console.log(`✓ ${label}: clean copy moved to vault`);
           return 'clean';
@@ -1800,7 +1824,7 @@ async function processLink(
         console.warn(`  clean copy could not be uploaded; queued to retry`);
         return 'failed';
       }
-      await record(link.id, 'clean', []);
+      await record(link.id, 'clean', [], undefined, { manifest: report.manifest });
       return 'clean';
     }
 
@@ -1818,6 +1842,7 @@ async function processLink(
           link,
           residual,
           args.partMb,
+          manifest,
         );
         if (parts) {
           console.log(
@@ -1837,6 +1862,7 @@ async function processLink(
       if (ref) {
         await record(link.id, 'cleaned', residual, ref, {
           reviewNeeded: residual.length > 0,
+          manifest,
         });
         if (residual.length) await notifyReview(link, 'cleaned', residual, vault);
         // The row now points at the cleaned message; the earlier vault copy is
@@ -1855,7 +1881,10 @@ async function processLink(
       return 'failed';
     }
 
-    await record(link.id, 'flagged', residual, undefined, { reviewNeeded: true });
+    await record(link.id, 'flagged', residual, undefined, {
+      reviewNeeded: true,
+      manifest,
+    });
     await notifyReview(link, 'flagged', residual, vault);
     console.log(`! ${label}: flagged`);
     return 'flagged';
@@ -1999,7 +2028,7 @@ async function processMedia(
       console.log(`– ${label}: unrecognised container`);
       return 'unsupported';
     }
-    const { report, cleanedPath, residual } = await scanDownloaded(
+    const { report, cleanedPath, residual, manifest } = await scanDownloaded(
       dest,
       name,
       sizeMb,
@@ -2014,7 +2043,7 @@ async function processMedia(
     );
 
     if (report.status === 'clean') {
-      await recordMedia(media.id, 'clean', []);
+      await recordMedia(media.id, 'clean', [], undefined, { manifest: report.manifest });
       return 'clean';
     }
 
@@ -2031,6 +2060,7 @@ async function processMedia(
       if (ref) {
         await recordMedia(media.id, 'cleaned', residual, ref, {
           reviewNeeded: residual.length > 0,
+          manifest,
         });
         if (residual.length) await notifyMediaReview(media, 'cleaned', residual, vault);
         console.log(
@@ -2054,7 +2084,10 @@ async function processMedia(
       return 'failed';
     }
 
-    await recordMedia(media.id, 'flagged', residual, undefined, { reviewNeeded: true });
+    await recordMedia(media.id, 'flagged', residual, undefined, {
+      reviewNeeded: true,
+      manifest,
+    });
     await notifyMediaReview(media, 'flagged', residual, vault);
     console.log(`! ${label}: flagged`);
     return 'flagged';
@@ -2230,10 +2263,13 @@ async function joinSplitZip(args: Args): Promise<void> {
     // for the review list; they never block delivery, because a clean-looking
     // pack with an embedded ad is still better than an unjoinable one.
     let residual = report.findings;
+    let manifest = report.manifest;
     if (report.removable.length) {
       const stripped = await stripZipPath(joined, report.removable);
       if (!stripped) throw new Error('could not remove the ad entries');
-      residual = (await scanZipPath(joined, { allowed: allowed() })).findings;
+      const residualReport = await scanZipPath(joined, { allowed: allowed() });
+      residual = residualReport.findings;
+      manifest = residualReport.manifest;
       console.log(`  cleaned; ${residual.length} residual finding(s)`);
     } else if (report.findings.length) {
       console.log('  no removable entries; delivering as-is for manual review');
@@ -2308,6 +2344,9 @@ async function joinSplitZip(args: Args): Promise<void> {
           reviewAlertedAt: null,
           scanRemoveEntries: null,
           scanReviewAction: null,
+          ...(manifest
+            ? { manifestJson: JSON.stringify(manifest), manifestAt: new Date() }
+            : {}),
           partIndex: index + 1,
         };
         if (index < ordered.length) {

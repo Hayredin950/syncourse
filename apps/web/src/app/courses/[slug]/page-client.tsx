@@ -94,6 +94,22 @@ interface CourseProgress {
   lessons: { id: string; title: string; completed: boolean }[];
 }
 
+interface CourseAccessInfo {
+  price: {
+    tier: "small" | "normal" | "big";
+    priceEtb: number;
+    extraDownloadEtb: number;
+    phase: string;
+  };
+  access: {
+    canDownload: boolean;
+    reason: "free" | "owned" | "subscription" | "legacy" | "locked" | "quota";
+    owned: boolean;
+    premiumActive: boolean;
+    quota: { used: number; limit: number; remaining: number } | null;
+  };
+}
+
 export default function CoursePage() {
   const { slug } = useParams<{ slug: string }>();
   return <CourseDetailView slug={slug ?? ""} />;
@@ -129,6 +145,9 @@ export function CourseDetailView({ slug }: { slug: string }) {
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  /** Live per-course price and this reader's entitlement. */
+  const [access, setAccess] = useState<CourseAccessInfo | null>(null);
+  const [buying, setBuying] = useState<"course" | "extra_download" | null>(null);
   /** Real lesson completion; certificates come from the same endpoint. */
   const [progress, setProgress] = useState<CourseProgress | null>(null);
   const [issuing, setIssuing] = useState(false);
@@ -173,6 +192,64 @@ export function CourseDetailView({ slug }: { slug: string }) {
       document.removeEventListener("visibilitychange", onFocus);
     };
   }, [slug]);
+
+  // The real price and this reader's access. Public, so a signed-out visitor
+  // sees the price before being asked to sign in; signing in re-runs the same
+  // request and only changes the access half, never the price.
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      get<CourseAccessInfo>(`/payments/course/${encodeURIComponent(slug)}/access`)
+        .then((r) => {
+          if (alive) setAccess(r);
+        })
+        .catch(() => undefined);
+    load();
+    // Checkout opens in another tab; when the reader comes back the bank may
+    // already have confirmed, so refresh the entitlement without a reload.
+    const onFocus = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [slug, token]);
+
+  const buyCourse = async (kind: "course" | "extra_download") => {
+    if (!token) {
+      router.push(`/auth?next=${encodeURIComponent(`/courses/${slug}`)}`);
+      return;
+    }
+    // Open the tab on the click itself: browsers block a popup created after an
+    // await, which would make checkout silently do nothing.
+    const tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
+    setBuying(kind);
+    try {
+      const r = await post<{ checkoutUrl?: string }>(
+        `/payments/course/${encodeURIComponent(slug)}/checkout`,
+        { kind },
+      );
+      if (r.checkoutUrl) {
+        if (tab) tab.location.href = r.checkoutUrl;
+        else window.location.href = r.checkoutUrl;
+      } else {
+        tab?.close();
+      }
+      setToast(
+        "Finish the transfer on the secure page, then come back here. Access unlocks when the bank confirms — nothing is charged twice.",
+      );
+    } catch (e) {
+      tab?.close();
+      setToast(e instanceof Error ? e.message : "Could not start the checkout");
+    } finally {
+      setBuying(null);
+    }
+  };
 
   const toggleUnit = async (unitId: string, done: boolean) => {
     if (!token) {
@@ -504,7 +581,9 @@ export function CourseDetailView({ slug }: { slug: string }) {
   // A Premium pack must be locked everywhere, not only on the hero button: the
   // course-files section and the download sheet used to expose the same bot
   // links to every reader, so the server gate was the only thing stopping them.
-  const downloadLocked = course.isPremium && !isPremium;
+  const downloadLocked = course.isPremium && !isPremium && !access?.access.canDownload;
+  const extraDownloadEtb = access?.price.extraDownloadEtb ?? 99;
+  const coursePriceEtb = access?.price.priceEtb;
   const progressWord = progress?.unitLabel === "module" ? "modules" : "lessons";
   const progressOne = progress?.unitLabel === "module" ? "module" : "lesson";
   // Every teacher credited, falling back to the single-lecturer field so the page
@@ -565,10 +644,20 @@ export function CourseDetailView({ slug }: { slug: string }) {
                   whenever there are no lessons to open on the site. A Premium
                   pack shows its badge but sends a free reader to the upgrade
                   page instead of a download that the server will refuse. */}
-              {course.isPremium && !isPremium ? (
-                <Link href="/premium" className={firstLesson ? "hero-dl" : "hero-cta"}>
-                  <ZapInline /> Unlock with Premium
-                </Link>
+              {course.isPremium && downloadLocked ? (
+                access?.access.reason === "quota" ? (
+                  <button
+                    onClick={() => void buyCourse("extra_download")}
+                    className={firstLesson ? "hero-dl" : "hero-cta"}
+                    disabled={buying !== null}
+                  >
+                    <ZapInline /> Extra download · {extraDownloadEtb} ETB
+                  </button>
+                ) : (
+                  <Link href="/premium" className={firstLesson ? "hero-dl" : "hero-cta"}>
+                    <ZapInline /> Unlock with Premium
+                  </Link>
+                )
               ) : (
                 <button onClick={() => setDownloadOpen(true)} className={firstLesson ? "hero-dl" : "hero-cta"}>
                   <Download size={18} /> Download
@@ -632,6 +721,62 @@ export function CourseDetailView({ slug }: { slug: string }) {
 
       <div className="detail-columns">
         <div>
+          {/* A premium course shows its real price and the exact next step.
+              The subscription cap is explained here rather than promised and
+              then refused at download time. */}
+          {course.isPremium && access && !access.access.canDownload && (
+            <div className="dark-panel dark-panel--pad" style={{ marginBottom: 18 }}>
+              {access.access.reason === "quota" ? (
+                <>
+                  <strong style={{ display: "block", fontSize: 14 }}>
+                    Both included downloads are used this month
+                  </strong>
+                  <p className="muted" style={{ margin: "4px 0 12px", fontSize: 12.5, lineHeight: 1.55 }}>
+                    A subscription includes {access.access.quota?.limit ?? 2} course downloads every
+                    30 days. Buy one extra download for this course for {extraDownloadEtb} ETB — it
+                    stays open until your pass ends — or wait for the allowance to reset.
+                  </p>
+                  <button
+                    className="btn primary"
+                    onClick={() => void buyCourse("extra_download")}
+                    disabled={buying !== null}
+                  >
+                    {buying === "extra_download"
+                      ? "Opening checkout…"
+                      : `Extra download · ${extraDownloadEtb} ETB`}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <strong style={{ display: "block", fontSize: 14 }}>
+                    {coursePriceEtb != null
+                      ? `Get this course · ${coursePriceEtb} ETB`
+                      : "Get this course"}
+                  </strong>
+                  <p className="muted" style={{ margin: "4px 0 12px", fontSize: 12.5, lineHeight: 1.55 }}>
+                    One payment unlocks this course for 180 days and keeps it even if a subscription
+                    later ends. Or{" "}
+                    <Link href="/premium" style={{ textDecoration: "underline" }}>
+                      subscribe
+                    </Link>{" "}
+                    for two course downloads a month plus every other premium course.
+                  </p>
+                  <button
+                    className="btn primary"
+                    onClick={() => void buyCourse("course")}
+                    disabled={buying !== null || coursePriceEtb == null}
+                  >
+                    {buying === "course"
+                      ? "Opening checkout…"
+                      : coursePriceEtb != null
+                        ? `Buy this course · ${coursePriceEtb} ETB`
+                        : "Checkout unavailable"}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           {/* info table */}
           <div className="info-table">
             {course.prerequisites && (

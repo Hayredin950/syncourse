@@ -5,7 +5,7 @@ import { useToast } from "@/lib/useToast";
 import type React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Award, Check, Gift, MessageCircle, ShieldCheck, Sparkles, WifiOff, Zap } from "lucide-react";
+import { ArrowRight, Award, Check, Download, Gift, MessageCircle, ShieldCheck, Sparkles, WifiOff, Zap } from "lucide-react";
 import { get, post } from "@/lib/api";
 import type { HomeData, Plan } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
@@ -49,6 +49,15 @@ interface PlanStatus {
   quotes: PlanQuote[];
 }
 
+interface CoursePricing {
+  phase: "founding" | "standard";
+  extraDownloadEtb: number;
+  subscriptionDownloadsPerMonth: number;
+  purchaseAccessDays: number;
+  cheapestPlanEtb: number | null;
+  bands: { small: number; normal: number; big: number };
+}
+
 /**
  * One rail, one flow.
  *
@@ -89,6 +98,7 @@ export default function PremiumPage() {
   const [gift, setGift] = useState("");
   const [redeeming, setRedeeming] = useState(false);
   const [status, setStatus] = useState<PlanStatus | null>(null);
+  const [coursePricing, setCoursePricing] = useState<CoursePricing | null>(null);
 
   const loadStatus = useCallback(() => {
     get<PlanStatus>("/payments/plan-status")
@@ -114,6 +124,9 @@ export default function PremiumPage() {
     if (!token) return;
     loadPlans();
     loadStatus();
+    get<CoursePricing>("/payments/course/pricing")
+      .then(setCoursePricing)
+      .catch(() => undefined);
     // The catalogue strip further down is decoration; its absence costs nothing.
     get<HomeData>("/home").then(setHome).catch(() => undefined);
   }, [loadPlans, loadStatus, token]);
@@ -150,6 +163,15 @@ export default function PremiumPage() {
   }, [tikur]);
 
   const current = plans.find((p) => p.id === selected) ?? plans[0];
+  // Real values from the API; the fallbacks match the shipped founding book so
+  // the first paint never shows a different cap or price than checkout charges.
+  const extraDownload = coursePricing?.extraDownloadEtb ?? 99;
+  const monthlyDownloads = coursePricing?.subscriptionDownloadsPerMonth ?? 2;
+  const purchaseDays = coursePricing?.purchaseAccessDays ?? 180;
+  const bands = coursePricing?.bands ?? { small: 99, normal: 149, big: 189 };
+  const cheapestPlan =
+    coursePricing?.cheapestPlanEtb ??
+    (plans.length ? Math.min(...plans.map((p) => p.priceEtb)) : null);
 
   const startCheckout = async (planId: string) => {
     if (!token) {
@@ -267,14 +289,18 @@ export default function PremiumPage() {
           <span className="eyebrow">Syncourse premium</span>
           <h1 className="display">Every lesson.<br />No friction.</h1>
           <p>
-            Open every premium course and resource, download the lesson files, and get course
-            deliveries in Telegram. One fixed pass — it never auto-renews.
+            Open every premium course and resource, download any {monthlyDownloads} courses a
+            month, and get course deliveries in Telegram. One fixed pass — it never auto-renews.
           </p>
           <div className="premium-hero__features">
             {[
               [WifiOff, "Offline library", "Save app-hosted lessons and study without a signal."],
               [Award, "Certificates", "A numbered certificate for every course you finish."],
-              [Zap, "Early access", "New lesson drops reach you seven days before everyone else."],
+              [
+                Download,
+                `${monthlyDownloads} course downloads a month`,
+                `Any ${monthlyDownloads} premium courses, refreshed every 30 days. Extra downloads are ${extraDownload} ETB.`,
+              ],
               [Sparkles, "Bigger AI quota", "A much larger daily allowance in the study assistant."],
             ].map(([Icon, title, text]) => {
               const Glyph = Icon as typeof Zap;
@@ -443,8 +469,8 @@ export default function PremiumPage() {
                 </p>
               ) : (
                 <p className="muted" style={{ fontSize: 12 }}>
-                  Pay with {methodLabel} securely — {current.durationDays} days of Premium, no
-                  auto-renewal.
+                  Pay with {methodLabel} securely — {current.durationDays} days of Premium,{" "}
+                  {monthlyDownloads} course downloads a month, no auto-renewal.
                 </p>
               )}
               <button
@@ -473,8 +499,9 @@ export default function PremiumPage() {
                 <Check className="rating" />
                 <h3>Payment verified — Premium is unlocked.</h3>
                 <p className="muted">
-                  The transfer matched the plan amount and landed in the receiving account. Every plan
-                  and course is open on this account now.
+                  The transfer matched the plan amount and landed in the receiving account. Your
+                  pass is active: stream every premium course and download any {monthlyDownloads}{" "}
+                  courses this month. A {extraDownload} ETB extra download unlocks one more.
                 </p>
               </div>
             ) : (
@@ -524,6 +551,70 @@ export default function PremiumPage() {
         )}
       </section>
 
+      {/* Subscription vs. one course — real cap, real extra price, no hype. */}
+      <section className="rail" style={{ marginTop: 34 }}>
+        <div className="section-head">
+          <h2>Subscription or one course?</h2>
+          <span className="muted mono" style={{ fontSize: 10 }}>Compare what each gives you</span>
+        </div>
+        <p className="muted" style={{ fontSize: 12.5, margin: "0 0 16px", lineHeight: 1.6 }}>
+          A subscription is best when you are working through several courses. A single course is
+          cheaper when you only need that one pack.
+        </p>
+        <div className="course-compare">
+          <div className="course-compare__card">
+            <h3>One course</h3>
+            <div className="course-compare__price">
+              from {bands.small} ETB <small>one time</small>
+            </div>
+            <ul className="course-compare__list">
+              <li>
+                <Check size={13} /> {purchaseDays} days of access to that one course
+              </li>
+              <li>
+                <Check size={13} /> Download the files from its course page
+              </li>
+              <li>
+                <Check size={13} /> Stays yours after a subscription ends
+              </li>
+              <li>
+                <Check size={13} /> Price follows the pack: {bands.small} / {bands.normal} /{" "}
+                {bands.big} ETB for small / normal / big
+              </li>
+            </ul>
+            <p className="course-compare__note">
+              No account-wide access — this unlocks only the course you buy.
+            </p>
+          </div>
+          <div className="course-compare__card course-compare__card--featured">
+            <h3>Subscription</h3>
+            <div className="course-compare__price">
+              {cheapestPlan != null ? `from ${cheapestPlan} ETB` : "Monthly pass"}{" "}
+              <small>per month</small>
+            </div>
+            <ul className="course-compare__list">
+              <li>
+                <Check size={13} /> Stream every premium course while the pass is active
+              </li>
+              <li>
+                <Check size={13} /> {monthlyDownloads} course downloads every 30 days — any{" "}
+                {monthlyDownloads} distinct courses
+              </li>
+              <li>
+                <Check size={13} /> One extra download after that: {extraDownload} ETB per course
+              </li>
+              <li>
+                <Check size={13} /> Offline library, certificates and a larger AI quota
+              </li>
+            </ul>
+            <p className="course-compare__note">
+              Downloads granted by the pass end when it ends. A course you buy separately keeps its{" "}
+              {purchaseDays} days.
+            </p>
+          </div>
+        </div>
+      </section>
+
       {/* Honest list of what the pass does today — no "unlimited" claims. */}
       <section className="rail" style={{ marginTop: 34 }}>
         <div className="section-head"><h2>What your pass actually includes</h2></div>
@@ -532,7 +623,10 @@ export default function PremiumPage() {
             <span className="activity-icon"><WifiOff size={16} /></span>
             <span>
               <strong>Offline library</strong>
-              <span className="muted">App-hosted lessons saved in the mobile app; files stop working when the pass ends.</span>
+              <span className="muted">
+                Save app-hosted lessons for offline study while the pass is active. A course you buy
+                keeps its {purchaseDays} days.
+              </span>
             </span>
           </div>
           <div className="activity-card">
@@ -543,18 +637,23 @@ export default function PremiumPage() {
             </span>
           </div>
           <div className="activity-card">
-            <span className="activity-icon"><Zap size={16} /></span>
+            <span className="activity-icon"><Download size={16} /></span>
             <span>
-              <strong>Early access &amp; AI</strong>
-              <span className="muted">New lesson drops a week early, and a larger daily assistant allowance.</span>
+              <strong>{monthlyDownloads} course downloads a month</strong>
+              <span className="muted">
+                Any {monthlyDownloads} distinct premium courses every 30 days. A {extraDownload} ETB
+                extra download unlocks one more until the pass ends.
+              </span>
+            </span>
+          </div>
+          <div className="activity-card">
+            <span className="activity-icon"><Sparkles size={16} /></span>
+            <span>
+              <strong>Bigger AI quota</strong>
+              <span className="muted">A larger daily allowance in the study assistant.</span>
             </span>
           </div>
         </div>
-        <p className="muted" style={{ fontSize: 12.5, marginTop: 10, lineHeight: 1.6 }}>
-          Premium also removes every upgrade prompt and locked badge from your own view — no
-          interruptions once the pass is active. Learning, progress tracking and your library stay
-          free either way.
-        </p>
       </section>
 
       {/* Gift passes */}

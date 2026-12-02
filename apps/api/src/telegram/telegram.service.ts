@@ -32,6 +32,8 @@ import {
 } from './bot-format';
 import { SupportService } from '../support/support.service';
 import { plansList } from '../payments/plans';
+import { AccessService } from '../payments/access.service';
+import { EXTRA_DOWNLOAD_ETB } from '../payments/course-pricing';
 
 /** One attached Telegram file row — a course has many (one per module part). */
 type TelegramFileRow = TelegramCourseLink;
@@ -646,6 +648,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     private readonly drafts: IngestDraftService,
     private readonly support: SupportService,
     private readonly pipeline: PipelineService,
+    private readonly access: AccessService,
   ) {}
 
   private get token(): string {
@@ -6800,8 +6803,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // Gate before the picker, not after: showing the module list first and then
     // refusing the file is a bait-and-switch. deliverFiles re-checks as the
     // single choke point for every direct callback (dlp/dlm/dlall/linked file).
-    if (course.isPremium && !(await this.canDownloadPremium(chatId))) {
-      return this.denyPremiumDownload(chatId, course.title, threadId);
+    if (course.isPremium) {
+      const check = await this.courseAccessFor(chatId, course);
+      if (!check.ok) {
+        return check.reason === 'quota'
+          ? this.denyQuotaDownload(chatId, course, threadId)
+          : this.denyPremiumDownload(chatId, course.title, threadId);
+      }
     }
     const modules = await this.courseModules(course.id);
     const fileCount = modules.reduce((n, m) => n + m.files.length, 0);
@@ -7107,6 +7115,29 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /**
+   * Read-only access check for the picker. It deliberately does not spend one
+   * of the two included downloads: opening the module list must not use up an
+   * allowance before the reader asks for a file. `deliverFiles` does the write.
+   */
+  private async courseAccessFor(
+    chatId: number,
+    course: { id: string; isPremium?: boolean },
+  ): Promise<{ ok: boolean; reason: string }> {
+    if (!course.isPremium) return { ok: true, reason: 'free' };
+    if (chatId <= 0) return { ok: false, reason: 'locked' };
+    const user = await this.prisma.user
+      .findUnique({ where: { telegramId: BigInt(chatId) }, select: { id: true } })
+      .catch(() => null);
+    if (!user) return { ok: false, reason: 'locked' };
+    const ent = await this.access
+      .entitlement(user.id, { id: course.id, isPremium: true })
+      .catch(() => null);
+    return ent
+      ? { ok: ent.canDownload, reason: ent.reason }
+      : { ok: false, reason: 'locked' };
+  }
+
   /** The upgrade message every premium file request ends on. */
   private async denyPremiumDownload(chatId: number, title: string, threadId?: number | null) {
     const cheapest = Math.min(...plansList().map((plan) => plan.priceEtb));
@@ -7121,6 +7152,36 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       threadId,
       [
         [{ text: '⭐ Go Premium', url: `${APP_URL}/premium` }],
+        [
+          { text: '📚 All courses', callback_data: 'courses' },
+          { text: '🏠 Home', callback_data: 'home' },
+        ],
+      ],
+    );
+  }
+
+  /**
+   * The subscription includes two course downloads a month. When both are
+   * spent, the honest answer is the real price of one more — not a dead end
+   * and not a promise that the cap does not exist.
+   */
+  private async denyQuotaDownload(
+    chatId: number,
+    course: { title: string; slug: string },
+    threadId?: number | null,
+  ) {
+    const courseUrl = `${APP_URL}/courses/${course.slug}`;
+    await this.sendRich(
+      chatId,
+      `${this.brandHeader('Download allowance')}\n\n` +
+        `📦 <b>“${esc(course.title)}”</b>\n` +
+        `${DIV}\n` +
+        `Your plan includes <b>2 course downloads each month</b>, and both are already used.\n\n` +
+        `You can buy one extra download for this course for <b>${EXTRA_DOWNLOAD_ETB} ETB</b>, ` +
+        `or wait for your allowance to reset.`,
+      threadId,
+      [
+        [{ text: `🔓 Extra download · ${EXTRA_DOWNLOAD_ETB} ETB`, url: courseUrl, style: 'primary' }],
         [
           { text: '📚 All courses', callback_data: 'courses' },
           { text: '🏠 Home', callback_data: 'home' },
@@ -7180,10 +7241,33 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // bind and is left to its operator.
     if (!(await this.ensureLinked(chatId, threadId))) return;
     // Premium courses stay locked until the Telegram account linked to this
-    // chat has an active plan; group chat ids are negative and match no user,
-    // so they fail closed rather than dumping paid files into a shared room.
-    if (course.isPremium && !(await this.canDownloadPremium(chatId))) {
-      return this.denyPremiumDownload(chatId, course.title, threadId);
+    // chat has an active plan, owns the course, or spends one of the two
+    // included subscription downloads this month. Group chat ids are negative
+    // and match no user, so they fail closed rather than dumping paid files
+    // into a shared room.
+    const reader = chatId > 0
+      ? await this.prisma.user
+          .findFirst({
+            where: { telegramId: BigInt(chatId) },
+            select: { id: true, username: true },
+          })
+          .catch(() => null)
+      : null;
+    if (course.isPremium) {
+      if (!reader) return this.denyPremiumDownload(chatId, course.title, threadId);
+      // This is the delivery choke point, so it is where a subscription
+      // allowance is stamped. The grant is idempotent per course, so sending a
+      // second module does not spend a second download.
+      const ent = await this.access.entitlement(
+        reader.id,
+        { id: course.id, isPremium: course.isPremium === true },
+        { consume: true },
+      );
+      if (!ent.canDownload) {
+        return ent.reason === 'quota'
+          ? this.denyQuotaDownload(chatId, course, threadId)
+          : this.denyPremiumDownload(chatId, course.title, threadId);
+      }
     }
     // Final choke point for every callback (dlp/dlm/dlall). A 0 MB row is an
     // empty upload: it must not be sent, and it must not pad the banner count.
@@ -7215,14 +7299,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // In a DM the chat id *is* the Telegram user id; group ids are negative and
     // match nobody. The username is printed on every premium file so a leaked
     // screenshot can be traced back to the account that pulled it.
-    const reader = chatId > 0
-      ? await this.prisma.user
-          .findFirst({
-            where: { telegramId: BigInt(chatId) },
-            select: { id: true, username: true },
-          })
-          .catch(() => null)
-      : null;
     const license =
       course.isPremium && reader?.username
         ? `🔒 Licensed to <b>@${esc(reader.username)}</b> · personal use only\n`

@@ -216,6 +216,9 @@ model Course {
   contentChunks   ContentChunk[]
   searchClicks    SearchClick[]
   certificates    Certificate[]
+  courseOrders    CourseOrder[]
+  courseAccess    CourseAccess[]
+  coursePricing   CoursePricing?
 
   @@index([publishedAt])
 }
@@ -533,6 +536,8 @@ model User {
   supportTickets     SupportTicket[]      @relation("supportTickets")
   supportReplies     SupportTicket[]      @relation("supportReplier")
   supportEdits       SupportSetting[]     @relation("supportEditor")
+  courseOrders       CourseOrder[]
+  courseAccess       CourseAccess[]
 }
 
 /// One-time, short-lived token behind a Connect/Move Telegram deep link. A
@@ -865,6 +870,123 @@ model TikurPayment {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------
+// Per-course access
+//
+// The subscription is all-access but capped: two distinct courses a month.
+// A course purchase grants 180 days of download access; an extra download
+// bought by a subscriber unlocks one more course until that subscription ends.
+//
+// Everything here is additive. The existing subscription tables are untouched,
+// so the API keeps serving plans even if this SQL has not been applied yet.
+// ---------------------------------------------------------------
+
+/// Owner override for one course's tier or price.
+///
+/// A missing row means "infer the band from the pack" (small / normal / big),
+/// which is why the table can stay empty and a delete is a valid reset.
+model CoursePricing {
+  courseId  String   @id
+  tier      String? // small | normal | big — null means infer from the files
+  priceEtb  Int? // explicit override; null means use the phase band
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+}
+
+/// One per-course purchase, either the course itself or one extra download
+/// for an active subscriber. The amount is fixed when the order is opened, so a
+/// later price edit cannot change what a pending checkout charges.
+model CourseOrder {
+  id            String             @id @default(cuid())
+  userId        String
+  courseId      String
+  kind          String             @default("course") // course | extra_download
+  amountEtb     Float
+  currency      String             @default("ETB")
+  status        String             @default("pending") // pending | approved | rejected | expired | refunded
+  paymentMethod String             @default("tikurpay")
+  /// Kind `course` gets 180 days; kind `extra_download` follows the subscription.
+  accessDays    Int                @default(180)
+  createdAt     DateTime           @default(now())
+  approvedAt    DateTime?
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course        Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  tikur         CourseTikurPayment?
+  access        CourseAccess?
+
+  @@index([userId, status])
+  @@index([courseId])
+}
+
+/// A gateway session bound to exactly one course order. Mirrors TikurPayment
+/// rather than altering it: the subscription checkout keeps its global receipt
+/// lock untouched through this release.
+model CourseTikurPayment {
+  id             String      @id @default(cuid())
+  courseOrderId  String      @unique
+  paymentNumber  String      @unique
+  checkoutUrl    String?
+  amount         Float
+  currency       String      @default("ETB")
+  status         String      @default("pending") // pending | completed | expired | failed
+  reference      String?     @unique
+  payerName      String?
+  bankCode       String?
+  verificationId String?
+  expiresAt      DateTime?
+  verifiedAt     DateTime?
+  raw            Json?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  order          CourseOrder @relation(fields: [courseOrderId], references: [id], onDelete: Cascade)
+}
+
+/// One grant of download access to one course.
+///
+/// Revocation is a status change, never a delete, so support and refunds keep
+/// the history. A subscription-sourced row expires with that subscription; a
+/// purchase keeps its full 180 days even if the subscription later ends.
+model CourseAccess {
+  id              String       @id @default(cuid())
+  userId          String
+  courseId        String
+  source          String // purchase | extra_download | subscription | gift | admin | referral_token
+  orderId         String?      @unique
+  /// Idempotency key for grants that are not tied to an order. Subscription rows
+  /// use one key per subscription + course, so a retry cannot consume a second
+  /// monthly allowance for the same course.
+  grantKey        String?      @unique
+  startsAt        DateTime     @default(now())
+  expiresAt       DateTime?
+  downloadAllowed Boolean      @default(true)
+  status          String       @default("active") // active | revoked | expired
+  revokedAt       DateTime?
+  revokedReason   String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course          Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  order           CourseOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([userId, courseId, status])
+  @@index([userId, source, createdAt])
+  @@index([courseId])
+}
+
+/// Global "this bank receipt has been used" lock.
+///
+/// The subscription and course tables each have their own unique reference, so
+/// without a shared row the same FT number could unlock one of each. This is
+/// the cross-table lock. It is optional at runtime: if the additive SQL has not
+/// been applied, settlement falls back to the per-table unique index.
+model ReceiptClaim {
+  reference String   @id
+  kind      String // subscription | course
+  targetId  String
+  createdAt DateTime @default(now())
 }
 
 // ---------------------------------------------------------------

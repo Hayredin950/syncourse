@@ -40,6 +40,26 @@ class TikurCheckoutDto {
   planId: string;
 }
 
+class CourseCheckoutDto {
+  @IsOptional()
+  @IsIn(['course', 'extra_download'])
+  kind?: 'course' | 'extra_download';
+}
+
+class CourseVerifyDto {
+  @IsString()
+  orderId: string;
+
+  /** The bank receipt URL or the FT transaction number from the customer. */
+  @IsString()
+  @MinLength(4)
+  transactionLink: string;
+
+  @IsOptional()
+  @IsString()
+  bank?: string;
+}
+
 class ReferenceDto {
   @IsString()
   @MinLength(4)
@@ -74,6 +94,13 @@ export class PaymentsController {
   @Get('plans')
   plans() {
     return this.payments.plans();
+  }
+
+  /** Real cap, extra-download price and course bands for the comparison view. */
+  @Public()
+  @Get('course/pricing')
+  coursePricing() {
+    return this.payments.coursePricingSummary();
   }
 
   @Throttle(LIMIT_PAYMENT)
@@ -172,6 +199,52 @@ export class PaymentsController {
   @Get('tikur/status/:paymentNumber')
   tikurStatus(@CurrentUser() user: AuthUser, @Param('paymentNumber') paymentNumber: string) {
     return this.payments.tikurStatus(user.id, paymentNumber);
+  }
+
+  // --- Per-course checkout --------------------------------------------------
+
+  /**
+   * The price and this reader's entitlement for one course. Public on purpose:
+   * a signed-out visitor should see the real price before being asked to sign
+   * in. Signing in adds `access`, never a different price.
+   */
+  @Get('course/mine')
+  myCourseAccess(@CurrentUser() user: AuthUser) {
+    return this.payments.myCourseAccess(user.id);
+  }
+
+  @Get('course/orders')
+  myCourseOrders(@CurrentUser() user: AuthUser) {
+    return this.payments.myCourseOrders(user.id);
+  }
+
+  @Public()
+  @Get('course/:slug/access')
+  courseAccess(@CurrentUser() user: AuthUser | undefined, @Param('slug') slug: string) {
+    return this.payments.courseAccess(user?.id, slug);
+  }
+
+  @Throttle(LIMIT_PAYMENT)
+  @Post('course/:slug/checkout')
+  courseCheckout(
+    @CurrentUser() user: AuthUser,
+    @Param('slug') slug: string,
+    @Body() dto: CourseCheckoutDto,
+  ) {
+    return this.payments.tikurCourseCheckout(user.id, slug, dto.kind ?? 'course');
+  }
+
+  /** Submit the receipt for one course order; access follows immediately. */
+  @Throttle(LIMIT_PAYMENT)
+  @Post('course/verify')
+  courseVerify(@CurrentUser() user: AuthUser, @Body() dto: CourseVerifyDto) {
+    return this.payments.tikurCourseVerify(user.id, dto.orderId, dto.transactionLink, dto.bank);
+  }
+
+  /** Reconcile a course checkout after a redirect or a delayed webhook. */
+  @Get('course/status/:paymentNumber')
+  courseStatus(@CurrentUser() user: AuthUser, @Param('paymentNumber') paymentNumber: string) {
+    return this.payments.courseOrderStatus(user.id, paymentNumber);
   }
 
   /**

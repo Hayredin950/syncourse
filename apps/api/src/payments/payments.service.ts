@@ -16,6 +16,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { planChange, planForId, plansList, premiumExpiresAt } from './plans';
 import { expirePremium, type PremiumExpiryResult } from './premium-expiry';
+import { AccessService, isMissingTable } from './access.service';
+import { COURSE_ACCESS_DAYS, COURSE_PRICES, EXTRA_DOWNLOAD_ETB, SUBSCRIPTION_DOWNLOAD_CAP } from './course-pricing';
 import { TikurPayClient } from './tikurpay.client';
 import { PricingService } from './pricing.service';
 
@@ -35,6 +37,7 @@ export class PaymentsService {
     private readonly email: EmailService,
     private readonly tikur: TikurPayClient,
     private readonly pricing: PricingService,
+    private readonly access: AccessService,
   ) {}
 
   /**
@@ -43,6 +46,29 @@ export class PaymentsService {
    */
   async plans() {
     return this.pricing.list();
+  }
+
+  /**
+   * The real per-course rules, for the checkout comparison.
+   *
+   * Every number comes from the same constants the checkout charges, so the
+   * page cannot drift into advertising a cap or price the API does not honour.
+   */
+  async coursePricingSummary() {
+    const [phase, plans] = await Promise.all([
+      this.pricing.currentPhase(),
+      this.pricing.list(),
+    ]);
+    const bands = COURSE_PRICES[phase] ?? COURSE_PRICES.founding;
+    const cheapestPlanEtb = Math.min(...plans.map((p) => p.priceEtb));
+    return {
+      phase,
+      extraDownloadEtb: EXTRA_DOWNLOAD_ETB,
+      subscriptionDownloadsPerMonth: SUBSCRIPTION_DOWNLOAD_CAP,
+      purchaseAccessDays: COURSE_ACCESS_DAYS,
+      cheapestPlanEtb: Number.isFinite(cheapestPlanEtb) ? cheapestPlanEtb : null,
+      bands,
+    };
   }
 
   /**
@@ -457,6 +483,471 @@ export class PaymentsService {
     };
   }
 
+  // ---------------------------------------------------------------
+  // Per-course checkout
+  // ---------------------------------------------------------------
+
+  /** The course row every course checkout prices and grants against. */
+  private async sellableCourse(slugOrId: string) {
+    const course = await this.prisma.course.findFirst({
+      where: { deletedAt: null, OR: [{ slug: slugOrId }, { id: slugOrId }] },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        thumbnailUrl: true,
+        isPremium: true,
+      },
+    });
+    if (!course) throw new NotFoundException('Course not found');
+    return course;
+  }
+
+  /**
+   * What one course costs and whether this reader already has it.
+   *
+   * Public callers can read the price; the entitlement part is only meaningful
+   * for a signed-in reader and never consumes an allowance.
+   */
+  async courseAccess(userId: string | undefined, slugOrId: string) {
+    const course = await this.sellableCourse(slugOrId);
+    const [price, entitlement] = await Promise.all([
+      this.access.priceFor(course),
+      this.access.entitlement(userId, course),
+    ]);
+    return {
+      course: {
+        id: course.id,
+        title: course.title,
+        slug: course.slug,
+        thumbnailUrl: course.thumbnailUrl,
+        isPremium: course.isPremium,
+      },
+      price,
+      access: entitlement,
+    };
+  }
+
+  /** The reader's own grants, so the library can show purchased courses. */
+  async myCourseAccess(userId: string) {
+    return this.access.mine(userId);
+  }
+
+  /** Orders the reader has opened, newest first. */
+  async myCourseOrders(userId: string) {
+    return this.prisma.courseOrder
+      .findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: { course: { select: { title: true, slug: true, thumbnailUrl: true } } },
+      })
+      .catch((err) => {
+        if (isMissingTable(err)) return [];
+        throw err;
+      });
+  }
+
+  /**
+   * Open a hosted checkout for one course, or for one extra download.
+   *
+   * The amount is derived here from the phase band. `extra_download` is only
+   * sold to an active plan holder, and it is priced at the flat 99 ETB extra
+   * rate rather than the course band.
+   */
+  async tikurCourseCheckout(userId: string, slugOrId: string, kind: 'course' | 'extra_download' = 'course') {
+    if (!this.tikur.configured) {
+      throw new ServiceUnavailableException(
+        'Card and wallet checkout is not switched on yet. Please try again shortly.',
+      );
+    }
+    if (kind !== 'course' && kind !== 'extra_download') {
+      throw new BadRequestException('Unknown course order type');
+    }
+    const course = await this.sellableCourse(slugOrId);
+    if (!course.isPremium) {
+      throw new BadRequestException('This course is free — open it without buying anything.');
+    }
+
+    await this.pricing.ensureFresh();
+    const now = new Date();
+    const active = await this.activePlan(userId, now);
+    if (kind === 'extra_download' && !active) {
+      throw new BadRequestException(
+        'Extra downloads are for active subscribers. Start a plan first, then buy the extra download.',
+      );
+    }
+
+    const current = await this.access.entitlement(userId, course);
+    if (kind === 'course' && current.owned) {
+      throw new BadRequestException('You already own this course.');
+    }
+    if (kind === 'extra_download' && current.owned) {
+      throw new BadRequestException('You already own this course, so no extra download is needed.');
+    }
+
+    const price = await this.access.priceFor(course);
+    const amountEtb = kind === 'extra_download' ? EXTRA_DOWNLOAD_ETB : price.priceEtb;
+    if (!(amountEtb > 0)) throw new BadRequestException('This course has no price yet.');
+
+    await this.prisma.courseOrder
+      .updateMany({
+        where: { userId, courseId: course.id, kind, status: 'pending' },
+        data: { status: 'expired' },
+      })
+      .catch((err) => {
+        if (!isMissingTable(err)) throw err;
+      });
+
+    let order;
+    try {
+      order = await this.prisma.courseOrder.create({
+        data: {
+          userId,
+          courseId: course.id,
+          kind,
+          amountEtb,
+          currency: 'ETB',
+          status: 'pending',
+          paymentMethod: 'tikurpay',
+        },
+      });
+    } catch (err) {
+      if (isMissingTable(err)) {
+        throw new ServiceUnavailableException(
+          'Per-course checkout is being set up. Try again shortly.',
+        );
+      }
+      throw err;
+    }
+
+    let session;
+    try {
+      session = await this.tikur.createCheckout({
+        amount: amountEtb,
+        currency: 'ETB',
+        description:
+          kind === 'extra_download'
+            ? `Syncourse extra download · ${course.title} · order ${order.id.slice(-6).toUpperCase()}`
+            : `Syncourse course · ${course.title} · order ${order.id.slice(-6).toUpperCase()}`,
+        expiresInMinutes: this.tikur.timeoutMinutes,
+      });
+    } catch (err) {
+      await this.prisma.courseOrder
+        .update({ where: { id: order.id }, data: { status: 'rejected' } })
+        .catch(() => undefined);
+      throw err;
+    }
+
+    if (!session?.success || !session.payment_number || !session.checkout_url) {
+      await this.prisma.courseOrder
+        .update({ where: { id: order.id }, data: { status: 'rejected' } })
+        .catch(() => undefined);
+      throw new BadGatewayException('The payment gateway did not return a checkout session. Try again.');
+    }
+
+    const expiresAt = new Date(session.expires_at);
+    const payment = await this.prisma.courseTikurPayment.create({
+      data: {
+        courseOrderId: order.id,
+        paymentNumber: session.payment_number,
+        checkoutUrl: session.checkout_url,
+        amount: amountEtb,
+        currency: session.currency || 'ETB',
+        status: 'pending',
+        expiresAt: Number.isNaN(expiresAt.getTime()) ? null : expiresAt,
+      },
+    });
+
+    return {
+      orderId: order.id,
+      kind,
+      course: { id: course.id, title: course.title, slug: course.slug },
+      status: 'pending',
+      paymentNumber: payment.paymentNumber,
+      checkoutUrl: payment.checkoutUrl,
+      amount: payment.amount,
+      currency: payment.currency,
+      expiresAt: payment.expiresAt,
+      methods: session.payment_methods ?? this.tikur.rails,
+    };
+  }
+
+  /**
+   * Submit a bank receipt for a course order.
+   *
+   * The same four checks as a subscription: this reader owns the order, the
+   * session is open, the gateway confirms the exact amount, and the receipt has
+   * not unlocked anything else. A course payment commits its `CourseAccess`
+   * row in the same transaction as the claim.
+   */
+  async tikurCourseVerify(
+    userId: string,
+    orderId: string,
+    transactionLink: string,
+    bank?: string,
+  ) {
+    const order = await this.prisma.courseOrder.findUnique({ where: { id: orderId } });
+    if (!order || order.userId !== userId) throw new NotFoundException('Course order not found');
+    if (order.status === 'approved') {
+      return { status: 'completed', duplicate: true, orderId, message: 'This course is already unlocked.' };
+    }
+    if (order.status !== 'pending') throw new BadRequestException('That order is no longer open.');
+
+    const payment = await this.prisma.courseTikurPayment.findUnique({ where: { courseOrderId: orderId } });
+    if (!payment) throw new BadRequestException('Start a bank checkout before submitting a receipt.');
+    if (payment.status === 'completed') {
+      return { status: 'completed', duplicate: true, orderId, message: 'This payment is already settled.' };
+    }
+    if (payment.expiresAt && payment.expiresAt.getTime() < Date.now()) {
+      await this.prisma.courseTikurPayment.updateMany({
+        where: { id: payment.id, status: 'pending' },
+        data: { status: 'expired' },
+      });
+      throw new BadRequestException('That checkout window has closed. Start a new one — nothing was charged.');
+    }
+
+    const receipt = transactionLink.trim();
+    if (receipt.length < 4) {
+      throw new BadRequestException('Paste the bank receipt link or the FT transaction number.');
+    }
+
+    const normalRef = TikurPayClient.normalizeReference(receipt);
+    if (await this.referenceUsedElsewhere(normalRef, payment.id)) {
+      throw new BadRequestException(
+        'That receipt has already been used to unlock another account. Each transfer can only be claimed once.',
+      );
+    }
+
+    const result = await this.tikur.verifyReceipt({
+      paymentNumber: payment.paymentNumber,
+      transactionLink: receipt,
+      bank,
+    });
+
+    if (!this.tikurSaysPaid(result.status) || result.success !== true) {
+      throw new BadRequestException(
+        result.message || 'The gateway could not confirm this transfer. Check the receipt and try again.',
+      );
+    }
+    if (result.payment_number && result.payment_number !== payment.paymentNumber) {
+      throw new BadRequestException('That receipt belongs to a different checkout.');
+    }
+    if (typeof result.amount === 'number' && Math.abs(result.amount - payment.amount) > 0.01) {
+      throw new BadRequestException(
+        `The transfer was ${result.amount.toLocaleString()} ETB but this order costs ${payment.amount.toLocaleString()} ETB. Nothing was unlocked.`,
+      );
+    }
+
+    const settled = await this.settleCourseTikur(payment.id, {
+      reference: TikurPayClient.normalizeReference(result.verificationId || receipt),
+      payerName: result.payerName ?? null,
+      bankCode: result.bankCode ?? null,
+      verificationId: result.verificationId ?? null,
+      raw: result as unknown as Prisma.InputJsonValue,
+    });
+
+    return {
+      status: 'completed',
+      orderId,
+      paymentNumber: payment.paymentNumber,
+      amount: payment.amount,
+      currency: payment.currency,
+      duplicate: settled.duplicate,
+      payerName: result.payerName ?? null,
+      message: settled.duplicate ? 'That payment was already applied.' : 'Payment verified — this course is unlocked.',
+    };
+  }
+
+  /** Reconcile a course session with the gateway after a redirect. */
+  async courseOrderStatus(userId: string, paymentNumber: string) {
+    const payment = await this.prisma.courseTikurPayment.findUnique({
+      where: { paymentNumber },
+      include: { order: { select: { userId: true } } },
+    });
+    if (!payment || payment.order.userId !== userId) {
+      throw new NotFoundException('Checkout not found');
+    }
+    if (payment.status === 'completed') {
+      return {
+        status: 'completed',
+        paymentNumber,
+        amount: payment.amount,
+        currency: payment.currency,
+        verifiedAt: payment.verifiedAt,
+      };
+    }
+
+    const remote = await this.tikur.status(paymentNumber).catch(() => null);
+    if (!remote) {
+      return { status: payment.status, paymentNumber, amount: payment.amount, currency: payment.currency };
+    }
+    if (this.tikurSaysPaid(remote.status)) {
+      if (typeof remote.amount === 'number' && Math.abs(remote.amount - payment.amount) > 0.01) {
+        this.logger.error(
+          `Tikur Pay ${paymentNumber}: settled ${remote.amount} but expected ${payment.amount} — course not unlocked`,
+        );
+        return { status: 'review', paymentNumber, amount: payment.amount, currency: payment.currency };
+      }
+      const ref = remote.verification_id || payment.paymentNumber;
+      await this.settleCourseTikur(payment.id, {
+        reference: TikurPayClient.normalizeReference(ref),
+        payerName: remote.payer ?? null,
+        bankCode: null,
+        verificationId: remote.verification_id ?? null,
+        raw: remote as unknown as Prisma.InputJsonValue,
+      });
+      return { status: 'completed', paymentNumber, amount: payment.amount, currency: payment.currency };
+    }
+    if (remote.status === 'expired' && payment.status === 'pending') {
+      await this.prisma.courseTikurPayment.updateMany({
+        where: { id: payment.id, status: 'pending' },
+        data: { status: 'expired' },
+      });
+      return { status: 'expired', paymentNumber, amount: payment.amount, currency: payment.currency };
+    }
+    return { status: payment.status, paymentNumber, amount: payment.amount, currency: payment.currency };
+  }
+
+  /**
+   * Claim a course receipt once and grant access in the same transaction.
+   *
+   * Like the subscription path: the conditional update is the lock, and the
+   * shared receipt ledger stops the same transfer being used once as a
+   * subscription and once as a course.
+   */
+  private async settleCourseTikur(
+    paymentId: string,
+    proof: {
+      reference: string;
+      payerName: string | null;
+      bankCode: string | null;
+      verificationId: string | null;
+      raw: Prisma.InputJsonValue;
+    },
+  ): Promise<{ duplicate: boolean }> {
+    const now = new Date();
+    let duplicate = false;
+    try {
+      duplicate = await this.prisma.$transaction(async (tx) => {
+        const claim = await tx.courseTikurPayment.updateMany({
+          where: { id: paymentId, status: { not: 'completed' } },
+          data: {
+            status: 'completed',
+            reference: proof.reference,
+            payerName: proof.payerName,
+            bankCode: proof.bankCode,
+            verificationId: proof.verificationId,
+            verifiedAt: now,
+            raw: proof.raw,
+          },
+        });
+        if (claim.count === 0) return true;
+
+        const payment = await tx.courseTikurPayment.findUniqueOrThrow({
+          where: { id: paymentId },
+          include: { order: true },
+        });
+        if (!(payment.order.amountEtb > 0) || Math.abs(payment.order.amountEtb - payment.amount) > 0.01) {
+          throw new BadRequestException('The order amount no longer matches the course price.');
+        }
+
+        await this.claimReceipt(tx, proof.reference, 'course', payment.order.id);
+
+        await tx.courseOrder.update({
+          where: { id: payment.order.id },
+          data: { status: 'approved', approvedAt: now },
+        });
+
+        const live = await tx.subscription.findFirst({
+          where: { userId: payment.order.userId, status: 'approved', periodEnd: { gt: now } },
+          orderBy: { periodEnd: 'desc' },
+          select: { periodEnd: true },
+        });
+        await this.access.grantForOrder(tx, payment.order, live?.periodEnd ?? null, now);
+        return false;
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new BadRequestException(
+          'That receipt has already been claimed. Each transfer can only unlock one account.',
+        );
+      }
+      throw err;
+    }
+
+    if (duplicate) return { duplicate: true };
+
+    const payment = await this.prisma.courseTikurPayment.findUnique({
+      where: { id: paymentId },
+      include: { order: { include: { course: { select: { title: true, slug: true } } } } },
+    });
+    if (!payment) return { duplicate: false };
+
+    await this.prisma.notification
+      .create({
+        data: {
+          userId: payment.order.userId,
+          type: 'course_unlocked',
+          title: 'Course unlocked',
+          body:
+            payment.order.kind === 'extra_download'
+              ? `Your extra download for “${payment.order.course.title}” is ready.`
+              : `“${payment.order.course.title}” is yours for 180 days. Download it from the course page.`,
+          deepLink: `/courses/${payment.order.course.slug}`,
+        },
+      })
+      .catch(() => undefined);
+
+    return { duplicate: false };
+  }
+
+  /**
+   * The shared receipt ledger check. It is optional until the additive SQL is
+   * applied; the per-table unique index is still the backstop.
+   */
+  private receiptLedgerChecked = false;
+  private receiptLedgerReady = false;
+
+  private async receiptLedgerAvailable(): Promise<boolean> {
+    if (this.receiptLedgerChecked) return this.receiptLedgerReady;
+    this.receiptLedgerChecked = true;
+    try {
+      await this.prisma.$queryRaw`SELECT 1 FROM "ReceiptClaim" LIMIT 1`;
+      this.receiptLedgerReady = true;
+    } catch {
+      this.receiptLedgerReady = false;
+    }
+    return this.receiptLedgerReady;
+  }
+
+  private async claimReceipt(
+    tx: Prisma.TransactionClient,
+    reference: string,
+    kind: 'subscription' | 'course',
+    targetId: string,
+  ) {
+    if (!(await this.receiptLedgerAvailable())) return;
+    await tx.receiptClaim.create({ data: { reference, kind, targetId } });
+  }
+
+  /** True when either payment table already holds this receipt. */
+  private async referenceUsedElsewhere(reference: string, exceptCoursePaymentId?: string): Promise<boolean> {
+    const [subscription, course] = await Promise.all([
+      this.prisma.tikurPayment.findFirst({ where: { reference }, select: { id: true } }),
+      this.prisma.courseTikurPayment
+        .findFirst({
+          where: { reference, NOT: exceptCoursePaymentId ? { id: exceptCoursePaymentId } : undefined },
+          select: { id: true },
+        })
+        .catch((err) => {
+          if (isMissingTable(err)) return null;
+          throw err;
+        }),
+    ]);
+    return Boolean(subscription || course);
+  }
+
   /**
    * Accept a bank receipt for a session and decide on the spot.
    *
@@ -499,11 +990,7 @@ export class PaymentsService {
     }
 
     const normalRef = TikurPayClient.normalizeReference(receipt);
-    const used = await this.prisma.tikurPayment.findFirst({
-      where: { reference: normalRef, NOT: { id: payment.id } },
-      select: { id: true },
-    });
-    if (used) {
+    if (await this.referenceUsedElsewhere(normalRef)) {
       throw new BadRequestException(
         'That receipt has already been used to unlock another account. Each transfer can only be claimed once.',
       );
@@ -746,6 +1233,8 @@ export class PaymentsService {
             }
           }
         }
+
+        await this.claimReceipt(tx, proof.reference, 'subscription', payment.subscriptionId);
 
         await tx.paymentReference.create({
           data: {
@@ -1002,7 +1491,11 @@ export class PaymentsService {
 
   /** Downgrade lapsed plans and recall what Telegram still lets the bot delete. */
   async expirePremium(now?: Date): Promise<PremiumExpiryResult> {
-    return expirePremium(this.prisma, { now });
+    const result = await expirePremium(this.prisma, { now });
+    // Subscription-granted course access is live-checked on every read, but the
+    // rows should not keep claiming `active` after the plan that paid for them.
+    await this.access.expireSubscriptionGrants(now ?? new Date());
+    return result;
   }
 
   /** What Premium actually unlocks today, plus the optional members' room. */
@@ -1068,7 +1561,7 @@ export class PaymentsService {
         where: { id: sub.id, status: { not: 'approved' } },
         data: { status: 'approved', periodStart: now },
       });
-      if (claim.count === 0) return false;
+      if (claim.count === 0) return { activated: false, stacked: null as Date | null };
 
       const current = await tx.user.findUnique({ where: { id: userId } });
       // An upgrade arrives with the end date it already quoted the reader.
@@ -1081,10 +1574,16 @@ export class PaymentsService {
         where: { id: userId },
         data: { planType: 'premium', planExpiresAt: stacked },
       });
-      return true;
+      return { activated: true, stacked };
     });
 
-    if (activated) {
+    if (activated.activated) {
+      // Subscription-sourced course access ends with the plan, so an upgrade or
+      // renewal stretches the rows that already exist rather than leaving them
+      // to expire at the old date.
+      if (activated.stacked) {
+        await this.access.extendSubscriptionGrants(userId, activated.stacked).catch(() => undefined);
+      }
       // In-app notification is part of the receipt: the reader may close the
       // tab before the e-mail arrives, and Premium is already live.
       await this.prisma.notification
@@ -1124,7 +1623,7 @@ export class PaymentsService {
           });
       }
     }
-    return activated;
+    return activated.activated;
   }
 }
 

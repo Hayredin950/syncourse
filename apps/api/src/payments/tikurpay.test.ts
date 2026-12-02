@@ -204,6 +204,15 @@ class FakeDb {
     create: async ({ data }: { data: unknown }) => ({ id: 'n1', ...(data as object) }),
   };
 
+  // Per-course tables are optional at runtime; this fake has none, which is
+  // exactly the pre-migration state the fallbacks must survive.
+  courseTikurPayment = {
+    findFirst: async () => null,
+  };
+  courseOrder = {
+    findUnique: async () => null,
+  };
+
   paymentReference = {
     findFirst: async ({ where }: { where: { reference: { in: string[] }; NOT?: { subscriptionId: string } } }) => {
       const wanted = where.reference.in.map((r) => r.toLowerCase());
@@ -314,6 +323,7 @@ function setup() {
     email as unknown as EmailService,
     tikur as unknown as TikurPayClient,
     { ensureFresh: async () => undefined, list: async () => [] } as never,
+    { extendSubscriptionGrants: async () => ({ count: 0 }) } as never,
   );
   return { db, tikur, service };
 }

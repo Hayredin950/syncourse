@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   FOUNDING_MAX_PAID,
   type Plan,
+  type PricingPhase,
   type PricingPhaseState,
   plansForPhase,
   resolvePricingPhase,
@@ -56,6 +57,17 @@ export class PricingService implements OnModuleInit {
   async list(): Promise<Plan[]> {
     await this.ensureFresh();
     return plansList();
+  }
+
+  /** The active book, for per-course bands that must follow the same phase. */
+  async currentPhase(): Promise<PricingPhase> {
+    await this.ensureFresh();
+    return this.phaseState.phase;
+  }
+
+  /** What the dashboard and the checkout should say about the founding window. */
+  phaseStateView(): PricingPhaseState {
+    return { ...this.phaseState };
   }
 
   async ensureFresh(force = false): Promise<Plan[]> {

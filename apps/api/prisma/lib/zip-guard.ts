@@ -14,15 +14,19 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import yauzl from 'yauzl';
 import {
+  ArchiveManifest,
+  ArchiveManifestEntry,
   GuardFinding,
   GuardOptions,
   GuardReport,
+  MANIFEST_MAX_ENTRIES,
   allowedSet,
   iconSiblings,
   inspectEntryName,
   inspectPdfEntry,
   inspectTextEntry,
   inspectKind,
+  makeManifestEntry,
   makeReport,
 } from '../../src/telegram/content-guard';
 
@@ -91,7 +95,38 @@ export function scanZipPath(path: string, opts: GuardOptions = {}): Promise<Guar
       let inflated = 0;
       let encrypted = 0;
 
-      zip.on('error', () => finish(makeReport([CORRUPT], removable, inspected)));
+      // The streamed scanner still owes the catalog a "what's inside" preview.
+      // Building it from the central directory costs nothing extra: yauzl has
+      // already read every entry header by the time it fires `entry`.
+      const manifestEntries: ArchiveManifestEntry[] = [];
+      const manifestKinds = new Map<string, { label: string; count: number; bytes: number }>();
+      let manifestCount = 0;
+      let manifestBytes = 0;
+      const addToManifest = (name: string, size: number) => {
+        manifestCount++;
+        manifestBytes += size;
+        const row = makeManifestEntry(name, size);
+        if (manifestEntries.length < MANIFEST_MAX_ENTRIES) manifestEntries.push(row);
+        const bucket = manifestKinds.get(row.kind) ?? {
+          label: row.kind,
+          count: 0,
+          bytes: 0,
+        };
+        bucket.count++;
+        bucket.bytes += size;
+        manifestKinds.set(row.kind, bucket);
+      };
+      const manifest = (): ArchiveManifest => ({
+        entryCount: manifestCount,
+        totalBytes: manifestBytes,
+        truncated: manifestCount > manifestEntries.length,
+        entries: manifestEntries,
+        kinds: [...manifestKinds.values()].sort(
+          (a, b) => b.count - a.count || b.bytes - a.bytes,
+        ),
+      });
+
+      zip.on('error', () => finish(makeReport([CORRUPT], removable, inspected, manifest())));
       zip.on('end', () => {
         if (encrypted > 0) {
           findings.push({
@@ -101,17 +136,19 @@ export function scanZipPath(path: string, opts: GuardOptions = {}): Promise<Guar
           });
         }
         removable.push(...iconSiblings(removable, names));
-        finish(makeReport(findings, removable, inspected));
+        finish(makeReport(findings, removable, inspected, manifest()));
       });
       zip.on('entry', (entry) => {
         if (entry.fileName.endsWith('/')) {
           zip.readEntry();
           return;
         }
-        names.push(entry.fileName);
+        if (names.length < maxEntries) names.push(entry.fileName);
+        addToManifest(entry.fileName, entry.uncompressedSize ?? 0);
         if (inspected >= maxEntries || inflated >= maxTotalBytes) {
-          zip.close();
-          finish(makeReport(findings, removable, inspected));
+          // Stop reading inside entries but keep walking the directory so the
+          // manifest still describes the whole pack.
+          zip.readEntry();
           return;
         }
         inspected++;

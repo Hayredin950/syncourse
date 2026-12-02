@@ -115,6 +115,7 @@ function setup() {
     email as unknown as EmailService,
     { configured: false } as never,
     { ensureFresh: async () => undefined, list: async () => [] } as never,
+    { extendSubscriptionGrants: async () => ({ count: 0 }) } as never,
   );
   return { db, service, receipts };
 }

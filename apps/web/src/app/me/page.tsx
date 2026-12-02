@@ -726,7 +726,7 @@ export default function MePage() {
                       ? upgradeQuote
                         ? "Active — a longer pass is available"
                         : "Active — manage your plan"
-                      : "Unlock every premium course and resource"}
+                      : "Unlock premium courses and downloads"}
                   </span>
                 </span>
                 <ChevronRight size={16} className="row-chevron" />

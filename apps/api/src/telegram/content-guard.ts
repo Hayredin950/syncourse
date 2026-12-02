@@ -362,7 +362,7 @@ function dedupe(findings: GuardFinding[], limit = 60): GuardFinding[] {
   return out;
 }
 
-const MANIFEST_MAX_ENTRIES = 120;
+export const MANIFEST_MAX_ENTRIES = 120;
 const MANIFEST_MAX_NAME = 160;
 
 const VIDEO_EXTS = new Set(['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'mpg', 'mpeg', 'ts', '3gp']);
@@ -413,6 +413,15 @@ export function parseManifest(json: string | null | undefined): ArchiveManifest 
   } catch {
     return null;
   }
+}
+
+/**
+ * One manifest row for an archive entry. Shared by the in-memory scanner
+ * (`buildManifest`) and the streamed scanner (`scanZipPath`) so a large pack's
+ * preview looks exactly like a small one's.
+ */
+export function makeManifestEntry(name: string, size: number): ArchiveManifestEntry {
+  return { name: safeEntryName(name), size, kind: manifestKindOf(name) };
 }
 
 /** Read the ZIP central directory only — nothing is inflated or written. */
