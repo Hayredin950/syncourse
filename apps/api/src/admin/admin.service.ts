@@ -734,12 +734,17 @@ export class AdminService {
         isStaff: true,
         isVerified: true,
         planType: true,
+        planExpiresAt: true,
+        bannedAt: true,
+        suspendedAt: true,
+        premiumRevokedAt: true,
         createdAt: true,
         _count: {
-          select: { downloads: true, reviews: true, lists: true },
+          select: { downloads: true, reviews: true, lists: true, subscriptions: true, courseOrders: true },
         },
       },
     });
+    const now = new Date();
     return users.map((u) => ({
       id: u.id,
       name: u.name,
@@ -749,11 +754,813 @@ export class AdminService {
       isStaff: u.isStaff,
       isVerified: u.isVerified,
       planType: u.planType,
+      planExpiresAt: u.planExpiresAt,
+      premiumActive:
+        u.planType === 'premium' && (!u.planExpiresAt || u.planExpiresAt > now) && !u.premiumRevokedAt,
+      premiumRevokedAt: u.premiumRevokedAt,
+      bannedAt: u.bannedAt,
+      suspendedAt: u.suspendedAt,
+      state: u.bannedAt ? 'banned' : u.suspendedAt ? 'suspended' : 'active',
       createdAt: u.createdAt,
       downloads: u._count.downloads,
       reviews: u._count.reviews,
       lists: u._count.lists,
+      subscriptions: u._count.subscriptions,
+      courseOrders: u._count.courseOrders,
     }));
+  }
+
+  /**
+   * Everything the console knows about one account, in one response.
+   *
+   * The old page composed the platform-wide review and payment lists, which
+   * were capped at 100 rows. A long-standing account could therefore look
+   * quieter than it really was. This reads the user's own relations instead:
+   * no cross-platform cap, and every row carries the real amount, rail,
+   * reviewer and reason.
+   */
+  async userProfile(userId: string, targetId: string) {
+    await this.assertStaff(userId);
+    const now = new Date();
+    const user = await this.prisma.user.findUnique({
+      where: { id: targetId },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        email: true,
+        avatarUrl: true,
+        gender: true,
+        isVerified: true,
+        isStaff: true,
+        planType: true,
+        planExpiresAt: true,
+        createdAt: true,
+        updatedAt: true,
+        onboardedAt: true,
+        yearOfStudy: true,
+        department: true,
+        university: true,
+        telegramId: true,
+        telegramUsername: true,
+        googleId: true,
+        githubId: true,
+        bannedAt: true,
+        bannedReason: true,
+        bannedBy: true,
+        suspendedAt: true,
+        suspendedReason: true,
+        suspendedBy: true,
+        premiumRevokedAt: true,
+        premiumRevokedReason: true,
+        premiumRevokedBy: true,
+        _count: {
+          select: {
+            downloads: true,
+            reviews: true,
+            lists: true,
+            subscriptions: true,
+            courseOrders: true,
+            courseAccess: true,
+            certificates: true,
+            supportTickets: true,
+            sessions: true,
+          },
+        },
+      },
+    });
+    if (!user) throw new NotFoundException('User not found');
+
+    const [
+      subscriptions,
+      courseOrders,
+      courseAccess,
+      redemptions,
+      reviews,
+      downloads,
+      certificates,
+      tickets,
+      sessions,
+      activeSessions,
+      audit,
+    ] = await Promise.all([
+      this.prisma.subscription.findMany({
+        where: { userId: targetId },
+        orderBy: { createdAt: 'desc' },
+        include: { paymentRefs: true, tikur: true },
+      }),
+      this.prisma.courseOrder.findMany({
+        where: { userId: targetId },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          course: { select: { id: true, title: true, slug: true, thumbnailUrl: true } },
+          tikur: true,
+          access: true,
+        },
+      }),
+      this.prisma.courseAccess.findMany({
+        where: { userId: targetId },
+        orderBy: { createdAt: 'desc' },
+        include: { course: { select: { id: true, title: true, slug: true, thumbnailUrl: true } } },
+      }),
+      this.prisma.redeemRedemption.findMany({
+        where: { userId: targetId },
+        orderBy: { redeemedAt: 'desc' },
+        include: { code: { select: { code: true, planName: true, maxUses: true, usedCount: true } } },
+      }),
+      this.prisma.review.findMany({
+        where: { userId: targetId },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: {
+          course: { select: { id: true, title: true, slug: true } },
+          _count: { select: { replies: true, upvotedBy: true } },
+        },
+      }),
+      this.prisma.downloadEvent.findMany({
+        where: { userId: targetId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: {
+          course: { select: { id: true, title: true, slug: true } },
+          lesson: { select: { id: true, title: true } },
+        },
+      }),
+      this.prisma.certificate.findMany({
+        where: { userId: targetId },
+        orderBy: { issuedAt: 'desc' },
+        include: { course: { select: { id: true, title: true, slug: true } } },
+      }),
+      this.prisma.supportTicket.findMany({
+        where: { userId: targetId },
+        orderBy: { lastMessageAt: 'desc' },
+        take: 50,
+        select: {
+          id: true,
+          subject: true,
+          status: true,
+          priority: true,
+          createdAt: true,
+          updatedAt: true,
+          lastMessageAt: true,
+          repliedAt: true,
+          _count: { select: { messages: true } },
+        },
+      }),
+      this.prisma.session.findMany({
+        where: { userId: targetId },
+        orderBy: { createdAt: 'desc' },
+        take: 12,
+        select: { id: true, device: true, ip: true, active: true, createdAt: true },
+      }),
+      this.prisma.session.count({ where: { userId: targetId, active: true } }),
+      this.prisma.adminAuditLog.findMany({
+        where: { method: { not: 'GET' }, path: { contains: targetId } },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      }),
+    ]);
+
+    // One name lookup covers every reviewer and moderator id in one response.
+    const actorIds = [
+      ...new Set(
+        [
+          ...subscriptions.flatMap((s) => [s.reviewedBy, s.revokedBy]),
+          ...courseOrders.map((o) => o.reviewedBy),
+          user.bannedBy,
+          user.suspendedBy,
+          user.premiumRevokedBy,
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const actors = actorIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+    const actorName = new Map(actors.map((a) => [a.id, a.name || a.email]));
+    const nameOf = (id: string | null | undefined) =>
+      id ? actorName.get(id) ?? id : null;
+    const planLabel = (id: string) => planForId(id)?.name ?? id.replace(/_/g, ' ');
+
+    const activeSubscription = subscriptions.find(
+      (s) =>
+        s.status === 'approved' &&
+        !s.revokedAt &&
+        (s.periodEnd === null || s.periodEnd > now),
+    );
+    const latestApproved = subscriptions.find((s) => s.status === 'approved' && !s.revokedAt);
+    const latestRedemption = redemptions[0] ?? null;
+    const premiumActive =
+      user.planType === 'premium' && (!user.planExpiresAt || user.planExpiresAt > now);
+    const revokedSubscription = subscriptions.find((s) => s.revokedAt);
+
+    const premiumSource = activeSubscription
+      ? {
+          kind: 'subscription' as const,
+          label: `${planLabel(activeSubscription.planName)} plan`,
+          detail: activeSubscription.paymentMethod,
+          at: activeSubscription.reviewedAt ?? activeSubscription.createdAt,
+          subscriptionId: activeSubscription.id,
+        }
+      : latestRedemption
+        ? {
+            kind: 'redemption' as const,
+            label: `Redeem code ${latestRedemption.code.code}`,
+            detail: planLabel(latestRedemption.code.planName),
+            at: latestRedemption.redeemedAt,
+            subscriptionId: null,
+          }
+        : latestApproved
+        ? {
+            kind: 'subscription' as const,
+            label: `${planLabel(latestApproved.planName)} plan`,
+            detail:
+              latestApproved.periodEnd && latestApproved.periodEnd <= now
+                ? 'expired'
+                : latestApproved.status,
+            at: latestApproved.reviewedAt ?? latestApproved.createdAt,
+            subscriptionId: latestApproved.id,
+          }
+        : user.premiumRevokedAt
+          ? {
+              kind: 'revoked' as const,
+              label: 'Premium revoked by staff',
+              detail: user.premiumRevokedReason,
+              at: user.premiumRevokedAt,
+              subscriptionId: null,
+            }
+          : user.planType === 'premium' || user.planExpiresAt
+            ? {
+                kind: 'manual' as const,
+                label: 'Granted by staff',
+                detail: 'No subscription or redeem code on record',
+                at: user.createdAt,
+                subscriptionId: null,
+              }
+            : null;
+
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const spendRows = [
+      ...subscriptions
+        .filter((s) => s.status === 'approved')
+        .map((s) => ({
+          amount: s.actualAmount ?? s.amount,
+          currency: s.actualCurrency ?? s.currency,
+        })),
+      ...courseOrders
+        .filter((o) => o.status === 'approved')
+        .map((o) => ({
+          amount: o.actualAmount ?? o.amountEtb,
+          currency: o.actualCurrency ?? o.currency,
+        })),
+    ];
+    const spendByCurrency: Record<string, number> = {};
+    for (const row of spendRows) {
+      spendByCurrency[row.currency] = round2((spendByCurrency[row.currency] ?? 0) + row.amount);
+    }
+
+    const subscriptionCounts = {
+      total: subscriptions.length,
+      approved: subscriptions.filter((s) => s.status === 'approved').length,
+      pending: subscriptions.filter((s) => s.status === 'pending').length,
+      rejected: subscriptions.filter((s) => s.status === 'rejected').length,
+      revoked: subscriptions.filter((s) => s.revokedAt).length,
+    };
+    const orderCounts = {
+      total: courseOrders.length,
+      approved: courseOrders.filter((o) => o.status === 'approved').length,
+      pending: courseOrders.filter((o) => o.status === 'pending').length,
+      rejected: courseOrders.filter((o) => o.status === 'rejected').length,
+      refunded: courseOrders.filter((o) => o.status === 'refunded').length,
+    };
+
+    const subscriptionRows = subscriptions.map((s) => ({
+      id: s.id,
+      planName: s.planName,
+      planLabel: planLabel(s.planName),
+      paymentMethod: s.paymentMethod,
+      amount: s.amount,
+      currency: s.currency,
+      status: s.status,
+      txReference: s.txReference,
+      createdAt: s.createdAt,
+      rejectionReason: s.rejectionReason,
+      pendingReason: s.pendingReason,
+      actualAmount: s.actualAmount,
+      actualCurrency: s.actualCurrency,
+      paymentRail: s.paymentRail,
+      reviewedBy: s.reviewedBy,
+      reviewedByName: nameOf(s.reviewedBy),
+      reviewedAt: s.reviewedAt,
+      gatewayMetadata: s.gatewayMetadata,
+      periodStart: s.periodStart,
+      periodEnd: s.periodEnd,
+      revokedAt: s.revokedAt,
+      revokedBy: s.revokedBy,
+      revokedByName: nameOf(s.revokedBy),
+      revokeReason: s.revokeReason,
+      references: s.paymentRefs,
+      tikur: s.tikur
+        ? {
+            paymentNumber: s.tikur.paymentNumber,
+            status: s.tikur.status,
+            amount: s.tikur.amount,
+            currency: s.tikur.currency,
+            reference: s.tikur.reference,
+            payerName: s.tikur.payerName,
+            bankCode: s.tikur.bankCode,
+            verificationId: s.tikur.verificationId,
+            verifiedAt: s.tikur.verifiedAt,
+            expiresAt: s.tikur.expiresAt,
+            raw: s.tikur.raw,
+          }
+        : null,
+    }));
+
+    const orderRows = courseOrders.map((o) => ({
+      id: o.id,
+      kind: o.kind,
+      amountEtb: o.amountEtb,
+      currency: o.currency,
+      status: o.status,
+      paymentMethod: o.paymentMethod,
+      accessDays: o.accessDays,
+      createdAt: o.createdAt,
+      approvedAt: o.approvedAt,
+      rejectionReason: o.rejectionReason,
+      pendingReason: o.pendingReason,
+      actualAmount: o.actualAmount,
+      actualCurrency: o.actualCurrency,
+      paymentRail: o.paymentRail,
+      reviewedBy: o.reviewedBy,
+      reviewedByName: nameOf(o.reviewedBy),
+      reviewedAt: o.reviewedAt,
+      gatewayMetadata: o.gatewayMetadata,
+      course: o.course,
+      access: o.access
+        ? {
+            id: o.access.id,
+            status: o.access.status,
+            source: o.access.source,
+            startsAt: o.access.startsAt,
+            expiresAt: o.access.expiresAt,
+            downloadAllowed: o.access.downloadAllowed,
+          }
+        : null,
+      tikur: o.tikur
+        ? {
+            paymentNumber: o.tikur.paymentNumber,
+            status: o.tikur.status,
+            amount: o.tikur.amount,
+            currency: o.tikur.currency,
+            reference: o.tikur.reference,
+            payerName: o.tikur.payerName,
+            bankCode: o.tikur.bankCode,
+            verificationId: o.tikur.verificationId,
+            verifiedAt: o.tikur.verifiedAt,
+            expiresAt: o.tikur.expiresAt,
+            raw: o.tikur.raw,
+          }
+        : null,
+    }));
+
+    // ---- One reverse-chronological account history ----
+    type ProfileEvent = {
+      id: string;
+      kind: string;
+      title: string;
+      detail?: string | null;
+      at: Date;
+      amount?: number | null;
+      currency?: string | null;
+      status?: string | null;
+    };
+    const events: ProfileEvent[] = [
+      {
+        id: `user-${user.id}`,
+        kind: 'account',
+        title: 'Account created',
+        detail: user.email,
+        at: user.createdAt,
+        status: 'created',
+      },
+    ];
+    for (const s of subscriptions) {
+      events.push({
+        id: `sub-${s.id}`,
+        kind: 'premium',
+        title: `Premium payment ${s.status} — ${planLabel(s.planName)}`,
+        detail: `${(s.actualAmount ?? s.amount).toLocaleString('en-US')} ${s.actualCurrency ?? s.currency}${
+          s.paymentRail || s.paymentMethod ? ` · ${s.paymentRail ?? s.paymentMethod}` : ''
+        }${s.rejectionReason || s.pendingReason ? ` · ${s.rejectionReason ?? s.pendingReason}` : ''}`,
+        at: s.reviewedAt ?? s.createdAt,
+        amount: s.actualAmount ?? s.amount,
+        currency: s.actualCurrency ?? s.currency,
+        status: s.status,
+      });
+      if (s.revokedAt) {
+        events.push({
+          id: `sub-revoke-${s.id}`,
+          kind: 'moderation',
+          title: 'Premium pass revoked',
+          detail: `${nameOf(s.revokedBy) ?? 'Staff'}${s.revokeReason ? ` — ${s.revokeReason}` : ''}`,
+          at: s.revokedAt,
+          status: 'revoked',
+        });
+      }
+    }
+    for (const o of courseOrders) {
+      events.push({
+        id: `order-${o.id}`,
+        kind: o.kind === 'extra_download' ? 'extra-download' : 'purchase',
+        title: `${o.kind === 'extra_download' ? 'Extra download' : 'Course purchase'} ${o.status} — ${o.course.title}`,
+        detail: `${(o.actualAmount ?? o.amountEtb).toLocaleString('en-US')} ${o.actualCurrency ?? o.currency}${
+          o.rejectionReason || o.pendingReason ? ` · ${o.rejectionReason ?? o.pendingReason}` : ''
+        }`,
+        at: o.approvedAt ?? o.reviewedAt ?? o.createdAt,
+        amount: o.actualAmount ?? o.amountEtb,
+        currency: o.actualCurrency ?? o.currency,
+        status: o.status,
+      });
+    }
+    for (const a of courseAccess) {
+      events.push({
+        id: `access-${a.id}`,
+        kind: 'access',
+        title: `Course access ${a.status} — ${a.course.title}`,
+        detail: `${a.source}${a.expiresAt ? ` · until ${a.expiresAt.toISOString().slice(0, 10)}` : ' · no end date'}${
+          a.revokedReason ? ` · ${a.revokedReason}` : ''
+        }`,
+        at: a.revokedAt ?? a.createdAt,
+        status: a.status,
+      });
+    }
+    for (const r of redemptions) {
+      events.push({
+        id: `redeem-${r.id}`,
+        kind: 'redeem',
+        title: `Redeem code used — ${planLabel(r.code.planName)}`,
+        detail: r.code.code,
+        at: r.redeemedAt,
+        status: 'redeemed',
+      });
+    }
+    for (const r of reviews) {
+      events.push({
+        id: `review-${r.id}`,
+        kind: 'review',
+        title: `Review written — ${r.course.title}`,
+        detail: r.body.slice(0, 200),
+        at: r.createdAt,
+        status: 'published',
+      });
+    }
+    for (const d of downloads) {
+      events.push({
+        id: `download-${d.id}`,
+        kind: 'download',
+        title: `Downloaded — ${d.course.title}`,
+        detail: [d.lesson?.title, d.method, d.quality].filter(Boolean).join(' · '),
+        at: d.createdAt,
+        status: 'downloaded',
+      });
+    }
+    for (const c of certificates) {
+      events.push({
+        id: `cert-${c.id}`,
+        kind: 'certificate',
+        title: `Certificate issued — ${c.course.title}`,
+        detail: c.serial,
+        at: c.issuedAt,
+        status: 'issued',
+      });
+    }
+    for (const t of tickets) {
+      events.push({
+        id: `ticket-${t.id}`,
+        kind: 'support',
+        title: `Support ticket ${t.status}${t.subject ? ` — ${t.subject}` : ''}`,
+        detail: `${t._count.messages} message${t._count.messages === 1 ? '' : 's'}${t.repliedAt ? ' · replied' : ''}`,
+        at: t.lastMessageAt,
+        status: t.status,
+      });
+    }
+    const actionLabel = (path: string) => {
+      if (path.includes('/premium/revoke')) return 'Premium revoked';
+      if (path.includes('/premium/restore')) return 'Premium restored';
+      if (path.includes('/ban')) return 'Account banned';
+      if (path.includes('/unban')) return 'Account unbanned';
+      if (path.includes('/suspend')) return 'Account suspended';
+      if (path.includes('/restore-suspension')) return 'Suspension lifted';
+      if (path.includes('/role')) return 'Staff role changed';
+      return 'Account updated';
+    };
+    for (const row of audit) {
+      let reason = '';
+      try {
+        const body = JSON.parse(row.summary ?? '{}') as { reason?: unknown; isStaff?: unknown };
+        if (typeof body.reason === 'string') reason = body.reason;
+        else if (typeof body.isStaff === 'boolean') reason = body.isStaff ? 'made staff' : 'staff access removed';
+      } catch {
+        /* a malformed audit row is still worth showing */
+      }
+      events.push({
+        id: `audit-${row.id}`,
+        kind: 'moderation',
+        title: actionLabel(row.path),
+        detail: `${row.actor ?? 'Staff'}${reason ? ` — ${reason}` : ''}${row.status >= 400 ? ` (failed: ${row.result ?? row.status})` : ''}`,
+        at: row.createdAt,
+        status: row.status >= 400 ? 'failed' : 'done',
+      });
+    }
+    events.sort((a, b) => b.at.getTime() - a.at.getTime());
+
+    return {
+      user: {
+        ...user,
+        telegramId: user.telegramId === null ? null : String(user.telegramId),
+        googleLinked: Boolean(user.googleId),
+        githubLinked: Boolean(user.githubId),
+        state: user.bannedAt ? 'banned' : user.suspendedAt ? 'suspended' : 'active',
+        bannedByName: nameOf(user.bannedBy),
+        suspendedByName: nameOf(user.suspendedBy),
+        premiumRevokedByName: nameOf(user.premiumRevokedBy),
+      },
+      premium: {
+        active: premiumActive,
+        planType: user.planType,
+        expiresAt: user.planExpiresAt,
+        source: premiumSource,
+        revokedAt: user.premiumRevokedAt,
+        revokeReason: user.premiumRevokedReason,
+        revokedByName: nameOf(user.premiumRevokedBy),
+        activeSubscriptionId: activeSubscription?.id ?? null,
+        revokedSubscription: revokedSubscription
+          ? {
+              id: revokedSubscription.id,
+              planName: revokedSubscription.planName,
+              revokedAt: revokedSubscription.revokedAt,
+              revokeReason: revokedSubscription.revokeReason,
+              revokedByName: nameOf(revokedSubscription.revokedBy),
+            }
+          : null,
+      },
+      counts: {
+        ...user._count,
+        activeSessions,
+        approvedSubscriptions: subscriptionCounts.approved,
+        pendingSubscriptions: subscriptionCounts.pending,
+        approvedCourseOrders: orderCounts.approved,
+        pendingCourseOrders: orderCounts.pending,
+        activeCourseAccess: courseAccess.filter((a) => a.status === 'active').length,
+        totalSpentEtb: spendByCurrency.ETB ?? 0,
+      },
+      spend: {
+        byCurrency: spendByCurrency,
+        rows: spendRows.length,
+      },
+      subscriptionCounts,
+      orderCounts,
+      subscriptions: subscriptionRows,
+      courseOrders: orderRows,
+      courseAccess: courseAccess.map((a) => ({
+        id: a.id,
+        source: a.source,
+        status: a.status,
+        startsAt: a.startsAt,
+        expiresAt: a.expiresAt,
+        downloadAllowed: a.downloadAllowed,
+        revokedAt: a.revokedAt,
+        revokedReason: a.revokedReason,
+        createdAt: a.createdAt,
+        course: a.course,
+      })),
+      redemptions: redemptions.map((r) => ({
+        id: r.id,
+        redeemedAt: r.redeemedAt,
+        code: r.code.code,
+        planName: r.code.planName,
+        planLabel: planLabel(r.code.planName),
+        maxUses: r.code.maxUses,
+        usedCount: r.code.usedCount,
+      })),
+      reviews: reviews.map((r) => ({
+        id: r.id,
+        body: r.body,
+        containsSpoilers: r.containsSpoilers,
+        createdAt: r.createdAt,
+        upvoteCount: r._count.upvotedBy,
+        replyCount: r._count.replies,
+        course: r.course,
+      })),
+      downloads: downloads.map((d) => ({
+        id: d.id,
+        createdAt: d.createdAt,
+        method: d.method,
+        quality: d.quality,
+        lesson: d.lesson,
+        course: d.course,
+      })),
+      certificates: certificates.map((c) => ({
+        id: c.id,
+        serial: c.serial,
+        issuedAt: c.issuedAt,
+        course: c.course,
+      })),
+      tickets,
+      sessions: { total: user._count.sessions, active: activeSessions, recent: sessions },
+      history: events.slice(0, 150).map((event) => ({
+        ...event,
+        at: event.at.toISOString(),
+      })),
+    };
+  }
+
+  /** A moderation reason is required and must say something real. */
+  private moderationReason(raw: unknown): string {
+    const reason = typeof raw === 'string' ? raw.trim() : '';
+    if (reason.length < 3) {
+      throw new BadRequestException('A reason of at least 3 characters is required');
+    }
+    if (reason.length > 500) {
+      throw new BadRequestException('Keep the reason under 500 characters');
+    }
+    return reason;
+  }
+
+  /** Staff-only target lookup that also refuses actions against yourself. */
+  private async moderationTarget(actorId: string, targetId: string) {
+    await this.assertStaff(actorId);
+    if (actorId === targetId) {
+      throw new BadRequestException('You cannot moderate your own account');
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetId },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        planType: true,
+        planExpiresAt: true,
+        bannedAt: true,
+        suspendedAt: true,
+        premiumRevokedAt: true,
+      },
+    });
+    if (!target) throw new NotFoundException('User not found');
+    return target;
+  }
+
+  /**
+   * Stop a pass without losing the record of it. The expiry is kept so Restore
+   * can distinguish "still inside the paid period" from "the pass ran out".
+   */
+  async revokePremium(actorId: string, targetId: string, body: { reason?: string }) {
+    const reason = this.moderationReason(body.reason);
+    const target = await this.moderationTarget(actorId, targetId);
+    if (!target.planType || target.planType !== 'premium') {
+      throw new BadRequestException('This account is not on Premium');
+    }
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: targetId },
+        data: {
+          planType: 'free',
+          premiumRevokedAt: now,
+          premiumRevokedReason: reason,
+          premiumRevokedBy: actorId,
+        },
+      }),
+      this.prisma.subscription.updateMany({
+        where: {
+          userId: targetId,
+          status: 'approved',
+          revokedAt: null,
+          OR: [{ periodEnd: null }, { periodEnd: { gt: now } }],
+        },
+        data: { revokedAt: now, revokedBy: actorId, revokeReason: reason },
+      }),
+      // A pass can have unlocked specific courses. Those are plan-derived
+      // (`source: 'subscription'`), not purchases, so they stop with the pass.
+      // An `extra_download` grant was paid for as its own order and must stay.
+      this.prisma.courseAccess.updateMany({
+        where: {
+          userId: targetId,
+          status: 'active',
+          source: 'subscription',
+        },
+        data: { status: 'revoked', revokedAt: now, revokedReason: `Premium revoked: ${reason}` },
+      }),
+    ]);
+    return {
+      planType: 'free',
+      premiumRevokedAt: now,
+      message: `Premium revoked for ${target.email}. ${target.planExpiresAt ? `The paid period ran to ${target.planExpiresAt.toISOString().slice(0, 10)}.` : ''}`.trim(),
+    };
+  }
+
+  /** Undo a revocation while the paid period is still running. */
+  async restorePremium(actorId: string, targetId: string, body: { reason?: string } = {}) {
+    await this.assertStaff(actorId);
+    const target = await this.moderationTarget(actorId, targetId);
+    if (target.bannedAt || target.suspendedAt) {
+      throw new BadRequestException('Restore the account before restoring Premium');
+    }
+    if (!target.premiumRevokedAt) {
+      throw new BadRequestException('Premium is not revoked on this account');
+    }
+    if (target.planExpiresAt && target.planExpiresAt <= new Date()) {
+      throw new BadRequestException(
+        `The paid period ended on ${target.planExpiresAt.toISOString().slice(0, 10)} — grant a new plan instead.`,
+      );
+    }
+    const note = body.reason?.trim() ? ` — ${body.reason.trim().slice(0, 500)}` : '';
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: targetId },
+        data: {
+          planType: 'premium',
+          premiumRevokedAt: null,
+          premiumRevokedReason: null,
+          premiumRevokedBy: null,
+        },
+      }),
+      this.prisma.subscription.updateMany({
+        where: {
+          userId: targetId,
+          status: 'approved',
+          revokedAt: { not: null },
+          OR: [{ periodEnd: null }, { periodEnd: { gt: new Date() } }],
+        },
+        data: { revokedAt: null, revokedBy: null, revokeReason: null },
+      }),
+    ]);
+    return {
+      planType: 'premium',
+      message: `Premium restored for ${target.email}${note}`,
+    };
+  }
+
+  /** Temporary lock: the account can be restored without losing its history. */
+  async suspendUser(actorId: string, targetId: string, body: { reason?: string }) {
+    const reason = this.moderationReason(body.reason);
+    const target = await this.moderationTarget(actorId, targetId);
+    if (target.bannedAt) throw new BadRequestException('This account is banned; lift the ban first');
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: targetId },
+        data: { suspendedAt: now, suspendedReason: reason, suspendedBy: actorId },
+      }),
+      this.prisma.session.updateMany({ where: { userId: targetId, active: true }, data: { active: false } }),
+    ]);
+    return { state: 'suspended', suspendedAt: now, message: `${target.email} is suspended` };
+  }
+
+  async restoreSuspendedUser(actorId: string, targetId: string) {
+    const target = await this.moderationTarget(actorId, targetId);
+    if (target.bannedAt) throw new BadRequestException('This account is banned; lift the ban first');
+    if (!target.suspendedAt) throw new BadRequestException('This account is not suspended');
+    await this.prisma.user.update({
+      where: { id: targetId },
+      data: { suspendedAt: null, suspendedReason: null, suspendedBy: null },
+    });
+    return { state: 'active', message: `${target.email} can sign in again` };
+  }
+
+  /** Permanent lock until an admin lifts it. Existing sessions end at once. */
+  async banUser(actorId: string, targetId: string, body: { reason?: string }) {
+    const reason = this.moderationReason(body.reason);
+    const target = await this.moderationTarget(actorId, targetId);
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: targetId },
+        data: {
+          bannedAt: now,
+          bannedReason: reason,
+          bannedBy: actorId,
+          suspendedAt: null,
+          suspendedReason: null,
+          suspendedBy: null,
+        },
+      }),
+      this.prisma.session.updateMany({ where: { userId: targetId, active: true }, data: { active: false } }),
+    ]);
+    return { state: 'banned', bannedAt: now, message: `${target.email} is banned` };
+  }
+
+  async unbanUser(actorId: string, targetId: string) {
+    const target = await this.moderationTarget(actorId, targetId);
+    if (!target.bannedAt) throw new BadRequestException('This account is not banned');
+    await this.prisma.user.update({
+      where: { id: targetId },
+      data: { bannedAt: null, bannedReason: null, bannedBy: null },
+    });
+    return { state: target.suspendedAt ? 'suspended' : 'active', message: `${target.email} can sign in again` };
   }
 
   /** Promote/demote a user to/from staff. Staff can't demote themselves (no lockout). */

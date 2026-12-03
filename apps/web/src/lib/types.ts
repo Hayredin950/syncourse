@@ -604,10 +604,18 @@ export interface AdminUserRow {
   isStaff: boolean;
   isVerified: boolean;
   planType: string;
+  planExpiresAt: string | null;
+  premiumActive: boolean;
+  premiumRevokedAt: string | null;
+  bannedAt: string | null;
+  suspendedAt: string | null;
+  state: "active" | "banned" | "suspended" | string;
   createdAt: string;
   downloads: number;
   reviews: number;
   lists: number;
+  subscriptions: number;
+  courseOrders: number;
 }
 
 export interface AdminStats {
@@ -710,6 +718,245 @@ export interface AdminCourseOrderRow {
     expiresAt: string | null;
     raw: unknown;
   } | null;
+}
+
+export interface AdminUserSubscription {
+  id: string;
+  planName: string;
+  planLabel: string;
+  paymentMethod: string;
+  amount: number;
+  currency: string;
+  status: string;
+  txReference: string | null;
+  createdAt: string;
+  rejectionReason: string | null;
+  pendingReason: string | null;
+  actualAmount: number | null;
+  actualCurrency: string | null;
+  paymentRail: string | null;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  gatewayMetadata: unknown;
+  periodStart: string | null;
+  periodEnd: string | null;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  revokedByName: string | null;
+  revokeReason: string | null;
+  references: { id: string; reference: string; verified: boolean; submittedAt: string }[];
+  tikur: {
+    paymentNumber: string;
+    status: string;
+    amount: number;
+    currency: string;
+    reference: string | null;
+    payerName: string | null;
+    bankCode: string | null;
+    verificationId: string | null;
+    verifiedAt: string | null;
+    expiresAt: string | null;
+    raw: unknown;
+  } | null;
+}
+
+export interface AdminUserCourseOrder {
+  id: string;
+  kind: string;
+  amountEtb: number;
+  currency: string;
+  status: string;
+  paymentMethod: string;
+  accessDays: number;
+  createdAt: string;
+  approvedAt: string | null;
+  rejectionReason: string | null;
+  pendingReason: string | null;
+  actualAmount: number | null;
+  actualCurrency: string | null;
+  paymentRail: string | null;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  gatewayMetadata: unknown;
+  course: { id: string; title: string; slug: string; thumbnailUrl: string | null };
+  access: {
+    id: string;
+    status: string;
+    source: string;
+    startsAt: string;
+    expiresAt: string | null;
+    downloadAllowed: boolean;
+  } | null;
+  tikur: {
+    paymentNumber: string;
+    status: string;
+    amount: number;
+    currency: string;
+    reference: string | null;
+    payerName: string | null;
+    bankCode: string | null;
+    verificationId: string | null;
+    verifiedAt: string | null;
+    expiresAt: string | null;
+    raw: unknown;
+  } | null;
+}
+
+export interface AdminUserCourseAccess {
+  id: string;
+  source: string;
+  status: string;
+  startsAt: string;
+  expiresAt: string | null;
+  downloadAllowed: boolean;
+  revokedAt: string | null;
+  revokedReason: string | null;
+  createdAt: string;
+  course: { id: string; title: string; slug: string; thumbnailUrl: string | null };
+}
+
+export interface AdminUserHistoryEvent {
+  id: string;
+  kind: string;
+  title: string;
+  detail?: string | null;
+  at: string;
+  amount?: number | null;
+  currency?: string | null;
+  status?: string | null;
+}
+
+export interface AdminUserProfile {
+  user: {
+    id: string;
+    name: string;
+    username: string;
+    email: string;
+    avatarUrl: string | null;
+    gender: string | null;
+    isVerified: boolean;
+    isStaff: boolean;
+    planType: string;
+    planExpiresAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+    onboardedAt: string | null;
+    yearOfStudy: number | null;
+    department: string | null;
+    university: string | null;
+    telegramId: string | null;
+    telegramUsername: string | null;
+    googleLinked: boolean;
+    githubLinked: boolean;
+    state: "active" | "banned" | "suspended" | string;
+    bannedAt: string | null;
+    bannedReason: string | null;
+    bannedByName: string | null;
+    suspendedAt: string | null;
+    suspendedReason: string | null;
+    suspendedByName: string | null;
+    premiumRevokedAt: string | null;
+    premiumRevokedReason: string | null;
+    premiumRevokedByName: string | null;
+  };
+  premium: {
+    active: boolean;
+    planType: string;
+    expiresAt: string | null;
+    source: {
+      kind: "subscription" | "redemption" | "manual" | "revoked" | string;
+      label: string;
+      detail: string | null;
+      at: string;
+      subscriptionId: string | null;
+    } | null;
+    revokedAt: string | null;
+    revokeReason: string | null;
+    revokedByName: string | null;
+    activeSubscriptionId: string | null;
+    revokedSubscription: {
+      id: string;
+      planName: string;
+      revokedAt: string;
+      revokeReason: string | null;
+      revokedByName: string | null;
+    } | null;
+  };
+  counts: {
+    downloads: number;
+    reviews: number;
+    lists: number;
+    subscriptions: number;
+    courseOrders: number;
+    courseAccess: number;
+    certificates: number;
+    supportTickets: number;
+    sessions: number;
+    activeSessions: number;
+    approvedSubscriptions: number;
+    pendingSubscriptions: number;
+    approvedCourseOrders: number;
+    pendingCourseOrders: number;
+    activeCourseAccess: number;
+    totalSpentEtb: number;
+  };
+  spend: { byCurrency: Record<string, number>; rows: number };
+  subscriptionCounts: { total: number; approved: number; pending: number; rejected: number; revoked: number };
+  orderCounts: { total: number; approved: number; pending: number; rejected: number; refunded: number };
+  subscriptions: AdminUserSubscription[];
+  courseOrders: AdminUserCourseOrder[];
+  courseAccess: AdminUserCourseAccess[];
+  redemptions: {
+    id: string;
+    redeemedAt: string;
+    code: string;
+    planName: string;
+    planLabel: string;
+    maxUses: number;
+    usedCount: number;
+  }[];
+  reviews: {
+    id: string;
+    body: string;
+    containsSpoilers: boolean;
+    createdAt: string;
+    upvoteCount: number;
+    replyCount: number;
+    course: { id: string; title: string; slug: string };
+  }[];
+  downloads: {
+    id: string;
+    createdAt: string;
+    method: string;
+    quality: string | null;
+    lesson: { id: string; title: string } | null;
+    course: { id: string; title: string; slug: string };
+  }[];
+  certificates: {
+    id: string;
+    serial: string;
+    issuedAt: string;
+    course: { id: string; title: string; slug: string };
+  }[];
+  tickets: {
+    id: string;
+    subject: string | null;
+    status: string;
+    priority: string;
+    createdAt: string;
+    updatedAt: string;
+    lastMessageAt: string;
+    repliedAt: string | null;
+    _count: { messages: number };
+  }[];
+  sessions: {
+    total: number;
+    active: number;
+    recent: { id: string; device: string | null; ip: string | null; active: boolean; createdAt: string }[];
+  };
+  history: AdminUserHistoryEvent[];
 }
 
 export interface AdminLecturerRow {

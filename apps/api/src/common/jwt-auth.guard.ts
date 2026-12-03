@@ -42,9 +42,17 @@ export class JwtAuthGuard implements CanActivate {
     if (!payload?.sub || !payload?.sid) return null;
     const session = await this.prisma.session.findUnique({
       where: { id: payload.sid },
-      select: { userId: true, active: true },
+      select: {
+        userId: true,
+        active: true,
+        user: { select: { bannedAt: true, suspendedAt: true } },
+      },
     });
     if (!session || !session.active || session.userId !== payload.sub) return null;
+    // Moderation must stop an already-issued token too, not only the next
+    // sign-in. Banning or suspending also deactivates sessions, so this is the
+    // second lock: a race between the write and a request cannot slip through.
+    if (session.user.bannedAt || session.user.suspendedAt) return null;
     return {
       id: payload.sub,
       email: payload.email ?? '',

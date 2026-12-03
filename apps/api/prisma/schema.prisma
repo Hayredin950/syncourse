@@ -487,6 +487,20 @@ model User {
   isStaff          Boolean   @default(false)
   planType         String    @default("free") // free | premium
   planExpiresAt    DateTime?
+  /// Moderation. A banned reader cannot open a session or use an existing
+  /// token; suspension has the same enforcement but is presented as temporary.
+  /// The reason and actor are kept so the account page can explain the state.
+  bannedAt         DateTime?
+  bannedReason     String?
+  bannedBy         String?
+  suspendedAt      DateTime?
+  suspendedReason  String?
+  suspendedBy      String?
+  /// Set when staff revoke a pass. `planType` becomes free but the expiry is
+  /// kept, so Restore can tell "still inside the paid period" from "expired".
+  premiumRevokedAt     DateTime?
+  premiumRevokedReason String?
+  premiumRevokedBy     String?
   /// Set once the reader finishes or skips the welcome flow. Null means "show
   /// onboarding", so a brand-new account sees it exactly once.
   onboardedAt      DateTime?
@@ -855,6 +869,13 @@ model Subscription {
   gatewayMetadata Json?
   periodStart   DateTime?
   periodEnd     DateTime?
+  /// Staff revocation of a granted pass. `planType` is set back to free when a
+  /// pass is revoked; these fields keep the who/why so a restore is explainable
+  /// instead of a silent flip. `planExpiresAt` is left untouched so the admin
+  /// page can still say how much time the pass had left.
+  revokedAt     DateTime?
+  revokedBy     String?
+  revokeReason  String?
   createdAt     DateTime           @default(now())
   user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   paymentRefs   PaymentReference[]

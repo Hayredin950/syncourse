@@ -386,6 +386,29 @@ export class AuthService {
    * instead of leaving a growing pile of valid ones behind.
    */
   private async openSession(userId: string, device: string) {
+    // A banned or suspended account must not receive a new token from any
+    // sign-in path (password, verification, Google, GitHub). The interceptor on
+    // the account page also deactivates existing sessions, but a suspended
+    // reader who kept a tab open would otherwise be able to sign in again.
+    const account = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { bannedAt: true, bannedReason: true, suspendedAt: true, suspendedReason: true },
+    });
+    if (!account) throw new UnauthorizedException('User not found');
+    if (account.bannedAt) {
+      throw new ForbiddenException(
+        account.bannedReason
+          ? `This account is banned: ${account.bannedReason}`
+          : 'This account is banned. Contact support if you believe this is a mistake.',
+      );
+    }
+    if (account.suspendedAt) {
+      throw new ForbiddenException(
+        account.suspendedReason
+          ? `This account is suspended: ${account.suspendedReason}`
+          : 'This account is suspended. Contact support if you believe this is a mistake.',
+      );
+    }
     const session = await this.prisma.session.create({
       data: { userId, device, ip: 'n/a', active: true },
     });

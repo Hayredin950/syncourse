@@ -1089,7 +1089,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         break;
       }
       case '/links':
-        await this.sendBotLinks(chatId, threadId);
+        await this.sendBotLinks(chatId, threadId, undefined, fromId);
         break;
       case '/help':
         await this.pushNav(fromId, { key: 'help' });
@@ -1689,7 +1689,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.pushNav(uid, { key: 'home' });
       await this.sendWelcome(chatId, undefined, msgId, uid);
     } else if (data === 'links') {
-      await this.sendBotLinks(chatId, undefined, msgId);
+      await this.sendBotLinks(chatId, undefined, msgId, uid);
     } else if (data === 'stats') {
       await this.pushNav(uid, { key: 'stats' });
       await this.sendStats(chatId, undefined, msgId, uid);
@@ -1834,7 +1834,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.sendRandomCourse(chatId, threadId, undefined, userId);
         break;
       case QUICK.links:
-        await this.sendBotLinks(chatId, threadId);
+        await this.sendBotLinks(chatId, threadId, undefined, userId);
         break;
       case QUICK.support:
         await this.pushNav(userId, { key: 'support' });
@@ -4100,14 +4100,47 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * `/links` and the Home button: every channel, group and page the owner has
    * added, as URL buttons. Internal paths open the web app; external links open
    * where they point.
+   *
+   * When a Telegram user id is supplied, a chat the reader has already joined
+   * is not offered again. The check is deliberately per link and never fatal:
+   * a chat Telegram cannot answer for stays visible with its join button.
    */
-  private async sendBotLinks(chatId: number, threadId?: number | null, editMessageId?: number) {
-    const links = await this.enabledBotLinks();
-    if (!links.length) {
+  private async sendBotLinks(
+    chatId: number,
+    threadId?: number | null,
+    editMessageId?: number,
+    userId?: number,
+  ) {
+    const all = await this.enabledBotLinks();
+    if (!all.length) {
       await this.sendText(
         chatId,
         'No links have been added yet. Ask an admin to add one in the dashboard.',
         threadId,
+      );
+      return;
+    }
+    let links = all;
+    if (userId) {
+      const checks = await Promise.all(
+        all.map(async (link) => ({
+          link,
+          joined:
+            link.kind === 'telegram' && link.chatRef
+              ? await this.membership(link.chatRef, userId)
+              : null,
+        })),
+      );
+      // `null` means "not checkable" or "could not ask" and stays visible.
+      links = pendingGateLinks(checks);
+    }
+    if (!links.length) {
+      await this.sendRich(
+        chatId,
+        `${this.brandHeader('Links')}\n\n` +
+          `You are already in every channel and group this bot links to. Nothing left to join.`,
+        threadId,
+        [],
       );
       return;
     }

@@ -14,7 +14,10 @@ import type { PrismaService } from '../prisma/prisma.service';
  * session row is gone or inactive must not open a protected route.
  */
 
-const sessions = new Map<string, { userId: string; active: boolean }>();
+const sessions = new Map<
+  string,
+  { userId: string; active: boolean; user: { bannedAt: Date | null; suspendedAt: Date | null } }
+>();
 
 const prisma = {
   session: {
@@ -28,6 +31,8 @@ const jwt = {
     if (token === 'reset') return { sub: 'u1', purpose: 'reset' };
     if (token === 'legacy') return { sub: 'u1', email: 'a@b.c', username: 'a' };
     if (token === 'stale') return { sub: 'u1', sid: 's-stale' };
+    if (token === 'banned') return { sub: 'u1', sid: 's-banned' };
+    if (token === 'suspended') return { sub: 'u1', sid: 's-suspended' };
     return { sub: 'u1', email: 'a@b.c', username: 'a', sid: 's-live' };
   },
 };
@@ -57,8 +62,10 @@ const status = (e: unknown) => (e as { getStatus?: () => number }).getStatus?.()
 
 test.beforeEach(() => {
   sessions.clear();
-  sessions.set('s-live', { userId: 'u1', active: true });
-  sessions.set('s-stale', { userId: 'u1', active: false });
+  sessions.set('s-live', { userId: 'u1', active: true, user: { bannedAt: null, suspendedAt: null } });
+  sessions.set('s-stale', { userId: 'u1', active: false, user: { bannedAt: null, suspendedAt: null } });
+  sessions.set('s-banned', { userId: 'u1', active: true, user: { bannedAt: new Date(), suspendedAt: null } });
+  sessions.set('s-suspended', { userId: 'u1', active: true, user: { bannedAt: null, suspendedAt: new Date() } });
 });
 
 test('a public route stays open and still resolves the viewer', async () => {
@@ -110,4 +117,24 @@ test('a protected route accepts a live session', async () => {
   const { ctx, request } = context('good');
   assert.equal(await guardFor(false).canActivate(ctx), true);
   assert.equal((request.user as { id: string }).id, 'u1');
+});
+
+test('a banned account cannot use an already-issued token', async () => {
+  await assert.rejects(
+    () => guardFor(false).canActivate(context('banned').ctx),
+    (e) => status(e) === 401,
+  );
+});
+
+test('a suspended account cannot use an already-issued token', async () => {
+  await assert.rejects(
+    () => guardFor(false).canActivate(context('suspended').ctx),
+    (e) => status(e) === 401,
+  );
+});
+
+test('a banned account is anonymous on a public route', async () => {
+  const { ctx, request } = context('banned');
+  assert.equal(await guardFor(true).canActivate(ctx), true);
+  assert.equal(request.user, undefined);
 });

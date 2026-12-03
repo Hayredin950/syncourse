@@ -21,6 +21,12 @@ import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { Public } from '../common/public.decorator';
 
+class ModerationReasonDto {
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
 class AdminLessonDto {
   /** Existing lesson id, so an edit can update that row in place. */
   @IsOptional()
@@ -692,6 +698,61 @@ export class AdminController {
   @Get('users')
   listUsers(@CurrentUser() user: AuthUser) {
     return this.admin.listUsers(user.id);
+  }
+
+  /** Staff-only. Full profile: status, Premium source, purchases, history. */
+  @Get('users/:id')
+  userProfile(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.admin.userProfile(user.id, id);
+  }
+
+  /** Staff-only. Stop or restore a Premium pass (reason required to stop). */
+  @Post('users/:id/premium/revoke')
+  revokePremium(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body: ModerationReasonDto,
+  ) {
+    return this.admin.revokePremium(user.id, id, body);
+  }
+
+  @Post('users/:id/premium/restore')
+  restorePremium(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body: ModerationReasonDto,
+  ) {
+    return this.admin.restorePremium(user.id, id, body);
+  }
+
+  /** Staff-only. Temporary account lock; the history and purchases stay. */
+  @Post('users/:id/suspend')
+  suspendUser(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body: ModerationReasonDto,
+  ) {
+    return this.admin.suspendUser(user.id, id, body);
+  }
+
+  @Post('users/:id/restore-suspension')
+  restoreSuspendedUser(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.admin.restoreSuspendedUser(user.id, id);
+  }
+
+  /** Staff-only. Ban until lifted. Existing sessions are ended immediately. */
+  @Post('users/:id/ban')
+  banUser(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() body: ModerationReasonDto,
+  ) {
+    return this.admin.banUser(user.id, id, body);
+  }
+
+  @Post('users/:id/unban')
+  unbanUser(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.admin.unbanUser(user.id, id);
   }
 
   /** Staff-only. Promote or demote a user to/from staff (admins can't demote themselves). */

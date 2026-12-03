@@ -282,13 +282,107 @@ depends on Telegram's `getChatMember` answer for the reader.
 
 ---
 
-## T-018 — Decide whether `/links` also hides joined chats
+## T-018 — `/links` must hide joined chats
 
-**Request.** Ambiguous part of T-017: `/links` is a directory of every enabled
-link. It still shows a channel after the reader joins it.
+**Request.** "if still a problem fix it check the current situation and what
+happened after". Confirmed still open: `sendBotLinks()` takes no `userId` and
+lists every enabled Telegram link, so a reader who joined the channel is still
+offered it.
 
-**Status:** todo — waiting for the user. The join gate is fixed; the directory
-is intentionally complete.
+**Acceptance.** A signed-in reader sees only Telegram links Telegram says they
+are not in; unverifiable checks (`null`) stay visible; non-Telegram and
+non-gated links are unchanged; a reader with no user id still gets the full
+directory.
+
+**Status:** done
+**Evidence:** `sendBotLinks()` now takes an optional Telegram user id and filters
+the enabled list through `pendingGateLinks()` after `membership()` per chat; the
+`/links` command, the `links` callback button and `QUICK.links` all pass the
+caller's id. Empty state reads “You are already in every channel and group this
+bot links to. Nothing left to join.” `npm run test:bot-links -w apps/api` 5/5 and
+`npm run typecheck -w apps/api` pass. Live `getChatMember` could not be exercised
+locally because `TELEGRAM_BOT_TOKEN` is empty; a `null` answer deliberately stays
+visible, so the deployed bot is the only place the join answer is known.
+
+---
+
+## T-019 — Admin user 360 profile
+
+**Request.** "the admin should now every thing about its user like if they are
+premium or not when they joined, do they have subscription, or have they bought
+a single courses, how they acquired the premium service if they do how many
+time they bought it, their complete history".
+
+**Acceptance.** `GET /admin/users/:id` returns, for one user only: account and
+status, Premium state + expiry + source, every subscription with amount/rail/
+reviewer/reason, every course order and course access grant, redemptions,
+counts (downloads, reviews, lists, certificates, tickets, sessions), and a
+reverse-chronological history. No platform-wide 100-row cap.
+
+**Status:** done
+**Evidence:** `GET /api/admin/users/:id` returned `HTTP 200` on two real
+accounts. Rovo: Premium active, source `Redeem code MU4FL7NF58`, 1 subscription,
+1 redemption, 2 sessions, history present. sadam: Free, 16 subscriptions (1
+pending), correct counts and history. Response is 3.6 KB for the sparse account
+and grows with the user's own relations, not a platform-wide 100-row list.
+`npm run typecheck -w apps/api` and `-w apps/web` pass; `npm run build -w apps/api`
+passes.
+
+---
+
+## T-020 — Admin moderation actions
+
+**Request.** "if there is some problem he can restrict their premium access, or
+revert, or suspend the account, or ban".
+
+**Acceptance.** Revoke/restore Premium, suspend/restore account, ban/unban,
+each requiring a reason, writing reviewer + timestamp, recorded in the admin
+audit log, and enforced on the next request (banned/suspended cannot open a
+session or use an existing token; sessions deactivated on ban/suspend).
+
+**Status:** done
+**Evidence:** Against a temporary test user, all six endpoints returned
+`HTTP 201` in order: `premium/revoke`, `premium/restore`, `suspend`,
+`restore-suspension`, `ban`, `unban`; the final profile showed all 7 history
+events (account created + six actions). A suspended user's existing token
+returned `HTTP 401`; after lifting the suspension the old token still returned
+`401` because sessions are ended (expected — a fresh sign-in is required). Test
+user, its sessions and its audit rows were deleted afterwards. A focused check
+with two grants on one course confirmed that revoking Premium stops the
+plan-derived `subscription` grant but leaves a paid `extra_download` grant
+active. `npm run test:guard -w apps/api` 11/11 (includes banned/suspended token
+tests), API typecheck and build pass. The first attempt hit the 12-hour
+recent-login rule (`403`), which is the intended safety check; verification
+continued with a fresh session.
+
+---
+
+## T-021 — Redesigned admin user detail UI
+
+**Request.** "it should present everything to the admin in beautiful and good
+designed UI and layout".
+
+**Acceptance.** The admin user page shows a status header (Premium, account
+state), a summary strip, Premium/source card, subscriptions and purchases with
+receipts in dialogs, history timeline, and the moderation actions; readable
+contrast, responsive down to mobile, empty states, and no row-expanding payment
+details.
+
+**Status:** done
+**Evidence:** Rendered against the live API in headless Chrome at 1440×900 and
+390×844. Desktop `scrollWidth 1430 = clientWidth 1430`; mobile
+`scrollWidth 390 = clientWidth 390` — no horizontal overflow. Real data shown
+for sadam: account banner, state/premium badges, six summary tiles, Premium
+source card, tabs (Purchases 16 / Course access 0 / Activity 17 / Support 0),
+payment table (amount, status, reviewer, date), Account and Sessions cards.
+Receipt opens in a dialog (never expands the row) with amount, rail, status,
+submitted/reviewed timestamps, reviewer, reference, paid period and gateway
+metadata; pending rows say “Requested amount — this payment is not settled”
+instead of claiming payment. The moderation dialog requires a reason and shows
+the consequence before confirming. Users list renders Premium/Staff/
+Suspended/Banned/Free badges plus the “Any state” filter. `npm run typecheck
+-w apps/web`, `npm run build:pages -w apps/web` and `npm run typecheck -w
+apps/api` pass.
 
 ---
 

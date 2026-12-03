@@ -2,8 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ChevronRight, Copy, Search, ShieldCheck, ShieldOff, UserX, X } from "lucide-react";
-import { get, patch } from "@/lib/api";
+import { ChevronRight, Copy, Search, ShieldCheck, ShieldOff, UserX, X } from "lucide-react";import { get, patch } from "@/lib/api";
 import type { AdminUserRow } from "@/lib/types";
 import { formatDate, plural } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
@@ -20,6 +19,7 @@ export default function AdminUsers() {
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [planFilter, setPlanFilter] = useState("all");
+  const [stateFilter, setStateFilter] = useState("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(25);
@@ -43,9 +43,10 @@ export default function AdminUsers() {
       if (roleFilter === "admin" && !u.isStaff) return false;
       if (roleFilter === "user" && u.isStaff) return false;
       if (planFilter !== "all" && u.planType !== planFilter) return false;
+      if (stateFilter !== "all" && u.state !== stateFilter) return false;
       return true;
     });
-  }, [users, query, roleFilter, planFilter]);
+  }, [users, query, roleFilter, planFilter, stateFilter]);
 
   // A filter that shrinks the list must not leave you stranded on page 7 of 3.
   const safePage = clampPage(page, filtered.length, perPage);
@@ -121,6 +122,7 @@ export default function AdminUsers() {
     setQuery("");
     setRoleFilter("all");
     setPlanFilter("all");
+    setStateFilter("all");
     setPage(1);
   };
 
@@ -181,6 +183,20 @@ export default function AdminUsers() {
           <option value="all">Any plan</option>
           <option value="free">Free</option>
           <option value="premium">Premium</option>
+        </select>
+        <select
+          className="admin-select"
+          value={stateFilter}
+          onChange={(e) => {
+            setStateFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter by account state"
+        >
+          <option value="all">Any state</option>
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+          <option value="banned">Banned</option>
         </select>
         <span className="admin-toolbar__count">
           {filtered.length === users.length ? `${users.length} total` : `${filtered.length} of ${users.length}`}
@@ -261,10 +277,25 @@ export default function AdminUsers() {
                   </Link>
                 </td>
                 <td data-label="Access">
-                  {u.isStaff ? (
+                  {u.state === "banned" ? (
+                    <span className="admin-badge admin-badge--red">Banned</span>
+                  ) : u.state === "suspended" ? (
+                    <span className="admin-badge admin-badge--warn">Suspended</span>
+                  ) : u.isStaff ? (
                     <span className="admin-badge admin-badge--blue">Staff</span>
+                  ) : u.premiumActive ? (
+                    <span>
+                      <span className="admin-badge admin-badge--violet">Premium</span>
+                      {u.planExpiresAt && (
+                        <span className="admin-cell-sub" style={{ display: "block" }}>
+                          until {formatDate(u.planExpiresAt)}
+                        </span>
+                      )}
+                    </span>
                   ) : u.planType === "premium" ? (
-                    <span className="admin-badge admin-badge--violet">Premium</span>
+                    <span className="admin-badge admin-badge--warn">Premium expired</span>
+                  ) : u.premiumRevokedAt ? (
+                    <span className="admin-badge admin-badge--red">Premium revoked</span>
                   ) : (
                     <span className="admin-badge admin-badge--gray">Free</span>
                   )}
