@@ -822,9 +822,25 @@ build time, so the cleaned covers only appear in previews after a rebuild.
    `og:image`.
 3. The Vercel web mirror (`syncourse-web.vercel.app`) matches.
 
-**Status:** in-progress
+**Status:** done
 
 **Credentials note.** No `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` is
 configured locally and the wrangler OAuth token expired on 2026-10-20, so a
 manual `wrangler pages deploy` cannot run from this shell. The Pages project is
 wired to the repository, so a push to `main` is the deploy trigger.
+
+**Evidence.**
+- Push `0874481` (19:26 UTC) triggered the repository's Pages build; the
+  sibling `syncourse-web` Vercel deployment `dae7jwi98` went Ready in 48s.
+- The Pages HTML `etag` for the course page changed from
+  `c0322b048a62b2fbd83345215669fa05` (before the build) to
+  `61e5790abb78aba452c4fee446f30760` (after), so a new bundle is live.
+- All nine course pages on `https://syncourse.pages.dev` now return a cleaned
+  Cloudinary cover in `og:image`:
+  `plcrhhcpld65taixilge`, `ae8silfzdzy1jb6btlmw`,
+  `wb5aouncphfitctitalf`, `q6ceh8nq0y8akbuytcze`,
+  `qgqiqdo7vnku514wyu6q`, `uyr5172hagtaxhoh7f32`,
+  `brqzaimjt6a0tdrclfr7`, `kltopt5x4ujcnupe6lrs`,
+  `phlko4pgsokhyljkm9s0`.
+- `https://syncourse-web.vercel.app/courses/solidworks-modeling-a-bicycle`
+  returns the same cleaned image, so both public origins agree.
