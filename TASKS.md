@@ -595,7 +595,11 @@ checked at all.
 4. The scheduled scan revisits the whole catalogue automatically, not only
    items edited in the last two weeks.
 
-**Status:** done
+**Status:** done (superseded for bare corner handles by T-030)
+
+**Follow-up.** The full-sweep `0 cleaned` result below was a false negative for
+handles whose `@` OCR drops (`earn_Solidworks`); T-030 adds binarised corner
+passes and bare-name recovery.
 
 **Verification.** The guard and scan code are committed as `5940be0` and live
 on the API. A manual production recent-window run (`media-guard` run
@@ -693,3 +697,69 @@ the post hash now includes the image URL.
 - Web: `syncourse-web.vercel.app` and `syncourse.pages.dev` both serve the new
   `028` image id `mqnrstgrxbeeypyuxzzh` on the live course page.
 - No post failed; the one skipped post was already current.
+
+---
+
+## T-030 — Catch corner handles that OCR reads without the `@`
+
+**Request.** "still those have telegram handle or link on them specialy those
+who do not have qr and it is mostly at teh right bottom" — with nine screenshots
+of current AutoCAD/SolidWorks course covers that still show
+`@Autocad_Explained` / `@Learn_Solidworks`.
+
+**Root cause.** The T-028 sweep returned `0 cleaned` as a false negative. On
+these covers Tesseract drops the `@` and often the first letter, reading
+`earn_Solidworks` / `_earn_Solidworks`, and the guard only accepted tokens with
+`@` or `t.me`. The remaining passes also used plain/grey/invert, which merge a
+solid black handle into dark artwork (bike tubes, red renders) or a green
+background.
+
+**Acceptance.**
+1. The nine reported covers (`migrating-from-autocad-to-microstation`,
+   `solidworks-2020-essential-training`,
+   `autocad-facilities-management-returning-to-the-workplace`,
+   `autocad-electrical-essential-training`, `solidworks-tools-suite`,
+   `autocad-2020-essential-training`, `solidworks-2024-essential-training`,
+   `solidworks-modeling-a-bicycle`, `learning-mastercam-for-solidworks`) no
+   longer show a foreign handle, both in the DB image and on the live web page
+   and Telegram post.
+2. A bare `Name_Name` read (no `@`) is repainted, with the paint box reaching
+   left over the missing `@`/first letter.
+3. Ordinary snake_case text/code is not repainted.
+4. A second scan of the repainted image finds nothing (idempotent).
+5. The full catalogue is rescanned and every remaining leak is fixed.
+
+**Status:** in-progress
+
+**Implementation.**
+- `ocrJobs` now runs two binarised bottom-corner crops on every image, before
+  the slower full/strip passes: `threshold(10)` for solid black text (works on
+  black-on-black bike tubes) and `threshold(200).negate()` for white-on-dark.
+- `handleSpansFromLine` recovers a bare `Name_Name` token when OCR dropped the
+  `@`; it requires an underscore plus a capital/digit, rejects code lines and
+  decorators, and records `bleedLeft` so the paint box covers the missing `@`
+  and first letter.
+- `spanTightBox`/`detectLeakedHandles` honour `bleedLeft`.
+
+**Evidence (local).**
+- Raw Tesseract on the nine covers before the fix: `earn_Solidworks`,
+  `_earn_Solidworks`, `@L r`, empty.
+- With the new corner pass, `detectLeakedHandles({thorough:true})` returns the
+  handle on all nine; `15-solidworks-advanced-engineering-drawings` (already
+  ours) returns `[]`.
+- Repainted all nine local copies and re-scanned each: every one
+  `changed: true`, the old handle is gone (`after: []`), and a second repaint
+  is a no-op (`idempotent: true`):
+  `01-autocad-2020-essential-training`, `05-autocad-electrical-essential-training`,
+  `06-autocad-facilities-management-returning-to-the-workplace`,
+  `08-learning-mastercam-for-solidworks`,
+  `10-migrating-from-autocad-to-microstation`,
+  `12-solidworks-2020-essential-training`,
+  `13-solidworks-2024-essential-training`,
+  `17-solidworks-modeling-a-bicycle`, `20-solidworks-tools-suite`.
+  Outputs and corner crops are in `/tmp/opencode/repainted/`.
+- `test:handles` 13/13 (adds bare-name unit cases and a drawn-without-`@`
+  repaint case), `test:qr` 5/5, `test:text-clean` 5/5; API typecheck passes.
+- Pending: commit/push/deploy the API, run the production full sweep to
+  repaint/upload/update the DB, refresh the nine Telegram posts, and verify the
+  live pages. Deployment needs explicit confirmation (AGENTS.md §5).

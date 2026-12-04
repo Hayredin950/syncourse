@@ -102,6 +102,30 @@ test('a standalone @ inside a code line is not a handle', () => {
   assert.equal(spans[0].text, '@ArtificialIntelligenceCOM');
 });
 
+test('a handle whose @ OCR dropped is recovered as a bare name', () => {
+  // Real reads from the SolidWorks covers: the `@` and often the first letter
+  // disappear, leaving `earn_Solidworks` / `_earn_Solidworks`.
+  const cases = [
+    ['_earn_Solidworks', '@earn_Solidworks'],
+    ['earn_Solidworks', '@earn_Solidworks'],
+    ['iwAutocad_Explained', '@iwAutocad_Explained'],
+    ['Learn_Salidworks,', '@Learn_Salidworks'],
+  ];
+  for (const [text, expected] of cases) {
+    const spans = handleSpansFromLine(ocrLine(text), CHANNEL);
+    assert.equal(spans.length, 1, text);
+    assert.equal(spans[0].text, expected, text);
+    // The paint box must reach left over the missing `@`/first letter.
+    assert.ok((spans[0].bleedLeft ?? 0) > 0, `${text} needs a left bleed`);
+  }
+});
+
+test('ordinary snake_case text is not treated as a bare handle', () => {
+  for (const text of ['user_id', 'some_variable_name', 'from x import user_id', 'id']) {
+    assert.deepEqual(handleSpansFromLine(ocrLine(text), CHANNEL), [], text);
+  }
+});
+
 test('a leaked handle is repainted and no longer detected', async () => {
   const input = await coverWithText('@SomeChannel');
   const result = await sanitizeImage(input, 'image/jpeg', { channelUrl: CHANNEL });
@@ -136,6 +160,21 @@ test('a plain Telegram URL is repainted', async () => {
   assert.equal(result.changed, true);
   const after = await detectLeakedHandles(result.buffer, { channelUrl: CHANNEL });
   assert.equal(after.filter((handle) => /otherchannel/i.test(handle.text)).length, 0);
+});
+
+test('a handle drawn without its @ is still repainted', async () => {
+  const input = await coverWithText('Learn_Solidworks', {
+    background: '#0b3d91',
+    color: '#ffffff',
+  });
+  const result = await sanitizeImage(input, 'image/jpeg', { channelUrl: CHANNEL });
+  assert.equal(result.changed, true);
+  assert.ok(
+    (result.handlesReplaced ?? []).some((handle) => /solidworks/i.test(handle)),
+    `expected Learn_Solidworks in ${JSON.stringify(result.handlesReplaced)}`,
+  );
+  const after = await detectLeakedHandles(result.buffer, { channelUrl: CHANNEL });
+  assert.equal(after.filter((handle) => /solidworks/i.test(handle.text)).length, 0);
 });
 
 test('our own handle is left alone', async () => {

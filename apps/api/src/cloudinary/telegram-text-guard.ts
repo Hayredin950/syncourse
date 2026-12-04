@@ -99,7 +99,15 @@ interface HandleSpan {
    * extended to the edge for these, otherwise the dropped letters stay visible.
    */
   atLineEnd?: boolean;
+  /**
+   * Extra pixels (in OCR coordinates) to paint left of `startX`. OCR often drops
+   * the `@` and the first letter of a handle (`earn_Solidworks`), so a bare
+   * read needs a wider box to cover the missing glyphs.
+   */
+  bleedLeft?: number;
 }
+
+type OcrVariant = 'plain' | 'gray' | 'invert' | 'thr-low' | 'thr-light';
 
 interface RawImage {
   data: Buffer;
@@ -268,6 +276,22 @@ function lineWords(line: OcrLine): OcrWord[] {
 }
 
 /**
+ * True when a word looks like a handle whose leading `@` OCR dropped
+ * (`earn_Solidworks`, `iwAutocad_Explained`). Requires an underscore plus a
+ * capital or digit so ordinary snake_case identifiers are not repainted.
+ */
+function bareHandleName(token: string): string | null {
+  const trimmed = token.trim();
+  const match = /^_?([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)$/.exec(trimmed);
+  if (!match) return null;
+  const name = match[1];
+  if (name.length < 8 || name.length > 32) return null;
+  if (!/[A-Z]/.test(name.slice(1)) && !/[0-9]/.test(name)) return null;
+  if (isCodeDecorator(name)) return null;
+  return name;
+}
+
+/**
  * Find every handle/link in one OCR line.
  *
  * Handles are allowed to be split across words by OCR (`@Machine_Learning_
@@ -317,7 +341,41 @@ export function handleSpansFromLine(line: OcrLine, channelUrl = DEFAULT_CHANNEL_
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     const at = word.text.indexOf('@');
-    if (at < 0) continue;
+    if (at < 0) {
+      // OCR frequently drops the `@` and even the first letter of a corner
+      // handle (`_earn_Solidworks`, `iwAutocad_Explained`). Recover those bare
+      // reads so the guard does not leave the handle on the cover.
+      const bare = bareHandleName(word.text.replace(/[.,;:!?)\]}>|]+$/, ''));
+      if (!bare) continue;
+      const height = lineHeight(line, word);
+      const atLineStart = word.bbox.x0 - line.bbox.x0 <= height * 1.5;
+      const atLineEnd = line.bbox.x1 - word.bbox.x1 <= height * 2;
+      if (!atLineStart && !atLineEnd) continue;
+      if (looksLikeCode(line.text)) continue;
+      if (isOurHandle(bare, channelUrl)) continue;
+      let paintEndX = word.bbox.x1;
+      let tail = word;
+      for (let j = i + 1; j < words.length; j++) {
+        const candidate = words[j];
+        const gap = candidate.bbox.x0 - tail.bbox.x1;
+        if (gap > height * 0.3) break;
+        const token = candidate.text.trim();
+        if (!/^[A-Za-z]{1,16}$/.test(token)) break;
+        paintEndX = candidate.bbox.x1;
+        tail = candidate;
+      }
+      spans.push({
+        text: `@${bare}`,
+        startX: atLineStart ? line.bbox.x0 : word.bbox.x0,
+        endX: paintEndX,
+        lineBox: line.bbox,
+        words: [word],
+        atLineEnd,
+        bleedLeft: Math.round(height * 1.6),
+      });
+      i = words.indexOf(tail);
+      continue;
+    }
     // An email-like token (`someone@example.com`) has no boundary before `@`.
     if (at > 0 && word.text[at - 1] === '@') continue;
 
@@ -529,7 +587,7 @@ function linesFromPage(page: unknown): OcrLine[] {
 
 async function runOcrJobs(
   input: Buffer,
-  jobs: Array<{ region: Region; scale: number; variant: 'plain' | 'gray' | 'invert' }>,
+  jobs: Array<{ region: Region; scale: number; variant: OcrVariant }>,
   timeoutMs: number,
 ): Promise<unknown[]> {
   const deadline = Date.now() + timeoutMs;
@@ -556,6 +614,11 @@ async function runOcrJobs(
         .resize({ width: Math.max(1, Math.round(job.region.width * job.scale)), kernel: 'lanczos3' });
       if (job.variant === 'gray') pipeline = pipeline.grayscale().normalise();
       if (job.variant === 'invert') pipeline = pipeline.grayscale().normalise().negate();
+      // Binarising isolates a solid-colour handle from busy artwork. A very low
+      // threshold keeps pure-black text even when it sits on dark bike tubes or
+      // a red render; the light copy does the same for white-on-dark banners.
+      if (job.variant === 'thr-low') pipeline = pipeline.grayscale().threshold(10);
+      if (job.variant === 'thr-light') pipeline = pipeline.grayscale().threshold(200).negate();
       const buffer = await pipeline.png().toBuffer();
       try {
         const result = await withTimeout(
@@ -637,19 +700,38 @@ function mergeSpans(spans: HandleSpan[]): HandleSpan[] {
 function ocrJobs(width: number, height: number, thorough: boolean): Array<{
   region: Region;
   scale: number;
-  variant: 'plain' | 'gray' | 'invert';
+  variant: OcrVariant;
 }> {
-  const jobs: Array<{ region: Region; scale: number; variant: 'plain' | 'gray' | 'invert' }> = [];
-  const add = (region: Region, variants: Array<'plain' | 'gray' | 'invert'>) => {
+  const jobs: Array<{ region: Region; scale: number; variant: OcrVariant }> = [];
+  const add = (region: Region, variants: OcrVariant[]) => {
     const scale = ocrScale(region.width, region.height);
     for (const variant of variants) jobs.push({ region, scale, variant });
   };
+
+  if (width < 96 || height < 96) {
+    add({ left: 0, top: 0, width, height }, ['plain', 'gray']);
+    return jobs;
+  }
+
+  // Corner handles are usually solid black or white on busy artwork. A
+  // binarised crop reads them where plain OCR sees a mess: black text on black
+  // bike tubes (`@Learn_Solidworks`) only separates at a very low threshold,
+  // and white text on a dark render needs the light copy. These run first (and
+  // on every upload) so a slow later pass cannot starve the corner scan.
+  const cornerWidth = Math.max(96, Math.round(width * 0.45));
+  const cornerHeight = Math.max(48, Math.round(height * 0.2));
+  for (const left of [width - cornerWidth, 0]) {
+    add(
+      { left, top: height - cornerHeight, width: cornerWidth, height: cornerHeight },
+      ['thr-low', 'thr-light'],
+    );
+  }
 
   // Plain colour reads white-on-green and white-on-blue banners that
   // grayscale+normalise turns into mush; the gray pass still wins on low
   // contrast light backgrounds, so run both.
   add({ left: 0, top: 0, width, height }, ['plain', 'gray']);
-  if (!thorough || width < 96 || height < 96) return jobs;
+  if (!thorough) return jobs;
 
   // Most handles sit in the bottom band. A full-width bottom strip keeps a
   // long handle from being cut at a quadrant boundary, and the grey/inverted
@@ -976,7 +1058,10 @@ function spanTightBox(span: HandleSpan, scale: number, raw: RawImage): OcrBox | 
   // OCR sometimes reports a box that starts at the first letter but includes
   // `@` in the text, leaving the original `@` visible left of the new handle.
   // A small left bleed on `@` spans covers it without touching anything else.
-  const bleed = span.text.startsWith('@') ? Math.round(lineH * 0.55) : 0;
+  // A bare read needs a wider bleed: the `@` and often the first letter were
+  // dropped entirely (`earn_Solidworks`), so those glyphs sit left of the box.
+  const bleed =
+    span.bleedLeft ?? (span.text.startsWith('@') ? Math.round(lineH * 0.55) : 0);
   const startX = Math.max(0, span.startX - bleed);
   const endX = atLineEnd ? span.endX : Math.min(span.endX, span.startX + maxWidth);
   const tight: OcrBox = {
@@ -1135,7 +1220,7 @@ export async function detectLeakedHandles(
       .map((span) => ({
         text: span.text,
         box: {
-          x0: Math.floor(span.startX / scale),
+          x0: Math.max(0, Math.floor((span.startX - (span.bleedLeft ?? 0)) / scale)),
           y0: Math.floor(span.lineBox.y0 / scale),
           x1: Math.ceil(span.endX / scale),
           y1: Math.ceil(span.lineBox.y1 / scale),
