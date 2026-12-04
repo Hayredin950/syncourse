@@ -26,6 +26,31 @@ import { createWorker } from 'tesseract.js';
 import { DEFAULT_CHANNEL_URL, channelHandle, isOurHandle } from './channel';
 import { HANDLE_GLYPHS, HANDLE_GLYPH_UNITS_PER_EM } from './handle-glyphs';
 
+/**
+ * Force the serverless file tracer to bundle Tesseract's WASM core.
+ *
+ * `tesseract.js-core` loads `tesseract-core-simd.wasm` at runtime through an
+ * Emscripten `__dirname` lookup, which Node's static tracer cannot see, so a
+ * Vercel deployment ships the JS but not the binary and every OCR call dies
+ * with `ENOENT …/tesseract-core-simd.wasm`. Resolving the paths here puts them
+ * in the traced dependency graph. The non-SIMD copy is a fallback for a host
+ * whose WebAssembly lacks SIMD.
+ */
+for (const core of ['tesseract-core-simd.wasm', 'tesseract-core.wasm']) {
+  try {
+    // A template literal is not statically analysable by the tracer, so keep
+    // both branches as literal `require.resolve` calls.
+    if (core === 'tesseract-core-simd.wasm') {
+      require.resolve('tesseract.js-core/tesseract-core-simd.wasm');
+    } else {
+      require.resolve('tesseract.js-core/tesseract-core.wasm');
+    }
+  } catch {
+    // Local dev may have a different layout; the runtime error is clearer than
+    // a startup crash if the package is genuinely missing.
+  }
+}
+
 export interface TextGuardOptions {
   /** Where the replacement handle should point. Defaults to the channel. */
   channelUrl?: string;

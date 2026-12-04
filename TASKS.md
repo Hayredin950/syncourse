@@ -760,6 +760,19 @@ background.
   Outputs and corner crops are in `/tmp/opencode/repainted/`.
 - `test:handles` 13/13 (adds bare-name unit cases and a drawn-without-`@`
   repaint case), `test:qr` 5/5, `test:text-clean` 5/5; API typecheck passes.
+
+**Deployment blocker found and fixed.** The first post-fix production scan still
+returned `cleaned: 0`; Vercel logs showed
+`ENOENT …/node_modules/tesseract.js-core/tesseract-core-simd.wasm`. Tesseract's
+Emscripten loader reads the sibling `.wasm` through `__dirname`, which Node's
+file tracer cannot see, so the deployment shipped the JS core without the
+binary. `telegram-text-guard.ts` now calls `require.resolve` on the SIMD and
+non-SIMD `.wasm` files (literal paths, so the tracer includes them).
+`vercel build --prod` now emits
+`.vercel/output/functions/index.func/node_modules/tesseract.js-core/tesseract-core-simd.wasm`
+(3.4 MB) and the tessdata model at
+`apps/api/assets/tessdata/eng.traineddata.gz`.
+
 - Pending: commit/push/deploy the API, run the production full sweep to
   repaint/upload/update the DB, refresh the nine Telegram posts, and verify the
   live pages. Deployment needs explicit confirmation (AGENTS.md §5).
