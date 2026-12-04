@@ -195,6 +195,12 @@ class QrScanDto {
   @Max(3650)
   sinceDays?: number;
 
+  /** Skip this many rows, so a long backfill can page through everything. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  offset?: number;
+
   /** Inspect one course instead of the recent window. */
   @IsOptional()
   @IsString()

@@ -15,8 +15,10 @@
 import sharp from 'sharp';
 import jsQR from 'jsqr';
 import QRCode from 'qrcode';
+import { DEFAULT_CHANNEL_URL, channelUsername } from './channel';
+import { redactTelegramText } from './telegram-text-guard';
 
-export const DEFAULT_CHANNEL_URL = 'https://t.me/syncourse1';
+export { DEFAULT_CHANNEL_URL };
 
 /** QR modules plus the quiet zone the old image usually had around them. */
 const QR_COVER_SCALE = 1.34;
@@ -24,8 +26,17 @@ const QR_COVER_SCALE = 1.34;
 const MAX_QR_PASSES = 4;
 
 export interface SanitizeOptions {
-  /** Where the replacement QR should point. Defaults to the Syncourse channel. */
+  /** Where the replacement QR/handle should point. Defaults to the Syncourse channel. */
   channelUrl?: string;
+  /**
+   * Set to false to skip the OCR handle guard (used when a caller already ran
+   * it, and by the QR-only tests).
+   */
+  textGuard?: boolean;
+  /** Budget for the OCR handle guard, in milliseconds. */
+  textTimeoutMs?: number;
+  /** Scan corner crops and colour variants too. The scheduled scan sets this. */
+  thorough?: boolean;
 }
 
 export interface SanitizeResult {
@@ -34,6 +45,10 @@ export interface SanitizeResult {
   /** Payloads of the QR codes that were replaced, in the order they were found. */
   replaced: string[];
   changed: boolean;
+  /** Raw OCR text of leaked handles that were repainted. */
+  handlesReplaced?: string[];
+  /** Present when the handle guard could not run; the image was still returned. */
+  textGuardError?: string;
 }
 
 const OUTPUT_MIME: Record<string, string> = {
@@ -41,20 +56,6 @@ const OUTPUT_MIME: Record<string, string> = {
   png: 'image/png',
   webp: 'image/webp',
 };
-
-/** The channel's @name, lower-cased, or null when the URL is not a t.me link. */
-function channelUsername(channelUrl: string): string | null {
-  try {
-    const url = new URL(channelUrl);
-    if (!/(^|\.)t\.me$/i.test(url.hostname) && !/(^|\.)telegram\.me$/i.test(url.hostname)) {
-      return null;
-    }
-    const first = url.pathname.split('/').filter(Boolean)[0];
-    return first ? decodeURIComponent(first).replace(/^@/, '').toLowerCase() : null;
-  } catch {
-    return null;
-  }
-}
 
 function telegramTarget(payload: string): string | null {
   const text = payload.trim();
@@ -86,13 +87,7 @@ interface Box {
 }
 
 /** A square that covers the QR modules and the white quiet zone around them. */
-function boxFor(location: NonNullable<ReturnType<typeof jsQR>>['location'], width: number, height: number): Box {
-  const points = [
-    location.topLeftCorner,
-    location.topRightCorner,
-    location.bottomRightCorner,
-    location.bottomLeftCorner,
-  ];
+function boxFor(points: Array<{ x: number; y: number }>, width: number, height: number): Box {
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
   const minX = Math.min(...xs);
@@ -107,6 +102,101 @@ function boxFor(location: NonNullable<ReturnType<typeof jsQR>>['location'], widt
   const left = Math.max(0, Math.min(Math.round((minX + maxX) / 2 - side / 2), width - side));
   const top = Math.max(0, Math.min(Math.round((minY + maxY) / 2 - side / 2), height - side));
   return { left, top, side };
+}
+
+interface Region {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface DetectedQr {
+  payload: string;
+  box: Box;
+}
+
+/**
+ * The regions to scan for a QR.
+ *
+ * A single full-image pass misses small corner codes: `jsQR` finds the modules
+ * but fails to decode them at 1200px while the same code decodes in a crop.
+ * Scanning four overlapping quadrants as well makes corner QRs reliable
+ * without shrinking the whole cover.
+ */
+function scanRegions(width: number, height: number): Region[] {
+  const regions: Region[] = [{ left: 0, top: 0, width, height }];
+  if (width < 96 || height < 96) return regions;
+  const regionWidth = Math.max(64, Math.round(width * 0.55));
+  const regionHeight = Math.max(64, Math.round(height * 0.55));
+  const xs = [0, width - regionWidth];
+  const ys = [0, height - regionHeight];
+  for (const left of xs) {
+    for (const top of ys) {
+      regions.push({ left, top, width: regionWidth, height: regionHeight });
+    }
+  }
+  return regions;
+}
+
+/** Drop the same QR found by both the full pass and a quadrant pass. */
+function dedupeQr(found: DetectedQr[]): DetectedQr[] {
+  const unique: DetectedQr[] = [];
+  for (const item of found) {
+    const x = item.box.left + item.box.side / 2;
+    const y = item.box.top + item.box.side / 2;
+    const duplicate = unique.some((other) => {
+      const otherX = other.box.left + other.box.side / 2;
+      const otherY = other.box.top + other.box.side / 2;
+      const tolerance = Math.max(other.box.side, item.box.side) * 0.5;
+      return Math.abs(x - otherX) < tolerance && Math.abs(y - otherY) < tolerance;
+    });
+    if (!duplicate) unique.push(item);
+  }
+  return unique;
+}
+
+/** Every leaked Telegram QR in `source`, with boxes in source coordinates. */
+async function detectLeakedQrBoxes(
+  source: Buffer,
+  width: number,
+  height: number,
+  channelUrl: string,
+): Promise<DetectedQr[]> {
+  const found: DetectedQr[] = [];
+  for (const region of scanRegions(width, height)) {
+    let data: Buffer;
+    let info: { width: number; height: number; channels: number };
+    try {
+      const raw = await sharp(source)
+        .extract(region)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      data = raw.data;
+      info = raw.info;
+    } catch {
+      continue;
+    }
+    if (info.channels !== 4) continue;
+    const pixels = new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength);
+    const code = jsQR(pixels, info.width, info.height, { inversionAttempts: 'attemptBoth' });
+    if (!code || !isLeakedTelegramQr(code.data, channelUrl)) continue;
+
+    const location = code.location;
+    const shift = (point: { x: number; y: number }) => ({
+      x: point.x + region.left,
+      y: point.y + region.top,
+    });
+    const points = [
+      shift(location.topLeftCorner),
+      shift(location.topRightCorner),
+      shift(location.bottomRightCorner),
+      shift(location.bottomLeftCorner),
+    ];
+    found.push({ payload: code.data, box: boxFor(points, width, height) });
+  }
+  return dedupeQr(found);
 }
 
 /** A white rounded card with the channel QR centred on it. */
@@ -149,7 +239,7 @@ async function encode(buffer: Buffer, format: string): Promise<{ buffer: Buffer;
  * caller can skip a re-upload. Animated images are left alone: decoding one
  * frame and re-encoding it would flatten the animation.
  */
-export async function sanitizeImage(
+async function sanitizeQr(
   input: Buffer,
   mime: string,
   options: SanitizeOptions = {},
@@ -170,39 +260,42 @@ export async function sanitizeImage(
   let current = input;
 
   for (let pass = 0; pass < MAX_QR_PASSES; pass++) {
-    const pipeline = detectScale < 1
-      ? sharp(current).resize({
-          width: Math.max(1, Math.round(width * detectScale)),
-          height: Math.max(1, Math.round(height * detectScale)),
-          fit: 'inside',
-        })
-      : sharp(current);
-    const { data, info } = await pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    if (info.channels !== 4) break;
-    const pixels = new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength);
-    const code = jsQR(pixels, info.width, info.height, { inversionAttempts: 'attemptBoth' });
-    if (!code || !isLeakedTelegramQr(code.data, channelUrl)) break;
+    const detectWidth = Math.max(1, Math.round(width * detectScale));
+    const detectHeight = Math.max(1, Math.round(height * detectScale));
+    const detectBuffer = detectScale < 1
+      ? await sharp(current)
+          .resize({ width: detectWidth, height: detectHeight, fit: 'inside' })
+          .toBuffer()
+      : current;
 
-    const found = boxFor(code.location, info.width, info.height);
-    const scaled = detectScale < 1
-      ? {
-          left: Math.round(found.left / detectScale),
-          top: Math.round(found.top / detectScale),
-          side: Math.round(found.side / detectScale),
-        }
-      : found;
-    const side = Math.min(scaled.side, width, height);
-    const box = {
-      side,
-      left: Math.max(0, Math.min(scaled.left, width - side)),
-      top: Math.max(0, Math.min(scaled.top, height - side)),
-    };
-    const badge = await badgeFor(channelUrl, box.side);
-    const painted = await sharp(current)
-      .composite([{ input: badge, left: box.left, top: box.top }])
-      .toBuffer();
+    const found = await detectLeakedQrBoxes(detectBuffer, detectWidth, detectHeight, channelUrl);
+    if (found.length === 0) break;
+
+    const boxes = found.map((item) => {
+      const scaled = detectScale < 1
+        ? {
+            left: Math.round(item.box.left / detectScale),
+            top: Math.round(item.box.top / detectScale),
+            side: Math.round(item.box.side / detectScale),
+          }
+        : item.box;
+      const side = Math.min(Math.max(32, scaled.side), width, height);
+      return {
+        side,
+        left: Math.max(0, Math.min(scaled.left, width - side)),
+        top: Math.max(0, Math.min(scaled.top, height - side)),
+      };
+    });
+
+    const composites: Array<{ input: Buffer; left: number; top: number }> = [];
+    for (const box of boxes) {
+      composites.push({ input: await badgeFor(channelUrl, box.side), left: box.left, top: box.top });
+    }
+    const painted = await sharp(current).composite(composites).toBuffer();
     current = (await encode(painted, format)).buffer;
-    replaced.push(code.data);
+    for (const item of found) {
+      if (!replaced.includes(item.payload)) replaced.push(item.payload);
+    }
   }
 
   if (replaced.length === 0) {
@@ -211,3 +304,37 @@ export async function sanitizeImage(
   const encoded = await encode(current, format);
   return { buffer: encoded.buffer, mime: encoded.mime, replaced, changed: true };
 }
+
+/**
+ * Clean one image: leaked Telegram QRs first, then leaked handles/links.
+ *
+ * The two guards are separate so each can be tested on its own, but every
+ * caller gets both by default. A failure in the OCR guard is reported rather
+ * than thrown: the image is still published, and the scheduled scan retries it.
+ */
+export async function sanitizeImage(
+  input: Buffer,
+  mime: string,
+  options: SanitizeOptions = {},
+): Promise<SanitizeResult> {
+  const qr = await sanitizeQr(input, mime, options);
+  if (options.textGuard === false) return qr;
+
+  const text = await redactTelegramText(qr.buffer, {
+    channelUrl: options.channelUrl,
+    timeoutMs: options.textTimeoutMs,
+    thorough: options.thorough,
+  });
+  if (!text.changed) {
+    return { ...qr, handlesReplaced: [], textGuardError: text.error };
+  }
+  return {
+    buffer: text.buffer,
+    mime: text.mime,
+    replaced: qr.replaced,
+    changed: true,
+    handlesReplaced: text.replaced,
+    textGuardError: text.error,
+  };
+}
+

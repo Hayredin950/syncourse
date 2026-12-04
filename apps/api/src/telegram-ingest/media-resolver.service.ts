@@ -53,7 +53,7 @@ export class TelegramMediaResolver {
 
       const buffer = Buffer.from(new Uint8Array(await bytes.arrayBuffer()));
       const mime = bytes.headers.get('content-type') ?? 'image/jpeg';
-      const upload = await this.cloudinary.uploadBuffer(buffer, mime, 'covers');
+      const upload = await this.cloudinary.uploadBuffer(buffer, mime, 'covers', { textGuard: true });
       return upload.url;
     } catch (err) {
       this.logger.error(`resolve ${fileId.slice(0, 12)}… failed: ${(err as Error).message}`);

@@ -397,3 +397,295 @@ apps/api` pass.
   `apps/mobile-expo/lib/api.ts`, `.github/workflows/build-android-selfhosted.yml`
   unless the user says otherwise.
 - No commit/push/deploy without confirmation.
+
+---
+
+## T-022 — Replace every leaked Telegram handle/link burned into course images
+
+**Request.** Covers imported from other channels carry that channel's handle
+(`@LearnPython3`, `@JavaScript_Trainings`, `@SQL_Databases`, `@Learn_Solidworks`,
+`@Autocad_Explained`, …) or a plain `t.me/...` link. The user listed only some
+examples; the guard must catch **any** leaked Telegram handle or link, not a
+fixed list, and replace it with ours (`@syncourse1` from
+`TELEGRAM_CHANNEL_URL`). The `https://t.me/syncourse1` / `@syncourse` strings
+are the **replacement target**, not text observed in the banners. This must
+also apply to future uploads and imports, not just a one-time cleanup.
+
+**Acceptance.**
+1. An image with any `@handle` (5–32 chars) or `t.me`/`telegram.me`/
+   `telegram.dog` link that is not our channel is repainted to show
+   `@syncourse1`; our own handle is left alone.
+2. Detection tolerates OCR noise (`@LlearnPython3`, `@Machinel Learning
+   Courses`) and rejects false positives (lone `@`, `/ @a \`,
+   `lwiisle@igi)`, code decorators such as `@api_view(['GET'`).
+3. Runs on every upload (`CloudinaryService.uploadBuffer` /
+   `sanitizeRemoteUrl`) and on the scheduled/backfill scan
+   (`scanCourseCovers`), so new and existing covers are both covered.
+4. Clean images are returned byte-identical; failures degrade to the original
+   image rather than blocking an upload.
+5. Verified by tests and by re-OCRing real covers after the backfill.
+
+**Status:** done
+
+**Implementation.**
+- `apps/api/src/cloudinary/telegram-text-guard.ts` OCRs the image with a
+  bundled `tesseract.js` v6 model (`apps/api/assets/tessdata/eng.traineddata.gz`),
+  finds handle/link spans, and paints our handle in their place using the
+  embedded glyph outlines in `handle-glyphs.ts`.
+- `apps/api/src/cloudinary/channel.ts` is the single source of truth for what
+  "ours" means (`DEFAULT_CHANNEL_URL`, `channelUsername`, `channelHandle`,
+  `isOurHandle`).
+- `CloudinaryService.uploadBuffer` / `sanitizeRemoteUrl` run the guard on every
+  upload; `AdminService.scanCourseCovers` is the backfill/cron scan.
+- Detection is liberal, repaint is guarded: code-keyword lines, decorators,
+  standalone-`@` code fragments, mid-line bare handles on busy backgrounds and
+  weak spans are rejected; tight-box ring sampling and a max paint width keep
+  the brush off neighbouring text.
+
+**Evidence.**
+- `npm run test:handles -w apps/api` → 10/10 pass (includes OCR-noise,
+  decorator, `@tasets`, own-handle and second-link cases).
+- `npm run test:qr -w apps/api` → 5/5 pass.
+- `npm run typecheck -w apps/api` → clean.
+- Backfill of all 117 covers: 26 changed (25 handles, 2 QR codes on `028.jpg`
+  and `029.jpg`); painted files and verification in `/tmp/opencode/painted2`;
+  0 remaining leaks after re-OCR.
+- 26 course `thumbnailUrl`s updated in production via Cloudinary
+  (`/tmp/opencode/rebackfill-log.json`).
+- Live check of all 26 channel posts (`t.me/syncourse1/<id>` → `og:image`):
+  guard re-run on each downloaded photo returns 0 leaks after the own-handle
+  fuzzy fix (T-027).
+
+---
+
+## T-023 — Replace leaked Telegram QR codes on covers
+
+**Request.** "Also in 028.jpg there is a green QR code, it is not ours" —
+replace a burned-in QR that is not ours, even when it is not a text handle.
+
+**Acceptance.** Any QR that decodes to a Telegram link other than ours is
+covered with our own QR; non-Telegram QRs are left alone; the QR guard runs on
+every sanitize.
+
+**Status:** done
+
+**Implementation.** `apps/api/src/cloudinary/image-sanitizer.ts` scans the full
+image and four overlapping quadrants, maps boxes back to original coordinates,
+decodes with `jsQR`, and paints our QR when the payload is a foreign Telegram
+link. Ours is left untouched; unrelated QRs (e.g. a generic URL) are kept.
+
+**Evidence.** `npm run test:qr -w apps/api` → 5/5 pass. `028.jpg` green QR
+(`https://t.me/Artificial_Intelligence_COM`) and `029.jpg`
+(`https://t.me/The_Coding_Space`) replaced; re-check finds only
+`https://t.me/syncourse1`. A non-Telegram QR on
+`css-and-javascript-library-integration` is left intact.
+
+---
+
+## T-024 — Harden the image guard against false positives
+
+**Request.** Replacement must not repaint code or ordinary text; only
+Telegram handles/links. Heuristics may be relaxed where they cause false
+positives, or replaced with a better method.
+
+**Acceptance.** Real covers keep their code/banner text; noisy OCR such as
+`from sklearn import datasets` is not repainted; no legitimate handle is missed.
+
+**Status:** done
+
+**Implementation.** Added `looksLikeCode` line rejection, standalone-`@` code
+rejection (e.g. `from sklear @ tasets`), line-start/line-end trust rules, a
+strong-marker filter (handles with `_` or explicit `t.me` links), a
+background-variance guard (`WEAK_HANDLE_MAX_SD = 30`), tighter ring sampling
+with 2–8px margin, and a `0.8` max paint-width factor. `detectLeakedHandles`
+applies the same background filter so dry runs match painting.
+
+**Evidence.** `@tasets` on `028.jpg` no longer repainted while
+`from sklearn import datasets` stays readable; test suite 10/10; visual
+inspection of `025.jpg`, `028.jpg`, `032.jpg`.
+
+---
+
+## T-025 — Update Telegram post images when a cover changes
+
+**Request.** "when you change the cover also update the images of the telegram
+posts."
+
+**Acceptance.** Every Telegram channel/group post whose course cover changed is
+updated to the new image; unchanged posts cost no Telegram call.
+
+**Status:** done
+
+**Implementation.** `TelegramService.channelHash` now includes the image URL;
+`editChannelPost` takes the image and calls `editMessageMedia` for photo posts,
+falling back to a caption edit. All call sites updated.
+
+**Evidence.** `tmp-update-tg-media.ts` (temporary, not committed) updated 26
+channel posts and 8 group posts; final pass reported
+`done channel 1 group 0 failed 0` after earlier runs covered the rest.
+`channelPostHash`/`groupPostHash` written so the cron is idempotent. Live
+`og:image` check of all 26 posts confirms the new media.
+
+---
+
+## T-026 — Clean leaked handles from course banners
+
+**Request.** The same replacement must apply to banner images, not only cover
+thumbnails.
+
+**Acceptance.** All Cloudinary-hosted course `bannerUrl`s are scanned; any leak
+is replaced and the banner URL updated.
+
+**Status:** done
+
+**Implementation.** Pulled all 13 distinct banners, ran `sanitizeImage`, and
+re-uploaded changed ones.
+
+**Evidence.** `/tmp/opencode/banner-scan.json`: 13 scanned, 1 changed
+(`applied-ai-getting-started-with-hugging-face-transformers`,
+`@Machine_Learning_Courses`). New banner:
+`https://res.cloudinary.com/ebmwfu39/image/upload/v1796320617/covers/npol6sxhx8zvmi343a5p.jpg`.
+Its Telegram post image was updated too.
+
+---
+
+## T-027 — Treat OCR noise on our own painted handle as ours
+
+**Request (implicit).** A cleaned cover must not be repainted forever because
+OCR misreads our handle.
+
+**Acceptance.** `@syncourse1` misread as `@Asyncoursel`/`@syncourseI` is not
+flagged; a genuinely different channel such as `@syncoursemusic` still is.
+
+**Status:** done
+
+**Implementation.** `isOurHandle` now compares against our handle with a
+Levenshtein distance ≤ 2 (normalised alphanumerics), instead of an exact/common
+prefix match.
+
+**Evidence.** Added cases to `telegram-text-guard.test.ts`
+(`@Asyncoursel`, `@Syncourse_l` → ours; `@syncoursemusic`, `@syncoursefan` →
+leak). `npm run test:handles -w apps/api` → 10/10 pass. The live
+`css-and-javascript-library-integration` photo, which previously re-flagged
+`@Asyncoursel`, now yields `detectLeakedHandles → []`.
+
+---
+
+## T-028 — Catch every leaked handle/QR, including corner, blended and resource images
+
+**Request.** "you said one but there are a bunch of them mostly those that do
+not have qr code and the channel link is on the right bottom side but also
+other even those with qr codes and those other with color blending … and the
+scanner that fix this should be automatic and automated without human
+intervention, and also consider checking the resources images specially and
+their note and description in case they contain tg links."
+
+**Root cause.** The guard OCRed one grayscale+normalise copy of the whole
+image. That preprocessing erases white-on-green/blue banner text, and small
+corner handles are too small at full-cover scale. The scan also only looked at
+recent rows, so old resources were never revisited; text fields were not
+checked at all.
+
+**Acceptance.**
+1. Handles in a bottom/right corner, on coloured or busy backgrounds, and on
+   resource images are detected and repainted.
+2. Resource `title`/`summary`/`bodyMd` and course `description`/`prerequisites`
+   that contain foreign `t.me` links or `@handles` point at our channel instead.
+3. Clean images/text are untouched; code blocks, emails and decorators survive.
+4. The scheduled scan revisits the whole catalogue automatically, not only
+   items edited in the last two weeks.
+
+**Status:** blocked
+
+**Blocker.** Production still runs the old API (none of the guard/scan code is
+committed or deployed). The media guard workflow is written and syntax-checked
+but has not run in production. `api.telegram.org` is also unreachable from this
+machine right now (`curl` times out), so the 34 refreshed course posts cannot be
+edited from here; the deployed API can reach Telegram. Next: commit/push/deploy
+the API, then run the channel-sync cron (T-029).
+
+**Evidence (in progress).**
+- `telegram-text-clean.ts` + 5/5 text tests.
+- `scanCourseCovers` pages with `offset`, scans resource and course text, and
+  orders by `id asc` so an update mid-sweep cannot skip a row. Text fields are
+  read in full every run (the regex is cheap), not only the recent window.
+- `.github/workflows/qr-guard.yml` (`media-guard`) runs every 6 hours for recent
+  rows and a weekly full paged sweep. Pages are 3 items because one request can
+  inspect a thumbnail, a banner and a resource cover (up to 9 OCR passes); each
+  request has 20s per image and the job 350 minutes. YAML validated.
+- Multi-pass OCR reads the whole cover in plain and grey, a full-width bottom
+  strip (plain/grey/inverted), bottom-left/right half crops at a higher scale,
+  and a right band. This recovered handles the old single grey pass missed,
+  including `@The_Coding_Space` on `029.jpg`, `@SQL_Databases`,
+  `@Learn_Solidworks` and `@LinuxMastery`.
+- Paint box extends to the edge when OCR clips a handle's tail
+  (`@Autocad_Expla` → `@Autocad_Explained`), absorbs a tightly-glued tail word,
+  bleeds slightly left so the original `@` is covered, and is clamped to the
+  canvas. Verified on `083.jpg`, `060.jpg`, `027.jpg`.
+- A separated `@` followed by an all-lowercase word is no longer painted
+  (`007.jpg`'s Python shirt logo read as `@ python`); underscores, digits and
+  CamelCase still pass. `007.jpg` now stays clean.
+- Our own painted handle is recognised even when OCR splits it
+  (`@syncou` + `rsel`): the assembled name is re-checked after continuation
+  absorption. Without this, `025.jpg` was repainted on every scan.
+- **Covers:** re-scanned all 117 stored originals: **34 changed, 0 errors**
+  (`/tmp/opencode/final-all-*.jsonl`). Includes `012`, `015`, `019`–`032`,
+  `046`, `059`–`061`, `064`, `069`, `070`, `073`, `074`, `078`–`080`, `083`,
+  `090`, `093`, `095`, `096`, `101`. `028`/`029` also had foreign QRs.
+- **Banners:** 13 scanned, 1 changed — `003.jpg`
+  (`applied-ai-getting-started-with-hugging-face-transformers`,
+  `@Machine_Learning_Courses`).
+- **Resources:** all 25 resource cover images scanned: **0 changed, 0 errors**
+  (already clean; originals carry no foreign handle/QR).
+- **Text:** `tmp-scan-text.ts` dry run over every resource (`title`, `summary`,
+  `bodyMd`) and course (`title`, `description`, `prerequisites`): **0 changes**
+  (the one foreign `t.me` link found earlier is already sanitized in the DB).
+- **Idempotency:** all 35 finalized images re-OCRed; 35/35 pass (no residual
+  handle or QR). Resource/lecturer/organization profile scans: 0 changed;
+  organization 10/10, lecturer 12/35 before the report-only scan was stopped.
+- **Upload:** 35/35 uploaded to Cloudinary and the DB updated
+  (`tmp-upload-images.ts`, 0 skipped, 0 failed).
+- `npm run test:handles` 10/10, `test:qr` 5/5, `test:text-clean` 5/5;
+  `npm run typecheck -w apps/api` and `npm run build -w apps/api` pass.
+- Telegram post media refresh is blocked on the deploy and the local Telegram
+  network block (T-029).
+
+---
+
+## T-029 — Refresh the 34 changed course posts on Telegram
+
+**Request.** "when you change the cover also update the images of the telegram
+posts."
+
+**Acceptance.** Each of the 34 courses whose thumbnail/banner changed has its
+channel and group photo edited in place to the new image; unchanged posts cost
+no Telegram call; live `og:image` shows no leaked handle/QR.
+
+**Status:** blocked
+
+**Blocker.** `api.telegram.org` times out from this machine, and the media-edit
+code (`channelHash` includes the image; `editChannelPost` calls
+`editMessageMedia`) is uncommitted, so the deployed API cannot do it yet.
+`t.me` is reachable, so the live check can run from here after the deploy.
+
+**Next commands.**
+1. Commit/push/deploy the API (needs explicit user confirmation).
+2. The cron clamps `limit` to 30 and picks the newest `updatedAt` courses, so a
+   second identical call re-picks the same 30 and skips them. Before the first
+   call, save the 4 of the 34 with the **oldest** `updatedAt`; after call 1
+   succeeds, set only those 4 to `updatedAt = now()` and call again, or the
+   last 4 are starved forever.
+   ```bash
+   curl -X POST https://syncourse-api.vercel.app/api/telegram/channel/sync/cron \
+     -H 'content-type: application/json' \
+     -H "x-scan-secret: $TELEGRAM_SCAN_SECRET" -d '{"limit":30}'
+   ```
+   (DB counts before the refresh: 34/34 have a channel message, 13 have a
+   group message, 0 settled courses are unposted and 0 announced courses lack a
+   channel message, so the whole 30-item budget goes to changed posts.)
+3. Fetch each `https://t.me/syncourse1/<messageId>` and re-OCR `og:image`.
+4. Redeploy the web app (`STATIC_EXPORT=1` Pages build and the Vercel web
+   project): both are static/ISR and still serve the old image IDs.
+
+**Evidence.** Uploaded 35/35 images and updated the DB; local updater dry run
+lists all 34 slugs with channel/group message IDs. No post has been edited yet.

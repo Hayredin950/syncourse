@@ -31,17 +31,19 @@ export class CloudinaryController {
     // A pasted URL makes this API fetch on the caller's behalf. Keep that
     // staff-only: it is an admin authoring convenience, while avatars (the
     // other caller) always arrive as dataUrl bytes from the client.
-    if (dto.imageUrl) {
-      const dbUser = await this.prisma.user.findUnique({
-        where: { id: user.id },
-        select: { isStaff: true },
-      });
-      if (!dbUser?.isStaff) throw new ForbiddenException('Staff access required');
-    }
+    const dbUser = await this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: { isStaff: true },
+    });
+    if (dto.imageUrl && !dbUser?.isStaff) throw new ForbiddenException('Staff access required');
+    // Staff uploads here are covers, so run the OCR handle guard. A regular
+    // user's dataUrl is their avatar: OCR would add seconds and could mistake
+    // profile text for a channel banner.
+    const textGuard = Boolean(dbUser?.isStaff);
     try {
       const result = dto.dataUrl
-        ? await this.cloudinary.uploadDataUrl(dto.dataUrl)
-        : await this.cloudinary.uploadFromUrl(dto.imageUrl as string);
+        ? await this.cloudinary.uploadDataUrl(dto.dataUrl, 'syncourse', { textGuard })
+        : await this.cloudinary.uploadFromUrl(dto.imageUrl as string, 'syncourse', { textGuard });
       return { url: result.url, publicId: result.publicId };
     } catch (e) {
       throw new BadRequestException(e instanceof Error ? e.message : 'Upload failed');

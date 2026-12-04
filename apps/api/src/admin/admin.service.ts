@@ -8,6 +8,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CloudinaryService, type UploadKind } from '../cloudinary/cloudinary.service';
+import { redactTelegramTextInString } from '../cloudinary/telegram-text-clean';
 import { parseChatRef, TelegramService } from '../telegram/telegram.service';
 import { ContentGuardService } from '../telegram/content-guard.service';
 import { PipelineService } from '../pipeline/pipeline.service';
@@ -1636,11 +1637,12 @@ export class AdminService {
    */
   async scanCourseCovers(
     userId: string | null,
-    options: { limit?: number; sinceDays?: number; slug?: string } = {},
+    options: { limit?: number; sinceDays?: number; slug?: string; offset?: number } = {},
   ) {
     if (userId) await this.assertStaff(userId);
     const limit = Math.min(Math.max(Math.round(options.limit ?? 25), 1), 200);
     const sinceDays = Math.min(Math.max(Math.round(options.sinceDays ?? 30), 1), 3650);
+    const offset = Math.max(0, Math.round(options.offset ?? 0));
     const since = new Date(Date.now() - sinceDays * 86_400_000);
     const rows = await this.prisma.course.findMany({
       where: {
@@ -1648,7 +1650,10 @@ export class AdminService {
         OR: [{ thumbnailUrl: { not: null } }, { bannerUrl: { not: null } }],
         ...(options.slug ? { slug: options.slug } : { updatedAt: { gte: since } }),
       },
-      orderBy: { updatedAt: 'desc' },
+      // Stable order so updating a row mid-sweep cannot make the next page
+      // skip or repeat rows (updating changes `updatedAt`).
+      orderBy: { id: 'asc' },
+      skip: offset,
       take: limit,
       select: { id: true, slug: true, thumbnailUrl: true, bannerUrl: true },
     });
@@ -1661,14 +1666,14 @@ export class AdminService {
         const url = row[field];
         if (!url) continue;
         try {
-          const next = await this.cloudinary.sanitizeRemoteUrl(url);
+          const next = await this.cloudinary.sanitizeRemoteUrl(url, 'covers', { textTimeoutMs: 20_000, thorough: true });
           if (next !== url) {
             data[field] = next;
             cleaned.push({ kind: 'course', slug: row.slug, field, url: next });
           }
         } catch (err) {
           failed++;
-          this.logger.warn(`QR scan could not inspect ${row.slug}/${field}: ${(err as Error).message}`);
+          this.logger.warn(`Media scan could not inspect ${row.slug}/${field}: ${(err as Error).message}`);
         }
       }
       if (Object.keys(data).length > 0) {
@@ -1683,7 +1688,8 @@ export class AdminService {
         coverUrl: { not: null },
         ...(options.slug ? { slug: options.slug } : { updatedAt: { gte: since } }),
       },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: { id: 'asc' },
+      skip: offset,
       take: limit,
       select: { id: true, slug: true, coverUrl: true },
     });
@@ -1691,15 +1697,55 @@ export class AdminService {
       const url = row.coverUrl;
       if (!url) continue;
       try {
-        const next = await this.cloudinary.sanitizeRemoteUrl(url);
+        const next = await this.cloudinary.sanitizeRemoteUrl(url, 'covers', { textTimeoutMs: 20_000, thorough: true });
         if (next !== url) {
           await this.prisma.resource.update({ where: { id: row.id }, data: { coverUrl: next } });
           cleaned.push({ kind: 'resource', slug: row.slug, field: 'coverUrl', url: next });
         }
       } catch (err) {
         failed++;
-        this.logger.warn(`QR scan could not inspect resource ${row.slug}/coverUrl: ${(err as Error).message}`);
+        this.logger.warn(`Media scan could not inspect resource ${row.slug}/coverUrl: ${(err as Error).message}`);
       }
+    }
+
+    // Text copied from the source post carries the same leak the image did.
+    // Notes and summaries are rendered as markdown, so a foreign t.me link
+    // there sends the reader to another channel just like a burned-in handle.
+    const channel = this.cloudinary.channel;
+    const textCleaned: { kind: 'course' | 'resource'; slug: string; field: string; replaced: string[] }[] = [];
+    const resourceText = await this.prisma.resource.findMany({
+      where: { deletedAt: null },
+      select: { id: true, slug: true, title: true, summary: true, bodyMd: true },
+    });
+    for (const row of resourceText) {
+      const title = redactTelegramTextInString(row.title, channel);
+      const summary = redactTelegramTextInString(row.summary, channel);
+      const body = redactTelegramTextInString(row.bodyMd, channel);
+      const replaced = [...title.replaced, ...summary.replaced, ...body.replaced];
+      if (replaced.length === 0) continue;
+      const data: { title?: string; summary?: string; bodyMd?: string } = {};
+      if (title.text !== row.title) data.title = title.text;
+      if (summary.text !== (row.summary ?? '')) data.summary = summary.text;
+      if (body.text !== row.bodyMd) data.bodyMd = body.text;
+      await this.prisma.resource.update({ where: { id: row.id }, data });
+      textCleaned.push({ kind: 'resource', slug: row.slug, field: 'text', replaced });
+    }
+    const courseText = await this.prisma.course.findMany({
+      where: { deletedAt: null },
+      select: { id: true, slug: true, title: true, description: true, prerequisites: true },
+    });
+    for (const row of courseText) {
+      const title = redactTelegramTextInString(row.title, channel);
+      const description = redactTelegramTextInString(row.description, channel);
+      const prerequisites = redactTelegramTextInString(row.prerequisites, channel);
+      const replaced = [...title.replaced, ...description.replaced, ...prerequisites.replaced];
+      if (replaced.length === 0) continue;
+      const data: { title?: string; description?: string; prerequisites?: string } = {};
+      if (title.text !== row.title) data.title = title.text;
+      if (description.text !== row.description) data.description = description.text;
+      if (prerequisites.text !== (row.prerequisites ?? '')) data.prerequisites = prerequisites.text;
+      await this.prisma.course.update({ where: { id: row.id }, data });
+      textCleaned.push({ kind: 'course', slug: row.slug, field: 'text', replaced });
     }
 
     return {
@@ -1707,6 +1753,7 @@ export class AdminService {
       cleaned: cleaned.length,
       failed,
       cleanedCovers: cleaned,
+      textCleaned,
     };
   }
 

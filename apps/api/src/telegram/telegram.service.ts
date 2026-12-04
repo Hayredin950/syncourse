@@ -2993,7 +2993,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (azUrl) kb.push([{ text: '🗂 A–Z index', url: azUrl }]);
     const chat = process.env.TELEGRAM_CHANNEL_ID || '@syncourse1';
     const image = course.bannerUrl ?? course.thumbnailUrl;
-    const hash = this.channelHash(caption, kb);
+    const hash = this.channelHash(caption, kb, image);
     // A course announced once keeps `channelAnnouncedAt` forever. After its
     // channel copy expires, routine edits must not re-announce it and bump the
     // channel; only an explicit /channelpost (force) does that.
@@ -3101,7 +3101,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return { posted: true, updated: false, unchanged: true, messageId: Number(existing.messageId), kind };
     }
     if (existing.messageId) {
-      const edited = await this.editChannelPost(chat, Number(existing.messageId), existing.kind, caption, kb);
+      const edited = await this.editChannelPost(chat, Number(existing.messageId), existing.kind, caption, kb, image);
       if (edited) {
         return {
           posted: true,
@@ -3136,10 +3136,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Stable fingerprint of a channel post, so an unchanged course is not re-edited. */
-  private channelHash(caption: string, keyboard: KbButton[][]): string {
+  private channelHash(caption: string, keyboard: KbButton[][], image?: string | null): string {
     return createHash('sha256')
       .update(caption)
       .update(JSON.stringify(keyboard))
+      .update(image ?? '')
       .digest('hex')
       .slice(0, 20);
   }
@@ -3151,13 +3152,34 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     kind: string | null,
     caption: string,
     keyboard: KbButton[][],
+    image?: string | null,
   ): Promise<boolean> {
     if (!this.enabled) return false;
+    const safeKb = this.safeKeyboard(keyboard) ?? [];
+    // A photo post needs `editMessageMedia` to replace the picture; editing
+    // only the caption leaves the old cover (and any leak on it) in place.
+    if (kind === 'photo' && image) {
+      const body: Record<string, unknown> = {
+        chat_id: chat,
+        message_id: messageId,
+        media: { type: 'photo', media: image, caption, parse_mode: 'HTML' },
+        reply_markup: { inline_keyboard: safeKb },
+      };
+      try {
+        const res = await this.api('editMessageMedia', body);
+        const json = (await res.json()) as { ok: boolean; description?: string };
+        if (json.ok || /not modified/i.test(json.description ?? '')) return true;
+        this.logger.warn(`channel media edit rejected (${messageId}): ${json.description ?? 'unknown'}`);
+        // Fall through: keeping the old photo is better than duplicating the post.
+      } catch (err) {
+        this.logger.warn(`channel media edit failed (${messageId}): ${(err as Error).message}`);
+      }
+    }
     const body: Record<string, unknown> = {
       chat_id: chat,
       message_id: messageId,
       parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: this.safeKeyboard(keyboard) ?? [] },
+      reply_markup: { inline_keyboard: safeKb },
     };
     if (kind === 'photo') body.caption = caption;
     else {
@@ -5467,7 +5489,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const fileName = doc?.file_name ?? null;
 
       if (mime.startsWith('image/')) {
-        const upload = await this.cloudinary.uploadBuffer(buffer, mime, 'covers');
+        const upload = await this.cloudinary.uploadBuffer(buffer, mime, 'covers', { textGuard: true });
         return { ok: true, url: upload.url, fileName, kind: 'image', bytes: buffer.length };
       }
       if (mime.startsWith('video/') || mime.startsWith('audio/')) {
@@ -8179,7 +8201,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!bytes.ok) return raw;
       const buffer = Buffer.from(new Uint8Array(await bytes.arrayBuffer()));
       const mime = bytes.headers.get('content-type') ?? 'image/jpeg';
-      const upload = await this.cloudinary.uploadBuffer(buffer, mime, 'covers');
+      const upload = await this.cloudinary.uploadBuffer(buffer, mime, 'covers', { textGuard: true });
       return upload.url;
     } catch (err) {
       this.logger.error(`resolveImageUrl failed: ${(err as Error).message}`);

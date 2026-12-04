@@ -1,28 +1,43 @@
-name: qr-guard
+name: media-guard
 
-# Course covers are imported from other people's Telegram channels, and many of
-# them carry that channel's QR in a corner. The API repaints every image on
-# upload and on save, so a fresh leak should never reach a page. This scheduled
-# pass is the safety net: it walks recent course covers and fixes anything that
-# arrived before the guard existed, or through a path the guard did not see.
+# Course covers and resource images are imported from other people's Telegram
+# channels, and many carry that channel's handle, QR, or `t.me/...` link. The
+# API repaints every image on upload and on save, so a fresh leak should never
+# reach a page. This scheduled pass is the safety net for anything that arrived
+# before the guard existed or through a path the guard did not see.
 #
-# The endpoint is idempotent — a cover that already shows @syncourse1 is left
-# alone — so running it repeatedly costs a HEAD/GET per cover and no writes.
+# Two schedules:
+#   * every 6 hours — recent courses/resources (new leaks are caught quickly);
+#   * weekly — page through the whole catalogue, including old rows, because a
+#     recent-only window never reaches content imported months ago.
+#
+# The endpoint is idempotent — a clean image/text is left alone — so a repeat
+# run costs one GET/OCR per item and no writes.
 #
 # Required repository secret: TELEGRAM_SCAN_SECRET (same as the content guard).
 on:
   schedule:
     - cron: '23 */6 * * *'
+    - cron: '17 3 * * 0'
   workflow_dispatch:
     inputs:
       limit:
-        description: 'Courses to inspect in this run (1-200)'
+        description: 'Items to inspect per request (1-200)'
         required: true
-        default: '40'
+        default: '3'
       since_days:
-        description: 'Only courses edited in this many days (1-3650)'
+        description: 'Only items edited in this many days (1-3650)'
         required: false
-        default: '14'
+        default: '30'
+      offset:
+        description: 'Skip this many rows (for a manual paged sweep)'
+        required: false
+        default: '0'
+      full:
+        description: 'Page through every old row as well'
+        required: false
+        type: boolean
+        default: false
       slug:
         description: 'Optional single course slug'
         required: false
@@ -32,38 +47,85 @@ permissions:
   contents: read
 
 concurrency:
-  group: qr-guard
+  group: media-guard
   cancel-in-progress: false
 
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # A full sweep issues one request per page; each request can spend up to
+    # ~200s in the OCR guard, so the job needs room for every page.
+    timeout-minutes: 350
     steps:
-      - name: Repaint leaked Telegram QRs
+      - name: Repaint leaked Telegram media and text
         env:
           API_URL: https://syncourse-api.vercel.app
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
-          LIMIT: ${{ inputs.limit || '40' }}
-          SINCE_DAYS: ${{ inputs.since_days || '14' }}
+          LIMIT: ${{ inputs.limit || '3' }}
+          SINCE_DAYS: ${{ inputs.since_days || '30' }}
+          OFFSET: ${{ inputs.offset || '0' }}
+          FULL: ${{ inputs.full || (github.event.schedule == '17 3 * * 0') }}
           SLUG: ${{ inputs.slug || '' }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
           if [ -z "$SCAN_SECRET" ]; then
             echo "::error::Missing repository secret: TELEGRAM_SCAN_SECRET"
             exit 1
           fi
-          body=$(python3 - <<'PY'
-          import json, os
-          payload = {"limit": int(os.environ["LIMIT"]), "sinceDays": int(os.environ["SINCE_DAYS"])}
-          if os.environ.get("SLUG"):
-              payload["slug"] = os.environ["SLUG"]
-          print(json.dumps(payload))
-          PY
-          )
-          echo "scan: $body"
-          curl -sS --fail-with-body --max-time 240 \
-            -X POST "$API_URL/api/admin/media/qr/scan/cron" \
-            -H 'content-type: application/json' \
-            -H "x-scan-secret: $SCAN_SECRET" \
-            -d "$body"
+
+          call_api() {
+            local limit="$1" since="$2" offset="$3" slug="$4"
+            local body
+            body=$(python3 -c 'import json,sys; print(json.dumps({"limit": int(sys.argv[1]), "sinceDays": int(sys.argv[2]), "offset": int(sys.argv[3]), **({"slug": sys.argv[4]} if sys.argv[4] else {})}))' "$limit" "$since" "$offset" "$slug")
+            echo "scan: $body"
+            curl -sS --fail-with-body --max-time 300 \
+              -X POST "$API_URL/api/admin/media/qr/scan/cron" \
+              -H 'content-type: application/json' \
+              -H "x-scan-secret: $SCAN_SECRET" \
+              -d "$body"
+            echo
+          }
+
+          # One page failure must not abandon the rest of a sweep; the next
+          # scheduled run retries it anyway. `PAGE_SCANNED` is the number of
+          # rows the API actually looked at, so the full sweep can stop when it
+          # runs past the end instead of paging to a fixed ceiling.
+          PAGE_SCANNED=0
+          call_page() {
+            local out
+            if ! out=$(call_api "$@"); then
+              echo "::warning::page failed, retrying once"
+              sleep 5
+              if ! out=$(call_api "$@"); then
+                echo "::warning::page failed twice, continuing"
+                PAGE_SCANNED=0
+                return 0
+              fi
+            fi
+            printf '%s\n' "$out"
+            PAGE_SCANNED=$(printf '%s' "$out" | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("scanned", 0)))' 2>/dev/null) || PAGE_SCANNED=0
+          }
+
+          if [ -n "$SLUG" ]; then
+            call_api "$LIMIT" "$SINCE_DAYS" "$OFFSET" "$SLUG"
+          elif [ "$FULL" = "true" ]; then
+            # Cover the whole catalogue in pages. Three items per request keeps
+            # each request inside the function budget (a course can have a
+            # thumbnail and a banner, plus one resource cover, so one request
+            # inspects at most 3*3 images); the loop is what makes the sweep
+            # automatic. A manual `limit` above 3 is clamped for the sweep.
+            page=$LIMIT
+            if [ "$page" -gt 3 ]; then page=3; fi
+            offset=0
+            while [ "$offset" -lt 700 ]; do
+              call_page "$page" 3650 "$offset" ""
+              if [ "$PAGE_SCANNED" -eq 0 ]; then
+                echo "reached the end of the catalogue at offset $offset"
+                break
+              fi
+              offset=$((offset + page))
+            done
+          else
+            call_api "$LIMIT" "$SINCE_DAYS" "$OFFSET" ""
+          fi

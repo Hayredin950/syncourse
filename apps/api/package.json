@@ -48,10 +48,12 @@
     "test:admin-audit": "tsx --test src/admin/admin-audit.interceptor.test.ts",
     "test:catalog": "tsx --test src/catalog/category-visibility.test.ts",
     "test:qr": "tsx --test src/cloudinary/image-sanitizer.test.ts",
+    "test:handles": "tsx --test src/cloudinary/telegram-text-guard.test.ts",
     "test:file-rules": "tsx --test src/common/file-rules.test.ts",
     "test:new-content": "tsx --test src/common/new-content.test.ts",
     "test:bot-links": "tsx --test src/common/bot-links.test.ts",
-    "test:google-id": "tsx --test src/auth/google-id-token.test.ts"
+    "test:google-id": "tsx --test src/auth/google-id-token.test.ts",
+    "test:text-clean": "tsx --test src/cloudinary/telegram-text-clean.test.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
@@ -78,7 +80,8 @@
     "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "tesseract.js": "^6.0.1"
   },
   "devDependencies": {
     "@nestjs/cli": "^10.4.9",

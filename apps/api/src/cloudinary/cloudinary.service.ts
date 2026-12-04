@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -90,6 +90,7 @@ for (const [network, prefix] of [
  */
 @Injectable()
 export class CloudinaryService {
+  private readonly logger = new Logger(CloudinaryService.name);
   private readonly cloudName = this.config.get<string>('CLOUDINARY_CLOUD_NAME') ?? '';
   private readonly apiKey = this.config.get<string>('CLOUDINARY_API_KEY') ?? '';
   private readonly apiSecret = this.config.get<string>('CLOUDINARY_API_SECRET') ?? '';
@@ -98,6 +99,11 @@ export class CloudinaryService {
     (this.config.get<string>('TELEGRAM_CHANNEL_URL') ?? '').trim() || DEFAULT_CHANNEL_URL;
 
   constructor(private readonly config: ConfigService) {}
+
+  /** The channel URL every cleaned image/text should advertise. */
+  get channel(): string {
+    return this.channelUrl;
+  }
 
   get enabled(): boolean {
     return Boolean(this.cloudName && this.apiKey && this.apiSecret);
@@ -167,10 +173,23 @@ export class CloudinaryService {
    *
    * Every image goes through the QR guard first. Covers imported from other
    * Telegram channels often carry that channel's QR, and this is the single
-   * choke point both the bot and the admin console pass through.
+   * choke point both the bot and the admin console pass through. The OCR
+   * handle guard is opt-in here: covers set it, avatars do not, so a user's
+   * profile picture is neither delayed by OCR nor mistaken for a banner.
    */
-  async uploadBuffer(buffer: Buffer, mime: string, folder = 'syncourse'): Promise<CloudinaryUpload> {
-    const clean = await sanitizeImage(buffer, mime, { channelUrl: this.channelUrl });
+  async uploadBuffer(
+    buffer: Buffer,
+    mime: string,
+    folder = 'syncourse',
+    options: { textGuard?: boolean } = {},
+  ): Promise<CloudinaryUpload> {
+    const clean = await sanitizeImage(buffer, mime, {
+      channelUrl: this.channelUrl,
+      textGuard: options.textGuard,
+    });
+    if (clean.textGuardError) {
+      this.logger.warn(`Handle guard skipped for an upload: ${clean.textGuardError}`);
+    }
     return this.uploadFile(clean.buffer, clean.mime, folder, 'image');
   }
 
@@ -217,13 +236,17 @@ export class CloudinaryService {
   }
 
   /** Upload from a base64 data URL (e.g. a client-side file picker). */
-  async uploadDataUrl(dataUrl: string, folder = 'syncourse'): Promise<CloudinaryUpload> {
+  async uploadDataUrl(
+    dataUrl: string,
+    folder = 'syncourse',
+    options: { textGuard?: boolean } = {},
+  ): Promise<CloudinaryUpload> {
     const match = /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl);
     if (!match) throw new Error('Expected a base64 data URL (data:image/...;base64,...)');
     if (!match[1].startsWith('image/')) throw new Error('Only image uploads are supported here');
     const buffer = Buffer.from(match[2], 'base64');
     if (buffer.length > MAX_IMAGE_BYTES) throw new Error('Image is too large');
-    return this.uploadBuffer(buffer, match[1], folder);
+    return this.uploadBuffer(buffer, match[1], folder, options);
   }
 
   /**
@@ -234,9 +257,13 @@ export class CloudinaryService {
    * Redirects are not followed: a public URL that 302s to 169.254.169.254 would
    * otherwise slip past the check.
    */
-  async uploadFromUrl(imageUrl: string, folder = 'syncourse'): Promise<CloudinaryUpload> {
+  async uploadFromUrl(
+    imageUrl: string,
+    folder = 'syncourse',
+    options: { textGuard?: boolean } = {},
+  ): Promise<CloudinaryUpload> {
     const { buffer, mime } = await this.fetchImage(imageUrl);
-    return this.uploadBuffer(buffer, mime, folder);
+    return this.uploadBuffer(buffer, mime, folder, options);
   }
 
   /**
@@ -247,10 +274,21 @@ export class CloudinaryService {
    * unchanged (the QR guard found nothing to paint over); a leaked one is
    * replaced with a fresh upload and the new URL is returned.
    */
-  async sanitizeRemoteUrl(imageUrl: string, folder = 'covers'): Promise<string> {
+  async sanitizeRemoteUrl(
+    imageUrl: string,
+    folder = 'covers',
+    options: { textTimeoutMs?: number; thorough?: boolean } = {},
+  ): Promise<string> {
     if (!/^https?:\/\//i.test(imageUrl)) return imageUrl;
     const { buffer, mime } = await this.fetchImage(imageUrl);
-    const clean = await sanitizeImage(buffer, mime, { channelUrl: this.channelUrl });
+    const clean = await sanitizeImage(buffer, mime, {
+      channelUrl: this.channelUrl,
+      textTimeoutMs: options.textTimeoutMs,
+      thorough: options.thorough,
+    });
+    if (clean.textGuardError) {
+      this.logger.warn(`Handle guard could not inspect ${imageUrl}: ${clean.textGuardError}`);
+    }
     if (!clean.changed) return imageUrl;
     const upload = await this.uploadFile(clean.buffer, clean.mime, folder, 'image');
     return upload.url;
