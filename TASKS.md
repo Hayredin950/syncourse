@@ -595,13 +595,19 @@ checked at all.
 4. The scheduled scan revisits the whole catalogue automatically, not only
    items edited in the last two weeks.
 
-**Status:** in-progress
+**Status:** done
 
 **Verification.** The guard and scan code are committed as `5940be0` and live
 on the API. A manual production recent-window run (`media-guard` run
 `47280261160`, 3m17s) returned `{"scanned":6,"cleaned":0,"failed":0}` — the
-freshly cleaned images are idempotent. The full-catalogue paged run
-`47286422154` is in flight; this moves to done when it reports `failed: 0`.
+freshly cleaned images are idempotent. The first full-catalogue run
+(`47286422154`) exposed a pagination bug: `call_api` echoed `scan: …` to
+stdout, which polluted the captured JSON and made every sweep stop after page
+one. Fixed in `1fad0a9` (diagnostic to stderr, defensive last-line parse, fail
+loudly when a page fails twice). The rerun `47287150239` completed successfully:
+**40 pages, 142 images scanned** (117 courses + 25 resources), **0 cleaned,
+0 failed, 0 text changes**, stopping at offset 117. The whole catalogue was
+revisited with no residual leak.
 
 **Evidence.**
 - `telegram-text-clean.ts` + 5/5 text tests.
