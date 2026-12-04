@@ -729,7 +729,7 @@ background.
 4. A second scan of the repainted image finds nothing (idempotent).
 5. The full catalogue is rescanned and every remaining leak is fixed.
 
-**Status:** in-progress
+**Status:** done
 
 **Implementation.**
 - `ocrJobs` now runs two binarised bottom-corner crops on every image, before
@@ -773,6 +773,36 @@ non-SIMD `.wasm` files (literal paths, so the tracer includes them).
 (3.4 MB) and the tessdata model at
 `apps/api/assets/tessdata/eng.traineddata.gz`.
 
-- Pending: commit/push/deploy the API, run the production full sweep to
-  repaint/upload/update the DB, refresh the nine Telegram posts, and verify the
-  live pages. Deployment needs explicit confirmation (AGENTS.md §5).
+**Deployment.** Commit `c1a3014` is pushed to `main`; Vercel production
+deployment `dpl_4Du3cmEH1wvYX7Yogw7KNDVWpbBb` is Ready and aliased to
+`syncourse-api.vercel.app`.
+
+**Production sweep.** `qr-guard` run `47393461167` (full, limit 3, since 3650
+days) reached the end of the catalogue. Every page reported `failed: 0`; the
+last page returned `{"scanned":0,…}`. It cleaned 10 covers (the nine reported
+plus two more: `solidworks-simulation-for-finite-element-analysis` and
+`autocad-developing-a-prefab-unit`). The targeted run `47392921179` had already
+cleaned `solidworks-modeling-a-bicycle`, so all eleven now point at new
+Cloudinary URLs.
+
+**Post-sweep verification.**
+- Re-downloaded the eleven DB thumbnails from Cloudinary and ran
+  `detectLeakedHandles({thorough:true})` on each: all returned `hits: []`
+  (`/tmp/opencode/verify-live.log`).
+- `channel-sync` run `47398918498`:
+  `{"checked":30,"posted":0,"updated":11,"skipped":19,"failed":0,"errors":[]}`.
+  Every refreshed post was accepted by Telegram.
+- Fetched the public post photos for message IDs 130, 116, 105, 104, 99, 55,
+  53, 52 and 48 from `t.me/syncourse1/<id>`: all nine show `@syncourse1` in the
+  bottom-right corner and no foreign handle (`/tmp/opencode/tg-contact.jpg`).
+- `https://syncourse-api.vercel.app/api/courses/solidworks-modeling-a-bicycle`
+  returns the cleaned URL
+  `…/v1796407197/covers/kltopt5x4ujcnupe6lrs.jpg`; the live course page renders
+  `course.bannerUrl || course.thumbnailUrl` from that API response.
+
+
+**Known follow-up (not part of this task).** The Cloudflare Pages build
+(`syncourse.pages.dev`) is a static export deployed manually by
+`apps/web/deploy-pages.sh`, so its `og:image` meta still points at the
+pre-clean image until the web app is rebuilt and redeployed. The visible cover
+on the page is current because it comes from the API at runtime.
