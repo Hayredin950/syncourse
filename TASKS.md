@@ -595,16 +595,15 @@ checked at all.
 4. The scheduled scan revisits the whole catalogue automatically, not only
    items edited in the last two weeks.
 
-**Status:** blocked
+**Status:** in-progress
 
-**Blocker.** Production still runs the old API (none of the guard/scan code is
-committed or deployed). The media guard workflow is written and syntax-checked
-but has not run in production. `api.telegram.org` is also unreachable from this
-machine right now (`curl` times out), so the 34 refreshed course posts cannot be
-edited from here; the deployed API can reach Telegram. Next: commit/push/deploy
-the API, then run the channel-sync cron (T-029).
+**Verification.** The guard and scan code are committed as `5940be0` and live
+on the API. A manual production recent-window run (`media-guard` run
+`47280261160`, 3m17s) returned `{"scanned":6,"cleaned":0,"failed":0}` — the
+freshly cleaned images are idempotent. The full-catalogue paged run
+`47286422154` is in flight; this moves to done when it reports `failed: 0`.
 
-**Evidence (in progress).**
+**Evidence.**
 - `telegram-text-clean.ts` + 5/5 text tests.
 - `scanCourseCovers` pages with `offset`, scans resource and course text, and
   orders by `id asc` so an update mid-sweep cannot skip a row. Text fields are
@@ -647,8 +646,8 @@ the API, then run the channel-sync cron (T-029).
   (`tmp-upload-images.ts`, 0 skipped, 0 failed).
 - `npm run test:handles` 10/10, `test:qr` 5/5, `test:text-clean` 5/5;
   `npm run typecheck -w apps/api` and `npm run build -w apps/api` pass.
-- Telegram post media refresh is blocked on the deploy and the local Telegram
-  network block (T-029).
+- Telegram post media refresh: completed and verified in T-029 (33 posts
+  edited + 1 already current, 0 failures).
 
 ---
 
@@ -661,31 +660,30 @@ posts."
 channel and group photo edited in place to the new image; unchanged posts cost
 no Telegram call; live `og:image` shows no leaked handle/QR.
 
-**Status:** blocked
+**Status:** done
 
-**Blocker.** `api.telegram.org` times out from this machine, and the media-edit
-code (`channelHash` includes the image; `editChannelPost` calls
-`editMessageMedia`) is uncommitted, so the deployed API cannot do it yet.
-`t.me` is reachable, so the live check can run from here after the deploy.
+**Deployment.** Commit `5940be0` is pushed to `main`; Vercel production
+deployment `dpl_8ZYts6gf73CqcD6xQtjA6iU7rct6` is Ready and aliased to
+`syncourse-api.vercel.app`. The API has `editMessageMedia` for photo posts, and
+the post hash now includes the image URL.
 
-**Next commands.**
-1. Commit/push/deploy the API (needs explicit user confirmation).
-2. The cron clamps `limit` to 30 and picks the newest `updatedAt` courses, so a
-   second identical call re-picks the same 30 and skips them. Before the first
-   call, save the 4 of the 34 with the **oldest** `updatedAt`; after call 1
-   succeeds, set only those 4 to `updatedAt = now()` and call again, or the
-   last 4 are starved forever.
-   ```bash
-   curl -X POST https://syncourse-api.vercel.app/api/telegram/channel/sync/cron \
-     -H 'content-type: application/json' \
-     -H "x-scan-secret: $TELEGRAM_SCAN_SECRET" -d '{"limit":30}'
-   ```
-   (DB counts before the refresh: 34/34 have a channel message, 13 have a
-   group message, 0 settled courses are unposted and 0 announced courses lack a
-   channel message, so the whole 30-item budget goes to changed posts.)
-3. Fetch each `https://t.me/syncourse1/<messageId>` and re-OCR `og:image`.
-4. Redeploy the web app (`STATIC_EXPORT=1` Pages build and the Vercel web
-   project): both are static/ISR and still serve the old image IDs.
-
-**Evidence.** Uploaded 35/35 images and updated the DB; local updater dry run
-lists all 34 slugs with channel/group message IDs. No post has been edited yet.
+**Evidence.**
+- `channel-sync` run `47278643658`:
+  `{"checked":30,"updated":29,"skipped":1,"failed":0}`.
+- The 4 rows with the oldest `updatedAt`
+  (`develop-ml-models-with-python-and-t-sql`,
+  `prompting-with-agentic-techniques`,
+  `advanced-geospatial-data-analytics-in-python`,
+  `numpy-essential-training-1-foundations-of-numpy`) were bumped to `now()`;
+  run `47278979089` then returned
+  `{"checked":10,"updated":4,"skipped":6,"failed":0}`.
+- All 34 live channel posts were fetched from `t.me/syncourse1/<id>` and each
+  `og:image` compared to the DB image with a 64-bit dHash (Hamming 4–11): all
+  match the cleaned source. 33 previews also passed the OCR/QR guard directly.
+  The one flag, `solidworks-advanced-engineering-drawings` (message 65), is the
+  320×180 preview merging our painted `@syncourse1` with the adjacent
+  "Drawing View3" text (`@DrawinoViaw`); the full 1200×675 source re-checks
+  clean (`[]`) and the crop shows only our handle.
+- Web: `syncourse-web.vercel.app` and `syncourse.pages.dev` both serve the new
+  `028` image id `mqnrstgrxbeeypyuxzzh` on the live course page.
+- No post failed; the one skipped post was already current.

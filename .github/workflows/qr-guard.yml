@@ -78,7 +78,7 @@ jobs:
             local limit="$1" since="$2" offset="$3" slug="$4"
             local body
             body=$(python3 -c 'import json,sys; print(json.dumps({"limit": int(sys.argv[1]), "sinceDays": int(sys.argv[2]), "offset": int(sys.argv[3]), **({"slug": sys.argv[4]} if sys.argv[4] else {})}))' "$limit" "$since" "$offset" "$slug")
-            echo "scan: $body"
+            echo "scan: $body" >&2
             curl -sS --fail-with-body --max-time 300 \
               -X POST "$API_URL/api/admin/media/qr/scan/cron" \
               -H 'content-type: application/json' \
@@ -98,13 +98,12 @@ jobs:
               echo "::warning::page failed, retrying once"
               sleep 5
               if ! out=$(call_api "$@"); then
-                echo "::warning::page failed twice, continuing"
-                PAGE_SCANNED=0
-                return 0
+                echo "::error::page failed twice at offset $3"
+                return 1
               fi
             fi
             printf '%s\n' "$out"
-            PAGE_SCANNED=$(printf '%s' "$out" | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("scanned", 0)))' 2>/dev/null) || PAGE_SCANNED=0
+            PAGE_SCANNED=$(printf '%s' "$out" | tail -n 1 | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("scanned", 0)))' 2>/dev/null) || PAGE_SCANNED=0
           }
 
           if [ -n "$SLUG" ]; then
@@ -119,7 +118,10 @@ jobs:
             if [ "$page" -gt 3 ]; then page=3; fi
             offset=0
             while [ "$offset" -lt 700 ]; do
-              call_page "$page" 3650 "$offset" ""
+              if ! call_page "$page" 3650 "$offset" ""; then
+                echo "::error::full sweep stopped at offset $offset; the next scheduled run retries"
+                exit 1
+              fi
               if [ "$PAGE_SCANNED" -eq 0 ]; then
                 echo "reached the end of the catalogue at offset $offset"
                 break
