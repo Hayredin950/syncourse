@@ -806,3 +806,25 @@ Cloudinary URLs.
 `apps/web/deploy-pages.sh`, so its `og:image` meta still points at the
 pre-clean image until the web app is rebuilt and redeployed. The visible cover
 on the page is current because it comes from the API at runtime.
+
+---
+
+## T-031 — Rebuild and redeploy the Cloudflare Pages bundle
+
+**Request.** "rebuild and redeploy the Pages bundle to refresh link previews."
+
+**Context.** `syncourse.pages.dev` is a static export: `og:image` is baked at
+build time, so the cleaned covers only appear in previews after a rebuild.
+
+**Acceptance.**
+1. A new Pages deployment is built from the current `main`.
+2. Every reported course page returns its cleaned Cloudinary cover in
+   `og:image`.
+3. The Vercel web mirror (`syncourse-web.vercel.app`) matches.
+
+**Status:** in-progress
+
+**Credentials note.** No `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` is
+configured locally and the wrangler OAuth token expired on 2026-10-20, so a
+manual `wrangler pages deploy` cannot run from this shell. The Pages project is
+wired to the repository, so a push to `main` is the deploy trigger.
