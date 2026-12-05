@@ -408,6 +408,68 @@ export function bodyFromPost(text: string, title = titleFromPost(text)): string 
   return (startsWithTitle ? lines.slice(1) : lines).join('\n').trim().slice(0, 12_000);
 }
 
+export interface DescriptionContinuation {
+  label: string;
+  body: string;
+}
+
+/**
+ * `Full description` / `Description` / `Course description`, optionally
+ * decorated (`📝`, `#`, `**`). A label is not prose: `Description of the
+ * course` is a title, not a marker, so the match is anchored to the whole
+ * line.
+ */
+const DESCRIPTION_LABEL =
+  /^(?:(?:full|long|complete|extended|course)[\s-]+)?description$/i;
+
+/** Remove bullets, `#`, `**` and leading/trailing emoji from a label line. */
+function undecorateLabel(line: string): string {
+  return line
+    .replace(/^\s*(?:[#>*_•·\-–—]+\s*)+/u, '')
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .replace(/[\s*_`\p{Extended_Pictographic}\uFE0F\u200D]+$/gu, '')
+    .trim();
+}
+
+/**
+ * A post that only carries a course's long description.
+ *
+ * The group posts the short card first (`Building Tools with Python`, date,
+ * topics) and then the real prose under a `📝 Full description` line. That
+ * second message is not a note: it belongs to the course above it. Detecting
+ * it by label — not by prose length — keeps an ordinary long note a note.
+ *
+ * Returns null when the label is absent, when the label is part of a longer
+ * title, or when there is no substantial body to attach.
+ */
+export function descriptionContinuation(
+  text: string | null | undefined,
+): DescriptionContinuation | null {
+  const lines = (text ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim());
+  const first = lines.findIndex((line) => line.length > 0);
+  if (first < 0) return null;
+
+  const decorated = undecorateLabel(lines[first]);
+  if (!decorated) return null;
+
+  // `Full description: the prose starts here` and `Description — prose` keep
+  // the body on the label line. Split on `:`, `=` or a spaced dash only, so a
+  // hyphen inside `course-description` is not mistaken for a separator.
+  const inline = decorated.match(/^(.+?)\s*(?::|=|–|—|\s-\s)\s*(.*)$/u);
+  const label = (inline ? inline[1] : decorated).replace(/[\s:;,–—.\-]+$/u, '').trim();
+  if (!DESCRIPTION_LABEL.test(label)) return null;
+
+  const rest = lines.slice(first + 1).filter(Boolean);
+  const body = stripPromo([inline ? inline[2].trim() : '', ...rest].filter(Boolean).join('\n'))
+    .trim()
+    .slice(0, 12_000);
+  // A label with one short line is a caption ("Full description: see above"),
+  // not the prose the course page is missing.
+  if (body.length < 40) return null;
+
+  return { label, body };
+}
+
 export interface StandaloneResource {
   title: string;
   body: string;

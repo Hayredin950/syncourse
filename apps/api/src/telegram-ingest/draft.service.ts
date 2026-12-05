@@ -44,6 +44,7 @@ import {
   cleanPostTitle,
   courseKindFrom,
   describeAnnouncement,
+  descriptionContinuation,
   externalLink,
   extractFields,
   hasMeaningfulProse,
@@ -110,6 +111,7 @@ export type ObserveResult =
   | { action: 'file'; draftId: string; fileName: string; payload: DraftPayload }
   | { action: 'part'; draftId: string; label: string; payload: DraftPayload }
   | { action: 'image'; draftId: string; role: DraftImageRole; payload: DraftPayload }
+  | { action: 'field'; draftId: string; field: 'description'; payload: DraftPayload }
   | { action: 'published'; draftId: string; payload: DraftPayload; courseSlug: string | null };
 
 /** A file is only considered part of a draft for this long after the post. */
@@ -214,6 +216,9 @@ export class IngestDraftService {
       }
       const result = await this.observeAnnouncement(input);
       if (result.action !== 'ignored') return result;
+      // `📝 Full description` + prose is the course's long body, not a note.
+      const continuation = await this.observeDescriptionContinuation(input);
+      if (continuation.action !== 'ignored') return continuation;
       if (input.image) {
         // `cover`, `lecturer`, `org: Udemy` name a role in the open draft;
         // every other caption is the title of a new resource post.
@@ -465,6 +470,68 @@ export class IngestDraftService {
     if (published) return published;
 
     return { action: 'announcement', draftId: draft.id, payload, created: true };
+  }
+
+  /**
+   * A post that only carries the long description (`📝 Full description`).
+   *
+   * The group posts the card first and the prose second. Treating the second
+   * message as its own post created a `NEW RESOURCE DRAFT` titled
+   * "Full description", and the ZIPs that followed joined the note instead of
+   * the course. A labelled continuation belongs to the newest open course in
+   * the same chat/topic; it never creates a draft of its own.
+   */
+  private async observeDescriptionContinuation(input: DraftIncoming): Promise<ObserveResult> {
+    if (!input.text || input.file || input.image) {
+      return { action: 'ignored', reason: 'not a text-only description post' };
+    }
+    const continuation = descriptionContinuation(input.text);
+    if (!continuation) return { action: 'ignored', reason: 'not a description continuation' };
+
+    const rows = await this.prisma.ingestDraft.findMany({
+      where: {
+        chatId: BigInt(input.chat.id),
+        topicId: input.threadId === null ? null : BigInt(input.threadId),
+        status: { in: ['pending', 'approved'] },
+        createdAt: { gte: new Date(Date.now() - COLLECT_WINDOW_MS) },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 6,
+    });
+
+    const open = rows.find((row) => {
+      const payload = row.payload as unknown as DraftPayload;
+      return (payload.kind ?? 'course') !== 'resource';
+    });
+    if (!open) return { action: 'ignored', reason: 'no open course draft in this topic' };
+    if (open.messageIds.some((id) => id === BigInt(input.messageId))) {
+      return { action: 'ignored', reason: 'description message already attached' };
+    }
+
+    const payload = open.payload as unknown as DraftPayload;
+    const current = (payload.fields?.description ?? payload.announcement.description ?? '').trim();
+    const next = continuation.body.trim();
+    payload.fields = { ...(payload.fields ?? {}) };
+    if (next.length > current.length) {
+      payload.fields.description = next;
+      payload.announcement.description = next;
+    }
+    if (!payload.signals.includes('description')) payload.signals.push('description');
+    payload.confidence = Math.max(payload.confidence ?? 0, 0.8);
+
+    await this.prisma.ingestDraft.update({
+      where: { id: open.id },
+      data: {
+        payload: payload as unknown as Prisma.InputJsonValue,
+        messageIds: { push: BigInt(input.messageId) },
+      },
+    });
+
+    this.logger.log(
+      `draft ${open.id} description extended by message ${input.messageId} (${next.length} chars)`,
+    );
+
+    return { action: 'field', draftId: open.id, field: 'description', payload };
   }
 
   /**

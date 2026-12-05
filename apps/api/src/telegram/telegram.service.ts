@@ -5956,9 +5956,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    // A photo or an extra ZIP changes the card's numbers; edit it in place
-    // rather than posting a new bubble for every part.
-    if ((result.action === 'file' || result.action === 'image') && result.payload.cardMessageId) {
+    // A photo, an extra ZIP or a description continuation changes the card's
+    // numbers; edit it in place rather than posting a new bubble for every part.
+    if (
+      (result.action === 'file' || result.action === 'image' || result.action === 'field') &&
+      result.payload.cardMessageId
+    ) {
       await this.editRich(
         msg.chat.id,
         result.payload.cardMessageId,

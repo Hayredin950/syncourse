@@ -15,6 +15,7 @@ import {
   cleanPostTitle,
   courseKindFrom,
   describeAnnouncement,
+  descriptionContinuation,
   extractFields,
   hasMeaningfulProse,
   isSourceLinkPost,
@@ -517,5 +518,63 @@ ok(
   hasMeaningfulProse('This byte-sized course teaches you how to build LLM applications with LangChain and Python.'),
   'a real description is prose',
 );
+
+console.log('\ndescription continuation');
+
+// The exact prose from the production post (message 2508) that was published
+// as a note titled "Full description".
+const longDescription =
+  "Tools aren't the flashiest, most attention-grabbing type of software. But a great tool—one that successfully automates or enhances a repetitive process—gives valuable time back to your colleagues, allowing them to spend less time clicking buttons and more time on thoughtful projects. Tool development exists in a space between IT support and software engineering, and if youre tasked with creating tools, there are some important principles to keep in mind.";
+
+ok(
+  descriptionContinuation(`📝 Full description\n\n${longDescription}`)?.label === 'Full description',
+  'a decorated "Full description" label is recognised',
+);
+ok(
+  descriptionContinuation(`📝 Full description\n\n${longDescription}`)?.body.startsWith("Tools aren't") === true,
+  'the prose below the label is the body',
+);
+ok(
+  descriptionContinuation(`#description\n${longDescription}`)?.label === 'description',
+  '#description is the same marker',
+);
+ok(
+  descriptionContinuation(`Description:\n${longDescription}`)?.label === 'Description',
+  'a trailing colon does not change the label',
+);
+ok(
+  descriptionContinuation(`Course description: ${longDescription}`)?.body === longDescription,
+  'an inline body after the label is read',
+);
+ok(
+  descriptionContinuation(`**Long Description**\n${longDescription}`)?.label === 'Long Description',
+  'bold decoration is stripped',
+);
+ok(
+  descriptionContinuation(`Full description.\n${longDescription}`)?.label === 'Full description',
+  'a trailing full stop is not part of the label',
+);
+ok(
+  descriptionContinuation(`Complete description\n${longDescription}\n📤 Download Full Course`)?.body.endsWith('mind.') === true,
+  'distribution boilerplate is not part of the body',
+);
+ok(
+  descriptionContinuation(`Description of the course\n${longDescription}`) === null,
+  '"Description of …" is a title, not a marker',
+);
+ok(
+  descriptionContinuation(`Full description\nToo short to be the course body.`) === null,
+  'a short body is not a description continuation',
+);
+ok(
+  descriptionContinuation(`A normal note\n${longDescription}`) === null,
+  'an unlabelled note is still a note',
+);
+ok(
+  descriptionContinuation(`Full description\n${'x'.repeat(40)}`) !== null &&
+    descriptionContinuation(`Full description\n${'x'.repeat(39)}`) === null,
+  'the body threshold is 40 characters',
+);
+ok(descriptionContinuation('') === null && descriptionContinuation(null) === null, 'empty text is ignored');
 
 console.log(`\n${passed} checks passed\n`);

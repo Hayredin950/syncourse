@@ -844,3 +844,81 @@ wired to the repository, so a push to `main` is the deploy trigger.
   `phlko4pgsokhyljkm9s0`.
 - `https://syncourse-web.vercel.app/courses/solidworks-modeling-a-bicycle`
   returns the same cleaned image, so both public origins agree.
+
+---
+
+## T-032 — A standalone "Full description" post must extend the open course
+
+**Request.** "the system is doing good except here when the description is on
+its own in a new line it treats it as a note" — with source posts
+`https://t.me/c/4340808889/994/2504` and
+`https://t.me/c/4340808889/994/2512`.
+
+**Reproduction (production DB).** Message 2507 opens a course draft
+`cmx9vc8zr0000yk51th3a51sj` (`Building Tools with Python`). Message 2508 posts
+`📝 Full description` followed by the real prose. The watcher ignores it as an
+announcement, so `observeStandalone` creates resource draft
+`cmx9vc9g00001yk51msojmc1t` titled `Full description`. ZIPs 2509 and 2510 then
+join that resource instead of the course.
+
+**Acceptance.**
+1. A text-only post whose label line is `Full description`, `Description`,
+   `Course description`, `Long/Complete/Extended description`, with optional
+   emoji/`#` decoration and an optional inline `: body`, is attached to the
+   newest open **course** draft in the same chat/topic within the 12-hour
+   collect window.
+2. The course draft's description becomes the longer prose body; the message ID
+   is recorded so following ZIPs attach to the course, not to a note.
+3. A label such as `Description of the course` (prose title, not a label) and
+   any post with a body under 40 characters still fall through to the normal
+   standalone path.
+4. The review card is edited in place, not duplicated.
+5. Redelivery of the same message does not attach it twice.
+6. Pure rules are unit-tested; the API typechecks.
+
+**Status:** in-progress — code complete, verified, and committed; deployment
+in progress. The user confirmed commit/push/deploy and the one-off data repair
+on 2026-12-05.
+
+**Implementation.**
+- `descriptionContinuation()` in `apps/api/src/telegram-ingest/draft-fields.ts`
+  recognises `Full/Long/Complete/Extended/Course description` and bare
+  `Description`, with optional `📝`/`#`/`**` decoration and an optional inline
+  `: body`. It requires a body of at least 40 characters and rejects
+  `Description of …` titles.
+- `IngestDraftService.observeDescriptionContinuation()` in
+  `draft.service.ts` runs after `observeAnnouncement` returns `ignored` and
+  before `observeStandalone`. It selects the newest non-resource draft in the
+  same chat/topic within the 12-hour window, replaces the description only when
+  the new body is longer, records the message ID, adds the `description`
+  signal and raises confidence to 0.8.
+- New `field` action on `ObserveResult`; the Telegram caller edits the existing
+  review card for it alongside `file`/`image`.
+
+**Verification.**
+- `npx tsx src/telegram-ingest/draft-fields.test.ts` → **113 checks passed**,
+  including label variants, inline bodies, `#description`, a trailing full
+  stop, short bodies, `Description of …`, and boilerplate removal.
+- `npx tsx src/telegram-ingest/draft-parser.test.ts` → 46 assertions;
+  `parser.test.ts` → 38 assertions.
+- `npx tsc --noEmit -p tsconfig.json` → clean.
+- Replayed the real production payloads through `IngestDraftService.observe`
+  with an in-memory Prisma (`/tmp/opencode/t032-harness.ts`):
+  - message 2508 now returns `field` on course
+    `cmx9vc8zr0000yk51th3a51sj`, sets its description to the 753-character
+    prose, records 2508, and creates **no** resource draft;
+  - ZIP 2509 then returns `file` on the same course; the course holds the ZIP
+    and no resource draft exists;
+  - a newer unrelated note does not steal the description;
+  - with no open course the post falls through to the old path and the note is
+    untouched;
+  - redelivery records message 2508 exactly once, and the payload carries
+    `cardMessageId` so the caller edits the existing card.
+
+**Production data repair (confirmed by the user).**
+- Backed up both rows to `/tmp/opencode/t032-backup.json` before writing.
+- Course `cmx9vc8zr0000yk51th3a51sj` now has messages `2507,2508,2509,2510`,
+  the 753-character prose, both ZIPs, confidence `0.8` and signals
+  `taught-by,hours,description,merged-description`.
+- Note `cmx9vc9g00001yk51msojmc1t` is `discarded` and marked
+  `merged-into-course`, so it can no longer receive ZIPs.
