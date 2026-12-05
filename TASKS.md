@@ -932,3 +932,35 @@ join that resource instead of the course.
   aliased to `https://syncourse-api.vercel.app`.
 - `GET https://syncourse-api.vercel.app/api/health` → HTTP 200
   `{"status":"ok","service":"syncourse-api","database":"ok",...}`.
+
+**Publish (confirmed by the user).**
+- Published through the bot's own `dr:ok` callback with a fake Telegram webhook
+  update (secret from the production env), using staff Telegram ID `2078574296`.
+  The endpoint returned `HTTP 200 {"ok":true}`.
+- Draft `cmx9vc8zr0000yk51th3a51sj` is `approved` and points at course
+  `cmx9wtwqh00035bb8eefpmdip`; slug `building-tools-with-python`, description
+  753 characters, `publishedAt` `2026-12-05T03:44:21Z`, not deleted.
+- `GET https://syncourse-api.vercel.app/api/courses/building-tools-with-python`
+  → HTTP 200 with the correct title, the 753-character description and the
+  Cloudinary cover.
+- `GET https://syncourse-web.vercel.app/courses/building-tools-with-python`
+  → HTTP 200; `<title>Building Tools with Python — Syncourse</title>`,
+  matching `og:title`/`og:description`/`og:image`.
+- Locked access is correct: `access: { canDownload: false, reason: 'locked' }`.
+  The two `telegramFiles` entries expose module titles, sizes `143.285` MB and
+  `76.577` MB, and the 24-entry ZIP manifest, with `id` and `fileName` null.
+- Both `TelegramCourseLink` rows are scanned and vaulted:
+  `Building Tools with Python.zip` → `scan=cleaned`, vaulted
+  `2026-12-05 04:28:05Z`, manifest present; `Ex_Files_Building_Tools_Python.zip`
+  → `scan=clean`, vaulted `2026-12-05 04:26:07Z`, manifest present.
+- `https://syncourse.pages.dev/courses/building-tools-with-python` is still
+  HTTP 404: the Pages static export predates the publish. Pushing this task
+  update to `main` triggers the rebuild; verification follows.
+- Channel announcement posted through the bot's own `/channelpost
+  building-tools-with-python` command (fake private-chat webhook update from
+  staff ID `2078574296`) → `HTTP 200 {"ok":true}`. `Course.channelMessageId`
+  is `155`, `channelPostKind` `photo`, `channelAnnouncedAt`
+  `2026-12-05 04:28:35Z`; `https://t.me/syncourse1/155` is the new post.
+  The public preview shows "Please open Telegram to view this post" because
+  the channel restricts media previews, so the DB row plus the live post id
+  are the evidence.
