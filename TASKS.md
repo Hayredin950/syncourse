@@ -953,9 +953,21 @@ join that resource instead of the course.
   `Building Tools with Python.zip` → `scan=cleaned`, vaulted
   `2026-12-05 04:28:05Z`, manifest present; `Ex_Files_Building_Tools_Python.zip`
   → `scan=clean`, vaulted `2026-12-05 04:26:07Z`, manifest present.
-- `https://syncourse.pages.dev/courses/building-tools-with-python` is still
-  HTTP 404: the Pages static export predates the publish. Pushing this task
-  update to `main` triggers the rebuild; verification follows.
+- Push `edd2098` (07:04 UTC) triggered the repository's Pages build.
+  `https://syncourse.pages.dev/courses/building-tools-with-python` now returns
+  **HTTP 200** (was 404) with `etag: "e35fea86d9175ec14be05030787a0412"` (the
+  pre-publish bundle was `b04179e3…`).
+- The static HTML carries
+  `<title>Building Tools with Python — Syncourse</title>`, the matching
+  `og:title`, the 753-character `og:description` and the cleaned Cloudinary
+  cover in `og:image`.
+- Rendered in headless Chromium, the Pages course page shows both module names
+  (`Building Tools with Python`, `Ex Files Building Tools Python`), the
+  `143 MB` / `77 MB` sizes, and the manifest summaries
+  (`28 files · 151 MB · 14 video · 14 text`,
+  `24 files · 77.8 MB · 10 code · 8 slides · 4 file · 2 PDF`), each marked
+  `LOCKED`, with no `t.me` link and no per-file download href (only the
+  app-level `/download` link).
 - Channel announcement posted through the bot's own `/channelpost
   building-tools-with-python` command (fake private-chat webhook update from
   staff ID `2078574296`) → `HTTP 200 {"ok":true}`. `Course.channelMessageId`
