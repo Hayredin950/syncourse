@@ -876,9 +876,7 @@ join that resource instead of the course.
 5. Redelivery of the same message does not attach it twice.
 6. Pure rules are unit-tested; the API typechecks.
 
-**Status:** in-progress — code complete, verified, and committed; deployment
-in progress. The user confirmed commit/push/deploy and the one-off data repair
-on 2026-12-05.
+**Status:** done
 
 **Implementation.**
 - `descriptionContinuation()` in `apps/api/src/telegram-ingest/draft-fields.ts`
@@ -922,3 +920,11 @@ on 2026-12-05.
   `taught-by,hours,description,merged-description`.
 - Note `cmx9vc9g00001yk51msojmc1t` is `discarded` and marked
   `merged-into-course`, so it can no longer receive ZIPs.
+
+**Deployment.**
+- Commit `6635e69` pushed to `main` at 07:03 UTC.
+- Vercel production deployment `dpl_64Mi8hGfrupXeR5KmxUiBB3q7n6L`
+  (`https://syncourse-9qxtpbmvw-hayredins-projects.vercel.app`) is Ready and
+  aliased to `https://syncourse-api.vercel.app`.
+- `GET https://syncourse-api.vercel.app/api/health` → HTTP 200
+  `{"status":"ok","service":"syncourse-api","database":"ok",...}`.
