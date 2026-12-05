@@ -920,6 +920,10 @@ join that resource instead of the course.
   `taught-by,hours,description,merged-description`.
 - Note `cmx9vc9g00001yk51msojmc1t` is `discarded` and marked
   `merged-into-course`, so it can no longer receive ZIPs.
+- The two Telegram review cards were refreshed: course card 2511 now shows
+  `2 files · 220 MB · 80%` and the Publish/Discard buttons; note card 2512 was
+  replaced with a "merged into the course draft" notice and its buttons were
+  removed (Bot API `editMessageText` returned `ok` for both).
 
 **Deployment.**
 - Commit `6635e69` pushed to `main` at 07:03 UTC.
