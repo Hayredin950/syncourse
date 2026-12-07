@@ -14,6 +14,20 @@ const _bot = 'https://t.me/syncourse_bot';
 
 String _botLink(String payload) => '$_bot?start=$payload';
 
+String _etb(num value) {
+  final whole = value == value.roundToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toStringAsFixed(2);
+  final parts = whole.split('.');
+  final digits = parts[0];
+  final buf = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buf.write(',');
+    buf.write(digits[i]);
+  }
+  return parts.length > 1 ? '${buf.toString()}.${parts[1]}' : buf.toString();
+}
+
 String _compact(int n) {
   if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}m';
   if (n >= 1000) return '${(n / 1000).toStringAsFixed(n >= 10000 ? 0 : 1)}k';
@@ -96,10 +110,19 @@ class CourseDetailScreen extends StatefulWidget {
   State<CourseDetailScreen> createState() => _CourseDetailScreenState();
 }
 
-class _CourseDetailScreenState extends State<CourseDetailScreen> {
+class _CourseDetailScreenState extends State<CourseDetailScreen>
+    with WidgetsBindingObserver {
   CourseDetail? _course;
   List<CourseSummary> _similar = const [];
   Map<String, dynamic>? _progress;
+
+  /// The server's live entitlement and price for this course.
+  Map<String, dynamic>? _access;
+
+  /// The same per-course rules the premium screen reads, so the copy here can
+  /// quote the real access window and allowance instead of a baked-in number.
+  Map<String, dynamic>? _pricing;
+  bool _buying = false;
   bool _loading = true;
   bool _failed = false;
   bool _saved = false;
@@ -123,7 +146,55 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The checkout opens in the browser. When the reader comes back, the bank
+    // may already have confirmed, so re-ask instead of showing a stale lock.
+    if (state == AppLifecycleState.resumed) {
+      _refreshAccess();
+      _loadProgress();
+    }
+  }
+
+  Future<void> _refreshAccess() async {
+    try {
+      final a = await Api.courseAccess(widget.slug);
+      Map<String, dynamic>? pricing = _pricing;
+      if (pricing == null) {
+        try {
+          pricing = await Api.coursePricing();
+        } catch (_) {
+          // The panel still works; it just omits the numeric limits.
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _access = a;
+          if (pricing != null) _pricing = pricing;
+        });
+      }
+    } catch (_) {
+      // Public and signed-out readers still get the price from the same route.
+    }
+  }
+
+  Future<void> _loadProgress() async {
+    try {
+      final p = await Api.courseProgress(widget.slug);
+      if (mounted) setState(() => _progress = p);
+    } catch (_) {
+      // Signed-out readers get zeroed progress from the public route.
+    }
   }
 
   @override
@@ -179,12 +250,8 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   }
 
   Future<void> _loadSidePanels() async {
-    try {
-      final p = await Api.courseProgress(widget.slug);
-      if (mounted) setState(() => _progress = p);
-    } catch (_) {
-      // Signed-out readers get zeroed progress from the public route.
-    }
+    await _loadProgress();
+    await _refreshAccess();
     try {
       final rows = await Api.similar(widget.slug, limit: 8);
       if (mounted) {
@@ -215,6 +282,226 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
     if (uri == null) return;
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok) _toast('Could not open $url');
+  }
+
+  /// The live answer, falling back to the lock state embedded in the course so
+  /// the first frame already knows a pack is closed.
+  Map<String, dynamic> _lockFor(CourseDetail c) {
+    final a = _access?['access'] ?? c.access;
+    return a is Map ? Map<String, dynamic>.from(a) : const {};
+  }
+
+  /// The server decides; `isPremium` is only the fallback for an older API.
+  bool _downloadLocked(CourseDetail c) {
+    final live = _lockFor(c);
+    if (live.isNotEmpty) return live['canDownload'] != true;
+    return c.isPremium && _progress?['premiumActive'] != true;
+  }
+
+  double? get _coursePriceEtb {
+    final price = _access?['price'];
+    if (price is! Map) return null;
+    return (price['priceEtb'] as num?)?.toDouble();
+  }
+
+  Future<void> _buy(CourseDetail c, String kind) async {
+    if (!await _requireAuth()) return;
+    setState(() => _buying = true);
+    try {
+      final r = await Api.courseCheckout(c.slug, kind);
+      final url = r['checkoutUrl'] as String?;
+      if (url == null || url.isEmpty) {
+        _toast('Checkout could not be started. Nothing was charged.');
+        return;
+      }
+      await _openUrl(url);
+      if (!mounted) return;
+      _toast(
+          'Finish the transfer on the secure page. Access unlocks when the bank confirms — nothing is charged twice.');
+      await _refreshAccess();
+    } on ApiException catch (e) {
+      _toast(e.message);
+    } catch (_) {
+      _toast('Could not start the checkout. Nothing was charged.');
+    } finally {
+      if (mounted) setState(() => _buying = false);
+    }
+  }
+
+  /// The same real price and next step the web course page explains. The
+  /// server owns every number; this panel only renders the answer.
+  Widget _accessPanel(CourseDetail c) {
+    final lock = _lockFor(c);
+    final priceRow = _access?['price'] is Map
+        ? Map<String, dynamic>.from(_access!['price'] as Map)
+        : const <String, dynamic>{};
+    final price = _coursePriceEtb;
+    final early = c.earlyAccessUntil;
+    final earlyLocked = early != null && early.isAfter(DateTime.now());
+    final reason = lock['reason'] as String?;
+    final memberPrice = (lock['memberPriceEtb'] as num?)?.toDouble();
+    final memberPct = (lock['memberDiscountPct'] as num?)?.toInt() ?? 0;
+    final extraOffered =
+        (lock['extraDownloadOffered'] ?? priceRow['extraDownloadOffered']) ==
+            true;
+    final extraEtb = ((lock['extraDownloadEtb'] as num?) ??
+            (priceRow['extraDownloadEtb'] as num?))
+        ?.toDouble();
+    final extra = lock['extraDownloads'];
+    final rentalsUsed = extra is Map ? (extra['used'] as num?)?.toInt() : null;
+    final rentalsLimit =
+        extra is Map ? (extra['limit'] as num?)?.toInt() : null;
+    final rentalsLeft = rentalsUsed == null || rentalsLimit == null
+        ? null
+        : (rentalsLimit - rentalsUsed).clamp(0, rentalsLimit);
+    final purchases = lock['memberPurchases'];
+    final memberUsed =
+        purchases is Map ? (purchases['used'] as num?)?.toInt() : null;
+    final memberLimit =
+        purchases is Map ? (purchases['limit'] as num?)?.toInt() : null;
+    final memberBuysLeft = memberUsed == null || memberLimit == null
+        ? null
+        : (memberLimit - memberUsed).clamp(0, memberLimit);
+    final quota = lock['quota'];
+    final quotaLimit = quota is Map ? (quota['limit'] as num?)?.toInt() : null;
+    final monthlyDownloads =
+        (_pricing?['subscriptionDownloadsPerMonth'] as num?)?.toInt() ??
+            quotaLimit;
+    final purchaseDays = (_pricing?['purchaseAccessDays'] as num?)?.toInt();
+    final rentalAvailable = extraOffered &&
+        extraEtb != null &&
+        (rentalsLeft == null || rentalsLeft > 0);
+    // A member price needs an unused member-priced purchase; a plain purchase
+    // only needs a price. The server refuses either way when the cap is hit.
+    final memberBuyAvailable =
+        memberPrice == null ? price != null : (memberBuysLeft ?? 1) > 0;
+    final buyPrice = memberPrice ?? price;
+
+    String title;
+    String body;
+    final actions = <Widget>[];
+
+    if (earlyLocked && !c.isPremium) {
+      title = 'Premium members get this course first';
+      body =
+          'This free course opens to everyone on ${_shortDate(early)}. Until then '
+          'the files stay with members. No purchase is needed — come back on that date.';
+      actions.add(OutlinedButton(
+        onPressed: () => Navigator.pushNamed(context, '/premium'),
+        child: const Text('See what Premium includes'),
+      ));
+    } else if (reason == 'quota') {
+      final allowance = monthlyDownloads == null
+          ? 'a fixed number of course downloads every 30 days'
+          : '$monthlyDownloads course downloads every 30 days';
+      final keep = purchaseDays == null
+          ? 'keep it even if the pass ends'
+          : 'keep it for $purchaseDays days from purchase';
+      title = quotaLimit == null
+          ? "This month's included downloads are used"
+          : 'The $quotaLimit included downloads are used this month';
+      body =
+          'A subscription includes $allowance. You can rent this course until the '
+          'pass ends, buy it at the member price and $keep, or wait for the '
+          'allowance to reset.';
+      if (rentalAvailable) {
+        actions.add(FilledButton.tonal(
+          onPressed: _buying ? null : () => _buy(c, 'extra_download'),
+          child: Text(_buying
+              ? 'Opening checkout…'
+              : 'Rent until pass ends · ${_etb(extraEtb)} ETB'),
+        ));
+      }
+      if (memberBuyAvailable) {
+        actions.add(FilledButton(
+          onPressed:
+              _buying || buyPrice == null ? null : () => _buy(c, 'course'),
+          child: Text(_buying
+              ? 'Opening checkout…'
+              : memberPrice != null
+                  ? 'Keep it · ${_etb(memberPrice)} ETB'
+                  : 'Buy this course · ${buyPrice == null ? '—' : _etb(buyPrice)} ETB'),
+        ));
+      } else {
+        actions.add(OutlinedButton(
+          onPressed: () => Navigator.pushNamed(context, '/premium'),
+          child: const Text("Wait for next month's allowance"),
+        ));
+      }
+    } else {
+      title = buyPrice != null
+          ? 'Get this course · ${_etb(buyPrice)} ETB'
+          : 'Get this course';
+      final keep = purchaseDays == null
+          ? 'and keeps it even if a subscription later ends'
+          : 'for $purchaseDays days and keeps it even if a subscription later ends';
+      final monthly = monthlyDownloads == null
+          ? 'a monthly allowance of premium course downloads'
+          : '$monthlyDownloads course downloads a month';
+      body =
+          'One payment unlocks this course $keep. Or subscribe for $monthly, '
+          'a member price on extra courses and every other premium course.';
+      actions.add(FilledButton(
+        onPressed: _buying || buyPrice == null ? null : () => _buy(c, 'course'),
+        child: Text(_buying
+            ? 'Opening checkout…'
+            : buyPrice == null
+                ? 'Get this course'
+                : 'Buy this course · ${_etb(buyPrice)} ETB'),
+      ));
+      actions.add(TextButton(
+        onPressed: () => Navigator.pushNamed(context, '/premium'),
+        child: const Text('Subscribe instead'),
+      ));
+    }
+
+    final notes = <String>[
+      purchaseDays == null
+          ? 'The rental ends with your pass. Buying keeps the course even if the pass ends first.'
+          : 'The rental ends with your pass. Buying keeps the course for $purchaseDays days from purchase, even if the pass ends first.',
+      if (memberPrice != null)
+        'Member price ${_etb(memberPrice)} ETB${memberPct > 0 ? ' ($memberPct% off)' : ''}.',
+      if (!extraOffered)
+        'The rental is not offered on this course because the member price is already lower.',
+      if (!memberBuyAvailable && memberLimit != null)
+        'The $memberLimit member-priced purchases this month are used.',
+      if (rentalAvailable && rentalsLeft != null && rentalsLimit != null)
+        '$rentalsLeft of $rentalsLimit rentals left this month.'
+      else if (extraOffered && rentalsLeft == 0)
+        'The extra rentals this month are used.',
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: AppColors.accent.withValues(alpha: .35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title,
+              style:
+                  const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 5),
+          Text(body,
+              style: const TextStyle(
+                  fontSize: 12, height: 1.55, color: AppColors.muted)),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: actions),
+          const SizedBox(height: 10),
+          for (final note in notes)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: Text('• $note',
+                  style: const TextStyle(
+                      fontSize: 10.5, height: 1.5, color: AppColors.dim)),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _share() async {
@@ -328,10 +615,10 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   }
 
   Future<void> _downloadOffline(CourseDetail c, bool hasLessons) async {
-    // Show the badge, but do not send a free reader to a download the server
-    // will refuse. Premium unlocks the pack; the upgrade screen explains it.
-    if (c.isPremium && _progress?['premiumActive'] != true) {
-      _toast('This is a Premium course — an active plan unlocks the download');
+    // Show the badge, but do not send a reader to a download the server will
+    // refuse. The live access object covers owned, quota and early-access locks.
+    if (_downloadLocked(c)) {
+      _toast('This course is not unlocked for downloads yet');
       await Navigator.pushNamed(context, '/premium');
       return;
     }
@@ -404,9 +691,45 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   /// every linked Telegram part, and the curriculum, all before a reader taps
   /// a several-hundred-megabyte file. Offline saving is the app's extra row.
   Future<void> _openDownloads(CourseDetail c, bool hasLessons) async {
-    final premiumActive = _progress?['premiumActive'] == true;
-    final locked = c.isPremium && !premiumActive;
+    final locked = _downloadLocked(c);
     final modules = _groupFiles(c.telegramFiles);
+    final lock = _lockFor(c);
+    final early = c.earlyAccessUntil;
+    final earlyLocked = early != null && early.isAfter(DateTime.now());
+    final quota = lock['quota'];
+    final quotaLimit = quota is Map ? (quota['limit'] as num?)?.toInt() : null;
+    final monthlyDownloads =
+        (_pricing?['subscriptionDownloadsPerMonth'] as num?)?.toInt() ??
+            quotaLimit;
+    // The sheet must say why the files are closed. "Part of Premium" is a lie
+    // for a member who has used the monthly allowance or for a free course
+    // still inside its early-access window.
+    final quotaLocked = locked && !earlyLocked && lock['reason'] == 'quota';
+    final String lockedTitle;
+    final String lockedBody;
+    if (earlyLocked) {
+      lockedTitle = 'Premium members get this course first';
+      lockedBody =
+          'This free course opens to everyone on ${_shortDate(early)}. Until '
+          'then the files stay with members. No purchase is needed — come back '
+          'on that date.';
+    } else if (quotaLocked) {
+      lockedTitle = quotaLimit == null
+          ? "This month's included downloads are used"
+          : 'The $quotaLimit included downloads are used this month';
+      lockedBody = monthlyDownloads == null
+          ? 'A subscription includes a fixed number of course downloads every '
+              '30 days. Rent this course until the pass ends, buy it at the '
+              'member price, or wait for the allowance to reset.'
+          : 'A subscription includes $monthlyDownloads course downloads every '
+              '30 days. Rent this course until the pass ends, buy it at the '
+              'member price, or wait for the allowance to reset.';
+    } else {
+      lockedTitle = 'Buy this course or subscribe to unlock the files';
+      lockedBody =
+          'The module list and archive manifests are shown above. The files '
+          'themselves unlock with a purchase or an active Premium plan.';
+    }
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -419,6 +742,9 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
         modules: modules,
         curriculum: c.sections.where((s) => s.lessons.isNotEmpty).toList(),
         locked: locked,
+        lockedTitle: lockedTitle,
+        lockedBody: lockedBody,
+        quotaLocked: quotaLocked,
         hasLessons: hasLessons,
         onOpenBot: (payload, message) {
           Navigator.pop(ctx);
@@ -709,8 +1035,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
         : const <String, dynamic>{};
     final downloads = c.downloads;
     final totalDownloads = (downloads?['total'] as num?)?.toInt() ?? 0;
-    final premiumActive = _progress?['premiumActive'] == true;
-    final downloadLocked = c.isPremium && !premiumActive;
+    final downloadLocked = _downloadLocked(c);
 
     return Scaffold(
       body: SafeArea(
@@ -754,6 +1079,11 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
               ),
               const SizedBox(height: 18),
               _infoTable(c),
+              if (downloadLocked)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: _accessPanel(c),
+                ),
               if (_progress != null &&
                   ((_progress!['total'] as num?)?.toInt() ?? 0) > 0)
                 Padding(
@@ -825,10 +1155,11 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                 if (downloadLocked)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                    child: _PremiumFilesPanel(
-                      fileCount: c.telegramFiles.length,
-                      moduleCount: modules.length,
-                      onUnlock: () => Navigator.pushNamed(context, '/premium'),
+                    child: _LockedFilesPreview(
+                      modules: modules,
+                      expanded: _filesExpanded,
+                      onToggle: () =>
+                          setState(() => _filesExpanded = !_filesExpanded),
                     ),
                   )
                 else ...[
@@ -1093,6 +1424,9 @@ class _DownloadSheet extends StatelessWidget {
     required this.modules,
     required this.curriculum,
     required this.locked,
+    required this.lockedTitle,
+    required this.lockedBody,
+    required this.quotaLocked,
     required this.hasLessons,
     required this.onOpenBot,
     required this.onOffline,
@@ -1103,7 +1437,8 @@ class _DownloadSheet extends StatelessWidget {
   final CourseDetail course;
   final List<_Module> modules;
   final List<Section> curriculum;
-  final bool locked, hasLessons;
+  final bool locked, quotaLocked, hasLessons;
+  final String lockedTitle, lockedBody;
   final void Function(String payload, String message) onOpenBot;
   final VoidCallback onOffline, onPremium;
   final ValueChanged<String> onOpenLesson;
@@ -1133,18 +1468,22 @@ class _DownloadSheet extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Available downloads',
+                        const Text('Available downloads',
                             style: TextStyle(
                                 fontSize: 19, fontWeight: FontWeight.w800)),
-                        SizedBox(height: 3),
+                        const SizedBox(height: 3),
                         Text(
-                          'Delivered by @syncourse_bot to your Telegram chat. '
-                          'Pick a part or take the whole course.',
-                          style: TextStyle(fontSize: 11, color: AppColors.dim),
+                          locked
+                              ? 'The module list is open. The files unlock with a '
+                                  'purchase or an active Premium plan.'
+                              : 'Delivered by @syncourse_bot to your Telegram chat. '
+                                  'Pick a part or take the whole course.',
+                          style: const TextStyle(
+                              fontSize: 11, color: AppColors.dim),
                         ),
                       ],
                     ),
@@ -1211,26 +1550,38 @@ class _DownloadSheet extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const Icon(Icons.lock_outline, size: 26, color: AppColors.accent),
+          Icon(quotaLocked ? Icons.hourglass_bottom : Icons.lock_outline,
+              size: 26, color: AppColors.accent),
           const SizedBox(height: 10),
-          const Text('These files are part of Premium',
+          Text(lockedTitle,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              style:
+                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
           Text(
-            '$fileCount file${fileCount == 1 ? '' : 's'} in '
-            '${modules.length} module${modules.length == 1 ? '' : 's'} unlock '
-            'with an active Syncourse Premium plan. Your saved courses and '
-            'progress stay free.',
+            lockedBody,
             textAlign: TextAlign.center,
             style: const TextStyle(
                 fontSize: 12.5, height: 1.5, color: AppColors.dim),
           ),
+          const SizedBox(height: 8),
+          Text(
+            '$fileCount file${fileCount == 1 ? '' : 's'} in '
+            '${modules.length} module${modules.length == 1 ? '' : 's'}. Your '
+            'saved courses and progress stay free.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 11.5, height: 1.5, color: AppColors.dim),
+          ),
           const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: onPremium,
-            icon: const Icon(Icons.workspace_premium_outlined, size: 16),
-            label: const Text('Unlock with Premium'),
+            onPressed: quotaLocked ? () => Navigator.pop(context) : onPremium,
+            icon: Icon(
+                quotaLocked ? Icons.tune : Icons.workspace_premium_outlined,
+                size: 16),
+            label: Text(quotaLocked
+                ? 'Choose a rental or purchase'
+                : 'See what Premium includes'),
           ),
         ],
       ),
@@ -2107,48 +2458,129 @@ class _PremiumBadge extends StatelessWidget {
   }
 }
 
-class _PremiumFilesPanel extends StatelessWidget {
-  const _PremiumFilesPanel({
-    required this.fileCount,
-    required this.moduleCount,
-    required this.onUnlock,
+class _LockedFilesPreview extends StatelessWidget {
+  const _LockedFilesPreview({
+    required this.modules,
+    required this.expanded,
+    required this.onToggle,
   });
 
-  final int fileCount, moduleCount;
-  final VoidCallback onUnlock;
+  final List<_Module> modules;
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  String _manifestLine(ArchiveManifest? m) {
+    if (m == null || m.entryCount == 0) return '';
+    final kinds =
+        m.kinds.take(3).map((k) => '${k.count} ${k.label}').join(' · ');
+    return '${m.entryCount} files · ${_fileBytes(m.totalBytes)}'
+        '${kinds.isEmpty ? '' : ' · $kinds'}';
+  }
+
+  ArchiveManifest? _firstManifest(_Module module) {
+    for (final f in module.files) {
+      final m = f.manifest;
+      if (m != null) return m;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final shown = expanded ? modules : modules.take(4).toList();
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.lock_outline, size: 24, color: AppColors.accent),
-          const SizedBox(height: 9),
-          const Text('These files are part of Premium',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 5),
-          Text(
-            '$fileCount file${fileCount == 1 ? '' : 's'} in '
-            '$moduleCount module${moduleCount == 1 ? '' : 's'} unlock with an '
-            'active Syncourse Premium plan. Your progress and saved courses '
-            'stay free.',
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-                fontSize: 12, height: 1.5, color: AppColors.dim),
+          Row(
+            children: [
+              const Icon(Icons.lock_outline, size: 14, color: AppColors.accent),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text("What's inside",
+                    style:
+                        TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+              ),
+              Text(
+                '${modules.length} module${modules.length == 1 ? '' : 's'}',
+                style: const TextStyle(fontSize: 10.5, color: AppColors.dim),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: onUnlock,
-            icon: const Icon(Icons.workspace_premium_outlined, size: 15),
-            label: const Text('Unlock with Premium'),
+          const SizedBox(height: 6),
+          for (var i = 0; i < shown.length; i++)
+            _row(i + 1, shown[i], _manifestLine(_firstManifest(shown[i]))),
+          if (modules.length > 4)
+            SizedBox(
+              width: double.infinity,
+              child: TextButton.icon(
+                onPressed: onToggle,
+                icon: Icon(expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 16),
+                label: Text(expanded
+                    ? 'Show fewer modules'
+                    : 'Show all ${modules.length} modules'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(int index, _Module module, String manifest) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 24,
+            child: Text(index.toString().padLeft(2, '0'),
+                style: const TextStyle(
+                    fontSize: 10,
+                    fontFamily: 'GeistMono',
+                    color: AppColors.dim)),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(module.title ?? 'Course archive',
+                    style: const TextStyle(
+                        fontSize: 12.5, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(
+                  '${module.files.length} part${module.files.length == 1 ? '' : 's'}'
+                  '${module.sizeMb > 0 ? ' · ${_bytesLabel(module.sizeMb)}' : ''}',
+                  style: const TextStyle(fontSize: 10.5, color: AppColors.dim),
+                ),
+                if (manifest.isNotEmpty)
+                  Text(manifest,
+                      style: const TextStyle(
+                          fontSize: 10, height: 1.4, color: AppColors.muted)),
+              ],
+            ),
+          ),
+          Container(
+            margin: const EdgeInsets.only(left: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              color: AppColors.accentSoft,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: const Text('LOCKED',
+                style: TextStyle(
+                    fontSize: 8,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: .4,
+                    color: AppColors.accent)),
           ),
         ],
       ),

@@ -1136,7 +1136,7 @@ export default function MePage() {
               </span>
               <div style={{ flex: 1 }}>
                 <strong style={{ fontSize: 13 }}>Contact support</strong>
-                <span className="muted" style={{ display: "block", fontSize: 11, marginTop: 2 }}>Questions about billing, accounts or a course? We reply within a day.</span>
+                <span className="muted" style={{ display: "block", fontSize: 11, marginTop: 2 }}>Questions about billing, accounts or a course? We reply within 3 business days.</span>
               </div>
               <Link href="/support" className="btn">Message support</Link>
             </div>

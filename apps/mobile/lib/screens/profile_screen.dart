@@ -1558,7 +1558,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               fontSize: 13, fontWeight: FontWeight.w800)),
                       const SizedBox(height: 2),
                       const Text(
-                        'Questions about billing, accounts or a course? We reply within a day.',
+                        'Questions about billing, accounts or a course? We reply within 3 business days.',
                         style: TextStyle(fontSize: 11, color: AppColors.dim),
                       ),
                       if (supportEmail.isNotEmpty)

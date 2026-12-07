@@ -73,6 +73,12 @@ class _PremiumScreenState extends State<PremiumScreen> {
   Map<String, dynamic>? _tikur;
   bool _tikurLoaded = false;
 
+  /// The real per-course rules and the plan comparison table.
+  Map<String, dynamic>? _pricing;
+
+  /// 0 = Plans, 1 = Compare, 2 = Included.
+  int _tab = 0;
+
   bool _signedIn = false;
   bool _checkingAuth = true;
 
@@ -105,12 +111,20 @@ class _PremiumScreenState extends State<PremiumScreen> {
       _plans = null;
       _checkingAuth = true;
     });
+    Map<String, dynamic>? pricing;
+    try {
+      pricing = await Api.coursePricing();
+    } catch (_) {
+      // The comparison is supporting evidence; the plan list decides whether
+      // the screen can sell anything, so a failure here stays quiet.
+    }
     final token = await Api.loadToken();
     if (token == null) {
       if (!mounted) return;
       setState(() {
         _signedIn = false;
         _checkingAuth = false;
+        _pricing = pricing;
       });
       // The config is public on purpose; the checkout page needs to know
       // whether the rail exists before asking anyone to sign in.
@@ -149,6 +163,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
         _status = status;
         _tikur = tikur;
         _tikurLoaded = true;
+        _pricing = pricing;
         _heroImages = hero;
         _checkingAuth = false;
         final ids = plans.map((p) => p.id).toSet();
@@ -163,6 +178,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
         setState(() {
           _failed = true;
           _checkingAuth = false;
+          _pricing = pricing;
         });
       }
     }
@@ -224,17 +240,46 @@ class _PremiumScreenState extends State<PremiumScreen> {
   }
 
   Future<void> _start(Plan plan) async {
-    final quote = _status?.quoteFor(plan.id);
+    var activePlan = plan;
+    final quote = _status?.quoteFor(activePlan.id);
     if (quote != null && quote.blocked) return;
     final token = await Api.loadToken();
     if (token == null) {
       await _signIn();
       return;
     }
-    setState(() => _busy = plan.id);
+    setState(() => _busy = activePlan.id);
     try {
+      // Re-ask for the live price before the server creates a session. An old
+      // app may hold a stale list; the server still charges the current price,
+      // and this refresh lets the screen say so instead of surprising anyone.
+      List<Plan>? freshPlans;
+      PlanStatus? freshStatus;
+      try {
+        freshPlans = await Api.plans();
+        freshStatus = await Api.planStatus();
+      } catch (_) {
+        // Offline for the quote is not fatal: checkout is still server-priced.
+      }
+      if (freshPlans != null) {
+        final match = freshPlans.where((p) => p.id == activePlan.id).toList();
+        if (match.isEmpty) {
+          _say('That plan is no longer on sale. The list has been refreshed.');
+          await _load();
+          return;
+        }
+        activePlan = match.first;
+        if (mounted) {
+          setState(() {
+            _plans = freshPlans;
+            if (freshStatus != null) _status = freshStatus;
+          });
+        }
+      }
+      final expected = freshStatus?.quoteFor(activePlan.id)?.amountEtb ??
+          activePlan.priceEtb;
       final data =
-          await Api.post('/payments/tikur/checkout', {'planId': plan.id});
+          await Api.post('/payments/tikur/checkout', {'planId': activePlan.id});
       if (!mounted) return;
       final session = Map<String, dynamic>.from(data as Map);
       // The web redirects to `redirectUrl` when the gateway supplies one; the
@@ -257,6 +302,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
         builder: (_) => _PaySheet(
           session: session,
           config: _tikur,
+          expectedAmount: expected,
           onPaid: () {
             if (mounted) _load();
           },
@@ -287,6 +333,20 @@ class _PremiumScreenState extends State<PremiumScreen> {
     final plans = _plans ?? const <Plan>[];
     final current = _current;
     final quote = current == null ? null : _status?.quoteFor(current.id);
+    final monthlyDownloads =
+        (_pricing?['subscriptionDownloadsPerMonth'] as num?)?.toInt();
+    final extraDownload = (_pricing?['extraDownloadEtb'] as num?)?.toInt();
+    final extraCap = (_pricing?['extraDownloadCap'] as num?)?.toInt();
+    final purchaseDays = (_pricing?['purchaseAccessDays'] as num?)?.toInt();
+    final ai = (_pricing?['ai'] as Map?) ?? const {};
+    final aiPremium = (ai['premium'] as num?)?.toInt();
+    final aiMember = (ai['member'] as num?)?.toInt();
+    final aiFree = (ai['free'] as num?)?.toInt();
+    final earlyDays =
+        ((_pricing?['earlyAccess'] as Map?)?['days'] as num?)?.toInt();
+    final certificateName =
+        (_pricing?['certificate'] as Map?)?['name'] as String? ??
+            'Certificate of completion';
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -298,195 +358,231 @@ class _PremiumScreenState extends State<PremiumScreen> {
               showBack: Navigator.canPop(context),
             ),
             _hero(),
-            const SizedBox(height: 26),
-            const Text('Choose a fixed-duration plan',
-                style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4)),
-            const SizedBox(height: 2),
-            const Text('Fixed passes do not auto-renew',
-                style: TextStyle(fontSize: 10, color: AppColors.dim)),
-            const SizedBox(height: 6),
-            const Text(
-              'Pay from CBE, Telebirr or M-Pesa. One secure checkout, verified against the bank ledger.',
-              style: TextStyle(fontSize: 12, height: 1.6, color: AppColors.dim),
-            ),
-            const SizedBox(height: 16),
-            if (_checkingAuth)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 32),
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-              )
-            else if (!_signedIn)
-              _signInPanel()
-            else ...[
-              if (_status?.active != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.accent, width: 1.2),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Your ${_status!.active!.planName} pass is active',
-                          style: const TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Ends ${_fmtDate(_status!.active!.expiresAt)}. A longer plan can '
-                        'start now — the unused part of this pass is credited, so you '
-                        'pay only the difference.',
-                        style: const TextStyle(
-                            fontSize: 12.5,
-                            color: AppColors.muted,
-                            height: 1.5),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
-              if (_paymentsEnabled) _methodCard(),
-              if (_tikurLoaded && !_paymentsEnabled)
-                _unavailablePanel()
+            const SizedBox(height: 18),
+            _tabBar(),
+            const SizedBox(height: 22),
+            if (_tab == 0) ...[
+              const Text('Choose a fixed-duration plan',
+                  style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4)),
+              const SizedBox(height: 2),
+              const Text('Fixed passes do not auto-renew',
+                  style: TextStyle(fontSize: 10, color: AppColors.dim)),
+              const SizedBox(height: 6),
+              const Text(
+                'Pay from CBE, Telebirr or M-Pesa. One secure checkout, verified against the bank ledger.',
+                style:
+                    TextStyle(fontSize: 12, height: 1.6, color: AppColors.dim),
+              ),
+              const SizedBox(height: 16),
+              if (_checkingAuth)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32),
+                  child:
+                      Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                )
+              else if (!_signedIn)
+                _signInPanel()
               else ...[
-                const SizedBox(height: 14),
-                if (_failed)
-                  Column(
-                    children: [
-                      const Text(
-                        "We couldn't load the plans. Prices come from our servers and that request failed. Nothing was charged — try again.",
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 13, color: AppColors.muted, height: 1.5),
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                          onPressed: _load, child: const Text('Retry')),
-                    ],
-                  )
-                else if (_plans == null)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 28),
-                    child: Center(
-                        child: CircularProgressIndicator(strokeWidth: 2)),
-                  )
+                if (_status?.active != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.accent, width: 1.2),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Your ${_status!.active!.planName} pass is active',
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Ends ${_fmtDate(_status!.active!.expiresAt)}. A longer plan can '
+                          'start now — the unused part of this pass is credited, so you '
+                          'pay only the difference.',
+                          style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.muted,
+                              height: 1.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                if (_paymentsEnabled) _methodCard(),
+                if (_tikurLoaded && !_paymentsEnabled)
+                  _unavailablePanel()
                 else ...[
-                  for (final plan in plans)
-                    _PlanRow(
-                      plan: plan,
-                      quote: _status?.quoteFor(plan.id),
-                      activeUntil: _status?.active?.expiresAt,
-                      selected: current?.id == plan.id,
-                      onTap: _busy == null
-                          ? () => setState(() => _selected = plan.id)
-                          : null,
-                    ),
-                  if (current != null)
-                    _SummaryPanel(
-                      plan: current,
-                      quote: quote,
-                      methodLabel:
-                          _paymentsEnabled ? 'CBE · Telebirr · M-Pesa' : '—',
-                      canBuy: _paymentsEnabled && quote?.blocked != true,
-                      busy: _busy == current.id,
-                      onBuy: () => _start(current),
-                      onSupport: () => Navigator.pushNamed(context, '/support'),
-                    ),
+                  const SizedBox(height: 14),
+                  if (_failed)
+                    Column(
+                      children: [
+                        const Text(
+                          "We couldn't load the plans. Prices come from our servers and that request failed. Nothing was charged — try again.",
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: AppColors.muted,
+                              height: 1.5),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                            onPressed: _load, child: const Text('Retry')),
+                      ],
+                    )
+                  else if (_plans == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                          child: CircularProgressIndicator(strokeWidth: 2)),
+                    )
+                  else ...[
+                    for (final plan in plans)
+                      _PlanRow(
+                        plan: plan,
+                        quote: _status?.quoteFor(plan.id),
+                        activeUntil: _status?.active?.expiresAt,
+                        selected: current?.id == plan.id,
+                        onTap: _busy == null
+                            ? () => setState(() => _selected = plan.id)
+                            : null,
+                      ),
+                    if (current != null)
+                      _SummaryPanel(
+                        plan: current,
+                        quote: quote,
+                        methodLabel:
+                            _paymentsEnabled ? 'CBE · Telebirr · M-Pesa' : '—',
+                        canBuy: _paymentsEnabled && quote?.blocked != true,
+                        busy: _busy == current.id,
+                        onBuy: () => _start(current),
+                        onSupport: () =>
+                            Navigator.pushNamed(context, '/support'),
+                      ),
+                  ],
                 ],
               ],
             ],
-            const SizedBox(height: 28),
-            const Text('What your pass actually includes',
-                style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4)),
-            const SizedBox(height: 12),
-            const _ActivityCard(
-              icon: Icons.wifi_off,
-              title: 'Offline library',
-              body:
-                  'App-hosted lessons saved in the mobile app; files stop working when the pass ends.',
-            ),
-            const _ActivityCard(
-              icon: Icons.workspace_premium_outlined,
-              title: 'Certificates',
-              body:
-                  'Issue one per finished course, with a public verification page.',
-            ),
-            const _ActivityCard(
-              icon: Icons.bolt,
-              title: 'Early access & AI',
-              body:
-                  'New lesson drops a week early, and a larger daily assistant allowance.',
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Premium also removes every upgrade prompt and locked badge from your own view — no interruptions once the pass is active. Learning, progress tracking and your library stay free either way.',
-              style: TextStyle(
-                  fontSize: 12.5, height: 1.6, color: AppColors.muted),
-            ),
-            const SizedBox(height: 26),
-            const Text('Have a gift code?',
-                style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4)),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(14)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'A code from a friend or a promotion extends Premium on this account. Codes are single-use per account and expire on the date shown by whoever issued them.',
-                    style: TextStyle(
-                        fontSize: 12, color: AppColors.muted, height: 1.5),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _giftController,
-                          textCapitalization: TextCapitalization.characters,
-                          onChanged: (v) {
-                            final upper = v.toUpperCase();
-                            if (upper != v) {
-                              _giftController.value = TextEditingValue(
-                                text: upper,
-                                selection: TextSelection.collapsed(
-                                    offset: upper.length),
-                              );
-                            }
-                            setState(() {});
-                          },
-                          decoration: const InputDecoration(
-                              hintText: 'SYN-XXXXXXXX', isDense: true),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton.icon(
-                        onPressed:
-                            _redeeming || _giftController.text.trim().length < 3
-                                ? null
-                                : _redeem,
-                        icon: const Icon(Icons.card_giftcard, size: 15),
-                        label: Text(_redeeming ? 'Checking…' : 'Redeem'),
-                      ),
-                    ],
-                  ),
-                ],
+            if (_tab == 1) _compareTab(),
+            if (_tab == 2) ...[
+              const SizedBox(height: 28),
+              const Text('What your pass actually includes',
+                  style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4)),
+              const SizedBox(height: 12),
+              _ActivityCard(
+                icon: Icons.send_outlined,
+                title: 'Telegram delivery',
+                body: purchaseDays == null
+                    ? 'Files are sent by @syncourse_bot to your linked chat. A purchased course keeps its access window from purchase, even if the pass ends first.'
+                    : 'Files are sent by @syncourse_bot to your linked chat. A purchased course keeps its $purchaseDays days from purchase, even if the pass ends first.',
               ),
-            ),
+              _ActivityCard(
+                icon: Icons.workspace_premium_outlined,
+                title: certificateName,
+                body:
+                    'One per finished course, numbered and checked on a public verification page. Included with a purchase too.',
+              ),
+              _ActivityCard(
+                icon: Icons.download_outlined,
+                title: monthlyDownloads == null
+                    ? 'Included course downloads'
+                    : '$monthlyDownloads course downloads a month',
+                body: monthlyDownloads == null
+                    ? 'Courses included in your plan every 30 days. After the allowance, rent a course until the pass ends or buy it at the member price.'
+                    : 'Any $monthlyDownloads distinct premium courses every 30 days. After that, ${extraDownload == null ? 'rent one until the pass ends' : 'rent one for $extraDownload ETB'}'
+                        '${extraCap == null ? '' : ' (max $extraCap per 30 days)'} or buy at the member price'
+                        '${purchaseDays == null ? '.' : ' and keep it $purchaseDays days.'}',
+              ),
+              _ActivityCard(
+                icon: Icons.bolt,
+                title: aiPremium == null
+                    ? 'A larger AI allowance'
+                    : '$aiPremium AI questions a day',
+                body: aiPremium == null
+                    ? 'More assistant questions each day than a signed-in account without a pass.'
+                    : 'Compared with ${aiFree == null ? 'a smaller allowance' : '$aiFree a day'} for visitors and ${aiMember == null ? 'another tier' : '$aiMember'} for signed-in accounts without a pass.',
+              ),
+              _ActivityCard(
+                icon: Icons.schedule,
+                title: earlyDays == null
+                    ? 'Early access to new courses'
+                    : '$earlyDays-day early access',
+                body: earlyDays == null
+                    ? 'New courses published in the programme open to members before everyone else.'
+                    : 'New courses published in the programme open to members $earlyDays days before everyone else.',
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Premium also removes every upgrade prompt and locked badge from your own view — no interruptions once the pass is active. Learning, progress tracking and your library stay free either way.',
+                style: TextStyle(
+                    fontSize: 12.5, height: 1.6, color: AppColors.muted),
+              ),
+              const SizedBox(height: 26),
+              const Text('Have a gift code?',
+                  style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4)),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(14)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'A code from a friend or a promotion extends Premium on this account. Codes are single-use per account and expire on the date shown by whoever issued them.',
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.muted, height: 1.5),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _giftController,
+                            textCapitalization: TextCapitalization.characters,
+                            onChanged: (v) {
+                              final upper = v.toUpperCase();
+                              if (upper != v) {
+                                _giftController.value = TextEditingValue(
+                                  text: upper,
+                                  selection: TextSelection.collapsed(
+                                      offset: upper.length),
+                                );
+                              }
+                              setState(() {});
+                            },
+                            decoration: const InputDecoration(
+                                hintText: 'SYN-XXXXXXXX', isDense: true),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          onPressed: _redeeming ||
+                                  _giftController.text.trim().length < 3
+                              ? null
+                              : _redeem,
+                          icon: const Icon(Icons.card_giftcard, size: 15),
+                          label: Text(_redeeming ? 'Checking…' : 'Redeem'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -508,6 +604,436 @@ class _PremiumScreenState extends State<PremiumScreen> {
         ),
       ),
     );
+  }
+
+  /// Three questions, three tabs — the same grouping as the web page, so the
+  /// price and the pay button no longer sit under a wall of evidence.
+  Widget _tabBar() {
+    const tabs = [
+      ('Plans', 'Prices'),
+      ('Compare', 'Free vs Premium'),
+      ('Included', 'Benefits'),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < tabs.length; i++)
+            Expanded(
+              child: GestureDetector(
+                onTap: () => setState(() => _tab = i),
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+                  decoration: BoxDecoration(
+                    color:
+                        _tab == i ? AppColors.accentSoft : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _tab == i ? AppColors.accent : Colors.transparent,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        tabs[i].$1,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: _tab == i ? AppColors.text : AppColors.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        tabs[i].$2,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: _tab == i ? AppColors.accent : AppColors.dim,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _compareTab() {
+    final comparison = ((_pricing?['comparison'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final rows = ((_pricing?['plans'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final notes = ((_pricing?['notes'] as List?) ?? const [])
+        .whereType<String>()
+        .toList();
+    final bands = (_pricing?['bands'] as Map?) ?? const {};
+    final normalBand = (bands['normal'] as num?)?.toInt();
+    final purchaseDays = (_pricing?['purchaseAccessDays'] as num?)?.toInt();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Compare Free, one course and Premium',
+            style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4)),
+        const SizedBox(height: 6),
+        const Text(
+          'Premium is a bundle discount, not unlimited access. You browse every '
+          'course and module list, then choose any courses included in your plan '
+          'every 30 days. A single course is cheaper when you only need that one '
+          'pack. These limits are applied automatically by the server.',
+          style: TextStyle(fontSize: 12.5, height: 1.6, color: AppColors.muted),
+        ),
+        const SizedBox(height: 14),
+        if (comparison.isNotEmpty)
+          _buildCompareTable(comparison)
+        else
+          const Text('Loading the comparison…',
+              style: TextStyle(fontSize: 12, color: AppColors.dim)),
+        const SizedBox(height: 26),
+        const Text('Compare the Premium plans',
+            style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4)),
+        const SizedBox(height: 4),
+        const Text(
+            'One price, no auto-renewal. Longer passes include more downloads.',
+            style: TextStyle(fontSize: 12, color: AppColors.dim)),
+        const SizedBox(height: 12),
+        for (final p in rows) _planCompareCard(p),
+        if (rows.isEmpty)
+          const Text('Loading the plan comparison…',
+              style: TextStyle(fontSize: 12, color: AppColors.dim)),
+        if (notes.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Good to know',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                for (final note in notes)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text('• $note',
+                        style: const TextStyle(
+                            fontSize: 11.5,
+                            height: 1.5,
+                            color: AppColors.muted)),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Text(
+          '“Save vs paying monthly” multiplies the 1-month price by the plan’s '
+          'whole months. “Save vs buying separately” assumes every included '
+          'download is used on a normal-priced course'
+          '${normalBand == null ? '' : ' ($normalBand ETB each)'}; a cheaper '
+          'course lowers that saving. '
+          '${purchaseDays == null ? 'A course you buy keeps its own access window.' : 'A course you buy keeps $purchaseDays days from purchase.'}',
+          style: const TextStyle(
+              fontSize: 10.5, height: 1.5, color: AppColors.dim),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCompareTable(List<Map<String, dynamic>> rows) {
+    Widget cell(dynamic raw, {bool premium = false}) {
+      final m = raw is Map ? Map<String, dynamic>.from(raw) : const {};
+      final included = m['included'] == true;
+      final text = m['text'] as String? ?? '—';
+      return SizedBox(
+        width: premium ? 184 : 168,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (included)
+                const Padding(
+                  padding: EdgeInsets.only(top: 2, right: 4),
+                  child: Icon(Icons.check, size: 13, color: AppColors.accent),
+                ),
+              Expanded(
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.4,
+                    color: included
+                        ? (premium ? AppColors.text : AppColors.ink2)
+                        : AppColors.dim,
+                    fontWeight: premium ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget header(String text, {bool premium = false}) => SizedBox(
+          width: premium ? 184 : 168,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: .3,
+                color: premium ? AppColors.accent : AppColors.dim,
+              ),
+            ),
+          ),
+        );
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: 176 + 168 + 168 + 184,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                color: AppColors.surfaceRaised,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 176,
+                      child: header('What you get'),
+                    ),
+                    header('Free'),
+                    header('One course'),
+                    header('Premium', premium: true),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < rows.length; i++) ...[
+                Container(
+                  color: i.isEven ? Colors.transparent : AppColors.bg,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 176,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 9, horizontal: 8),
+                          child: Text(
+                            rows[i]['label'] as String? ?? '',
+                            style: const TextStyle(
+                                fontSize: 11.5,
+                                height: 1.4,
+                                fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                      cell(rows[i]['free']),
+                      cell(rows[i]['course']),
+                      cell(rows[i]['premium'], premium: true),
+                    ],
+                  ),
+                ),
+                if (i != rows.length - 1)
+                  Divider(height: 1, color: AppColors.border),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _planCompareCard(Map<String, dynamic> p) {
+    final best = p['isBestValue'] == true;
+    String money(dynamic value, {bool dash = false}) {
+      if (value == null) return dash ? '—' : '—';
+      final n = value as num;
+      return '${_etb(n)} ETB';
+    }
+
+    Widget fact(String label, String value, {bool save = false}) => Padding(
+          padding: const EdgeInsets.only(bottom: 5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(label,
+                    style:
+                        const TextStyle(fontSize: 11, color: AppColors.muted)),
+              ),
+              const SizedBox(width: 8),
+              Text(value,
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: save ? AppColors.success : AppColors.text)),
+            ],
+          ),
+        );
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+            color: best ? AppColors.accent : AppColors.border,
+            width: best ? 1.4 : 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(p['name'] as String? ?? 'Plan',
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w800)),
+              ),
+              if (best)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                      color: AppColors.accent,
+                      borderRadius: BorderRadius.circular(5)),
+                  child: const Text('BEST VALUE',
+                      style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.black)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(money(p['priceEtb']),
+              style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.6)),
+          Text(
+            '${p['durationDays'] ?? 0} days · ≈ ${money(p['weeklyEtb'])} / week',
+            style: const TextStyle(fontSize: 11, color: AppColors.dim),
+          ),
+          const SizedBox(height: 10),
+          fact('Included downloads', '${p['downloadsIncluded'] ?? 0}'),
+          fact(
+              'Cost per included course',
+              p['costPerIncludedCourseEtb'] == null
+                  ? '—'
+                  : money(p['costPerIncludedCourseEtb'])),
+          fact(
+              'Same number of normal courses separately',
+              p['buyingSeparatelyEtb'] == null
+                  ? '—'
+                  : money(p['buyingSeparatelyEtb'])),
+          fact(
+            'You save vs buying separately',
+            p['savingsVsBuyingEtb'] == null ||
+                    (p['savingsVsBuyingEtb'] as num).toInt() == 0
+                ? '—'
+                : money(p['savingsVsBuyingEtb']),
+            save: true,
+          ),
+          fact(
+            'You save vs paying monthly',
+            (p['savingsVsMonthlyEtb'] as num?)?.toInt() == 0 ||
+                    p['savingsVsMonthlyEtb'] == null
+                ? '—'
+                : '${money(p['savingsVsMonthlyEtb'])} '
+                    '(${p['savingsVsMonthlyPct'] ?? 0}%)',
+            save: true,
+          ),
+          fact('Member price on extra courses',
+              '${p['memberDiscountPct'] ?? 0}% · ${money(p['memberPriceNormalEtb'])} normal'),
+          const SizedBox(height: 4),
+          Text(
+            _planBenefitsLine(),
+            style: const TextStyle(
+                fontSize: 10.5, height: 1.5, color: AppColors.dim),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: best
+                ? FilledButton(
+                    onPressed: () => _chooseFromCompare(p),
+                    child: Text('Choose ${p['name'] ?? 'this plan'}'),
+                  )
+                : OutlinedButton(
+                    onPressed: () => _chooseFromCompare(p),
+                    child: const Text('Choose this plan'),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The web's compare table ends in a "Choose {plan}" button; keep that route
+  /// so comparing prices never dead-ends on the app.
+  void _chooseFromCompare(Map<String, dynamic> row) {
+    final id = row['id'] as String?;
+    setState(() {
+      _tab = 0;
+      if (id != null && (_plans?.any((p) => p.id == id) ?? false)) {
+        _selected = id;
+      }
+    });
+  }
+
+  /// The benefits that do not vary by plan, quoted from the server response.
+  /// No number is invented when the comparison could not be loaded.
+  String _planBenefitsLine() {
+    final cert = ((_pricing?['certificate'] as Map?)?['name'] as String?);
+    final ai = ((_pricing?['ai'] as Map?)?['premium'] as num?)?.toInt();
+    final early =
+        ((_pricing?['earlyAccess'] as Map?)?['days'] as num?)?.toInt();
+    final parts = <String>[
+      if (cert != null && cert.isNotEmpty) cert,
+      if (ai != null) '$ai AI questions a day',
+      if (early != null) '$early-day early access',
+    ];
+    if (parts.isEmpty) return 'The same benefits on every plan.';
+    if (parts.length == 1) return 'Same on every plan: ${parts.first}.';
+    return 'Same on every plan: ${parts.sublist(0, parts.length - 1).join(', ')} '
+        'and ${parts.last}.';
   }
 
   Widget _legal(String label, String route) => GestureDetector(
@@ -586,9 +1112,13 @@ class _PremiumScreenState extends State<PremiumScreen> {
                           letterSpacing: -1,
                           color: AppColors.text)),
                   const SizedBox(height: 7),
-                  const Text(
-                    'Open every premium course and resource, download the lesson files, and get course deliveries in Telegram. One fixed pass — it never auto-renews.',
-                    style: TextStyle(
+                  Text(
+                    (_pricing?['subscriptionDownloadsPerMonth'] as num?)
+                                ?.toInt() ==
+                            null
+                        ? 'Browse every premium course and module list, then download the courses included in your plan every 30 days. One fixed pass — it never auto-renews.'
+                        : 'Browse every premium course and module list, then download up to ${(_pricing?['subscriptionDownloadsPerMonth'] as num).toInt()} courses every 30 days. One fixed pass — it never auto-renews.',
+                    style: const TextStyle(
                         fontSize: 12, height: 1.5, color: AppColors.ink3),
                   ),
                 ],
@@ -629,7 +1159,7 @@ class _PremiumScreenState extends State<PremiumScreen> {
                     style:
                         TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                 SizedBox(height: 2),
-                Text('Secure checkout, verified automatically in seconds',
+                Text('Secure checkout, verified against the bank ledger',
                     style: TextStyle(fontSize: 10.5, color: AppColors.dim)),
               ],
             ),
@@ -957,6 +1487,11 @@ class _SummaryPanel extends StatelessWidget {
             style: const TextStyle(
                 fontSize: 11.5, height: 1.5, color: AppColors.dim),
           ),
+          const SizedBox(height: 6),
+          const Text(
+            'The server confirms the exact amount before checkout opens. If the price changed since this screen loaded, the current amount is what you pay — never a stale lower price from an older app.',
+            style: TextStyle(fontSize: 10.5, height: 1.5, color: AppColors.dim),
+          ),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
@@ -977,7 +1512,8 @@ class _SummaryPanel extends StatelessWidget {
             child: TextButton.icon(
               onPressed: onSupport,
               icon: const Icon(Icons.chat_bubble_outline, size: 13),
-              label: const Text('Contact support — we answer fast',
+              label: const Text(
+                  'Contact support — we reply within 3 business days',
                   style: TextStyle(fontSize: 11.5)),
             ),
           ),
@@ -988,10 +1524,16 @@ class _SummaryPanel extends StatelessWidget {
 }
 
 class _PaySheet extends StatefulWidget {
-  const _PaySheet({required this.session, this.config, this.onPaid});
+  const _PaySheet({
+    required this.session,
+    this.config,
+    this.onPaid,
+    this.expectedAmount,
+  });
   final Map<String, dynamic> session;
   final Map<String, dynamic>? config;
   final VoidCallback? onPaid;
+  final num? expectedAmount;
 
   @override
   State<_PaySheet> createState() => _PaySheetState();
@@ -1103,6 +1645,10 @@ class _PaySheetState extends State<_PaySheet> {
   @override
   Widget build(BuildContext context) {
     final amount = widget.session['amount'];
+    final charged = amount is num ? amount : widget.expectedAmount;
+    final changed = charged != null &&
+        widget.expectedAmount != null &&
+        charged.toDouble() != widget.expectedAmount!.toDouble();
     return Padding(
       padding: EdgeInsets.only(
         left: 22,
@@ -1147,6 +1693,25 @@ class _PaySheetState extends State<_PaySheet> {
                     style: TextStyle(
                         fontSize: 12.5, color: AppColors.muted, height: 1.5),
                   ),
+                  if (changed) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.accentSoft,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: AppColors.accent.withValues(alpha: .5)),
+                      ),
+                      child: Text(
+                        'The live price changed from ${_etb(widget.expectedAmount!)} ETB to '
+                        '${_etb(charged)} ETB. The server charged the current price, not the '
+                        'stale one this screen loaded.',
+                        style: const TextStyle(
+                            fontSize: 11.5, height: 1.5, color: AppColors.ink2),
+                      ),
+                    ),
+                  ],
                   if (_rails.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     if (_businessName != null) ...[

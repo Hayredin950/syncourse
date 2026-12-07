@@ -278,7 +278,9 @@ class TelegramFile {
   final double? fileSizeMb;
   final ArchiveManifest? manifest;
   TelegramFile.fromJson(Map<String, dynamic> j)
-      : id = j['id'] as String,
+      // Locked readers get the module title, size and manifest with `id` null.
+      // A blank id keeps the model loadable; the locked UI never builds a link.
+      : id = j['id'] as String? ?? '',
         moduleTitle = j['moduleTitle'] as String?,
         fileName = j['fileName'] as String?,
         chatUsername = j['chatUsername'] as String?,
@@ -307,6 +309,10 @@ class CourseDetail {
 
   /// First week after publishing — the same badge the cards show.
   final bool isNew;
+
+  /// A free course in its Premium-first window is readable but not yet
+  /// downloadable. The server sends the instant it opens to everyone.
+  final DateTime? earlyAccessUntil;
   final List<String> tags, audience, categoryNames;
   final LecturerLite? lecturer;
   final List<LecturerLite> lecturers;
@@ -314,6 +320,11 @@ class CourseDetail {
   final List<Section> sections;
   final List<Review> reviews;
   final List<TelegramFile> telegramFiles;
+
+  /// The server's live lock state embedded in the course payload. It closes the
+  /// window where the page renders before `/payments/course/:slug/access`
+  /// answers, which would briefly treat a locked pack as downloadable.
+  final Map<String, dynamic>? access;
   final Map<String, dynamic>? ratings;
   final Map<String, dynamic>? downloads;
 
@@ -340,6 +351,7 @@ class CourseDetail {
     this.saved = false,
     this.liked = false,
     this.isNew = false,
+    this.earlyAccessUntil,
     this.tags = const [],
     this.audience = const [],
     this.categoryNames = const [],
@@ -349,6 +361,7 @@ class CourseDetail {
     this.sections = const [],
     this.reviews = const [],
     this.telegramFiles = const [],
+    this.access,
     this.ratings,
     this.downloads,
   });
@@ -376,6 +389,9 @@ class CourseDetail {
         saved: j['saved'] as bool? ?? false,
         liked: j['liked'] as bool? ?? false,
         isNew: j['isNew'] as bool? ?? false,
+        earlyAccessUntil: j['earlyAccessUntil'] is String
+            ? DateTime.tryParse(j['earlyAccessUntil'] as String)
+            : null,
         tags: ((j['tags'] as List?) ?? []).cast<String>(),
         audience: ((j['audience'] as List?) ?? []).cast<String>(),
         categoryNames: ((j['categoryNames'] as List?) ?? []).cast<String>(),
@@ -395,6 +411,9 @@ class CourseDetail {
         telegramFiles: ((j['telegramFiles'] as List?) ?? [])
             .map((e) => TelegramFile.fromJson(e as Map<String, dynamic>))
             .toList(),
+        access: j['access'] is Map
+            ? Map<String, dynamic>.from(j['access'] as Map)
+            : null,
         ratings: j['ratings'] as Map<String, dynamic>?,
         downloads: j['downloads'] as Map<String, dynamic>?,
       );

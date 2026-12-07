@@ -22,6 +22,10 @@ class ApiException implements Exception {
 }
 
 class Api {
+  /// The compile-time base in production. Tests point this at a local server so
+  /// the widgets can be exercised against known payloads without a deployment.
+  static String baseUrl = apiBase;
+
   static String? _token;
 
   static Future<void> setToken(String? token) async {
@@ -47,7 +51,7 @@ class Api {
     Map<String, dynamic>? body,
   }) async {
     final token = await loadToken();
-    final uri = Uri.parse('$apiBase/api$path');
+    final uri = Uri.parse('$baseUrl/api$path');
     final headers = <String, String>{
       'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
@@ -290,7 +294,7 @@ class Api {
   /// `request` cannot return because it expects JSON.
   static Future<List<int>> downloadBytes(String path) async {
     final token = await loadToken();
-    final uri = Uri.parse('$apiBase/api$path');
+    final uri = Uri.parse('$baseUrl/api$path');
     final res = await http.get(uri, headers: {
       if (token != null) 'Authorization': 'Bearer $token',
     });
@@ -798,6 +802,36 @@ class Api {
   static Future<Map<String, dynamic>> perks() async {
     final d = await get('/payments/perks');
     return d as Map<String, dynamic>;
+  }
+
+  /// The real per-course rules and the premium plan comparison. Every number is
+  /// derived by the server from the same constants checkout charges, so the app
+  /// never invents a cap, a saving or a member price.
+  static Future<Map<String, dynamic>> coursePricing() async {
+    final d = await get('/payments/course/pricing');
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  /// This reader's live entitlement and the current price of one course.
+  static Future<Map<String, dynamic>> courseAccess(String slug) async {
+    final d = await get('/payments/course/${Uri.encodeComponent(slug)}/access');
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  /// Start the server-priced checkout for one course. `kind` is `course`
+  /// (keep it) or `extra_download` (rent until the pass ends).
+  static Future<Map<String, dynamic>> courseCheckout(
+      String slug, String kind) async {
+    final d = await post(
+        '/payments/course/${Uri.encodeComponent(slug)}/checkout',
+        {'kind': kind});
+    return Map<String, dynamic>.from(d as Map);
+  }
+
+  static Future<Map<String, dynamic>> courseStatus(String paymentNumber) async {
+    final d = await get(
+        '/payments/course/status/${Uri.encodeComponent(paymentNumber)}');
+    return Map<String, dynamic>.from(d as Map);
   }
 
   // --- progress & certificates ---
