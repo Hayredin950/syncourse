@@ -1130,4 +1130,27 @@ the zero-install/Expo path. Work therefore targets Flutter; Expo stays as-is.
   (`SM A245F`, Android 16) and the app launches.
 - Evidence recorded here.
 
-**Status:** in-progress
+**Evidence (2026-12-07).**
+- Commit `4171b8e` `feat(mobile): bring Flutter premium and course access to
+  web parity` pushed to `origin/main`; CI run `47758269111` passed.
+- Vercel production: `syncourse-api` deployment `syncourse-4oo2xpygm` Ready
+  (56s) and `syncourse-web` deployment `syncourse-5lvcoywjq` Ready (49s); both
+  from the push. Cloudflare Pages is wired to the repository and rebuilt from
+  the same push.
+- `gh workflow run build-apps.yml --ref main` → run `47758487781` completed
+  `success` (05:52:58Z).
+- `https://github.com/Hayredin950/syncourse-downloads/releases/download/app-latest/version.json`
+  now reports `version 0.5.5`, `build 20`,
+  `sha256 ef5da7dc880c7ee16045ea52b98aefcd1bcf14cb61aea1517db98a4f49f51c51`.
+- Downloaded `syncourse-android.apk` from the public mirror
+  (76,343,614 bytes) and confirmed the same SHA-256 locally.
+- `adb install -r -d` → `Success`. `dumpsys package et.syncourse.syncourse`
+  shows `versionCode=20`, `versionName=0.5.5`, `lastUpdateTime 2026-12-07
+  09:48:51`; the previous install was `19` / `0.5.4`.
+- `am start` + `logcat` → `ActivityTaskManager: Displayed
+  et.syncourse.syncourse/.MainActivity for user 0: +1s64ms`; the process stayed
+  alive with no `FATAL EXCEPTION`. Screenshot capture is black because the
+  phone's keyguard is up and the display is dozing; visual confirmation waits
+  for the phone to be unlocked.
+
+**Status:** done
