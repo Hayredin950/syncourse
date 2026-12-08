@@ -12,6 +12,7 @@ import { isUnsupportedArchive, parseManifest, type ArchiveManifest } from './con
 import { PipelineService } from '../pipeline/pipeline.service';
 import { HAS_BYTES_WHERE, HAS_FILES_WHERE, hasBytes, mbFromBytes } from '../common/file-rules';
 import { isNewContent } from '../common/new-content';
+import { secretsMatch } from '../common/secure-compare';
 import { botLinkHref, pendingGateLinks } from '../common/bot-links';
 import {
   botHeader,
@@ -795,7 +796,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     secret?: string,
   ): Promise<{ ok: boolean; status?: string }> {
     const expected = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
-    if (expected && secret !== expected) {
+    // Fail closed in production: a webhook without its shared secret lets
+    // anyone POST forged updates (and forged file/link commands) to the bot.
+    if (!expected && process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException('webhook secret is not configured');
+    }
+    if (expected && !secretsMatch(secret, expected)) {
       throw new ForbiddenException('invalid webhook secret');
     }
     if (!this.enabled) return { ok: true, status: 'disabled' };

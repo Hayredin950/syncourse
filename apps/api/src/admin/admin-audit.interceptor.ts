@@ -92,12 +92,10 @@ export class AdminAuditInterceptor implements NestInterceptor {
 
     const path = (req.originalUrl || req.url || '').split('?')[0];
     const body = json(redact(req.body), 4000);
-    const ip =
-      (typeof req.headers['x-forwarded-for'] === 'string'
-        ? req.headers['x-forwarded-for'].split(',')[0].trim()
-        : null) ||
-      req.ip ||
-      null;
+    // Use the address Express derived after the one trusted proxy hop. Parsing
+    // the first `X-Forwarded-For` entry by hand trusts a value the caller can
+    // set, so an audit row could name any address the actor chose.
+    const ip = req.ip || req.socket?.remoteAddress || null;
 
     return next.handle().pipe(
       tap({

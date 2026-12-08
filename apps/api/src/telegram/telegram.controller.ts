@@ -4,6 +4,7 @@ import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
+import { secretsMatch } from '../common/secure-compare';
 import { PipelineService } from '../pipeline/pipeline.service';
 import { ContentGuardService } from './content-guard.service';
 import { TelegramService, TelegramUpdate } from './telegram.service';
@@ -136,8 +137,9 @@ export class TelegramController {
   @Post('scan/cron')
   @HttpCode(HttpStatus.OK)
   async scanCron(@Headers('x-scan-secret') secret?: string, @Body() body?: ScanGroupDto) {
-    const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
-    if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
+    if (!secretsMatch(secret, process.env.TELEGRAM_SCAN_SECRET)) {
+      throw new ForbiddenException('invalid scan secret');
+    }
     return this.telegram.scanOwnPosts(body);
   }
 
@@ -172,8 +174,9 @@ export class TelegramController {
     @Headers('x-scan-secret') secret?: string,
     @Body() body?: GuardScanDto,
   ) {
-    const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
-    if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
+    if (!secretsMatch(secret, process.env.TELEGRAM_SCAN_SECRET)) {
+      throw new ForbiddenException('invalid scan secret');
+    }
     const run = await this.guard.run({ limit: body?.limit, clean: body?.clean });
     // Start the MTProto worker from the API as well. GitHub throttles scheduled
     // workflows hard, so the half-hourly watchdog can be hours late; every path
@@ -214,8 +217,9 @@ export class TelegramController {
     @Headers('x-scan-secret') secret?: string,
     @Body() body?: { limit?: number },
   ) {
-    const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
-    if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
+    if (!secretsMatch(secret, process.env.TELEGRAM_SCAN_SECRET)) {
+      throw new ForbiddenException('invalid scan secret');
+    }
     return this.telegram.publishPendingChannelPosts(body?.limit ?? 10);
   }
 }

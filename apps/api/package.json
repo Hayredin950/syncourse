@@ -53,6 +53,7 @@
     "test:file-rules": "tsx --test src/common/file-rules.test.ts",
     "test:new-content": "tsx --test src/common/new-content.test.ts",
     "test:pipeline-watchdog": "tsx --test src/pipeline/pipeline-watchdog.service.test.ts",
+    "test:secure-compare": "tsx --test src/common/secure-compare.test.ts",
     "test:bot-links": "tsx --test src/common/bot-links.test.ts",
     "test:google-id": "tsx --test src/auth/google-id-token.test.ts",
     "test:text-clean": "tsx --test src/cloudinary/telegram-text-clean.test.ts"

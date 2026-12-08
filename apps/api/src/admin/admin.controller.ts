@@ -11,6 +11,7 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, ValidateNested, Min, Max } from 'class-validator';
@@ -20,6 +21,8 @@ import { AdminAuditInterceptor } from './admin-audit.interceptor';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { Public } from '../common/public.decorator';
+import { StaffGuard } from '../common/staff.guard';
+import { secretsMatch } from '../common/secure-compare';
 
 class ModerationReasonDto {
   @IsOptional()
@@ -584,6 +587,7 @@ class AdminPlanPricingDto {
 }
 
 @Controller('admin')
+@UseGuards(StaffGuard)
 @UseInterceptors(AdminAuditInterceptor)
 export class AdminController {
   constructor(private readonly admin: AdminService) {}
@@ -678,8 +682,9 @@ export class AdminController {
   @Post('media/qr/scan/cron')
   @HttpCode(HttpStatus.OK)
   scanCoversCron(@Headers('x-scan-secret') secret?: string, @Body() body?: QrScanDto) {
-    const expected = (process.env.TELEGRAM_SCAN_SECRET ?? '').trim();
-    if (!expected || secret !== expected) throw new ForbiddenException('invalid scan secret');
+    if (!secretsMatch(secret, process.env.TELEGRAM_SCAN_SECRET)) {
+      throw new ForbiddenException('invalid scan secret');
+    }
     return this.admin.scanCourseCovers(null, body ?? {});
   }
 

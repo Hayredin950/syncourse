@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
@@ -14,6 +15,7 @@ import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { AdminAuditInterceptor } from '../admin/admin-audit.interceptor';
+import { StaffGuard } from '../common/staff.guard';
 import { UpdatesService } from './updates.service';
 
 class ReleaseNoteDto {
@@ -78,6 +80,7 @@ export class UpdatesController {
 
 /** Staff editor for release notes. */
 @Controller('admin/updates')
+@UseGuards(StaffGuard)
 @UseInterceptors(AdminAuditInterceptor)
 export class AdminUpdatesController {
   constructor(private readonly updates: UpdatesService) {}

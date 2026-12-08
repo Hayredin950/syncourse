@@ -35,8 +35,10 @@ function context(method: string, body: unknown, user: { id: string; username: st
     method,
     body,
     originalUrl: '/api/admin/courses?page=2',
-    headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1' },
-    ip: '10.0.0.1',
+    // A client-supplied first entry must be ignored; Express already resolved
+    // `ip` against the trusted proxy hop.
+    headers: { 'x-forwarded-for': '198.51.100.7, 10.0.0.1' },
+    ip: '203.0.113.9',
     user,
   };
   const res = { statusCode: 201 };

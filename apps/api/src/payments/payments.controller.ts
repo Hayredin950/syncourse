@@ -6,6 +6,7 @@ import { PaymentsService } from './payments.service';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { Public } from '../common/public.decorator';
+import { secretsMatch } from '../common/secure-compare';
 import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 
 /**
@@ -277,7 +278,10 @@ export class PaymentsController {
     if (!secret) {
       throw new ServiceUnavailableException('Set CRON_SECRET to run maintenance.');
     }
-    if (authorization !== `Bearer ${secret}`) throw new UnauthorizedException();
+    const provided = authorization?.startsWith('Bearer ')
+      ? authorization.slice('Bearer '.length)
+      : undefined;
+    if (!secretsMatch(provided, secret)) throw new UnauthorizedException();
     return this.payments.expirePremium();
   }
 }

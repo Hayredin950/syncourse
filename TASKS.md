@@ -2161,7 +2161,44 @@ he could test and find our loop hole and vernerable points."
 - The tester works against a staging deployment or with explicit permission and
   a scope, never unrestricted production payment/data testing.
 
-**Status:** in-progress.
+**Status:** in-progress (hardening implemented 2026-12-08 19:59 UTC; staging
+target and test accounts still to be provisioned before the tester starts).
+
+**Hardening implemented (2026-12-08 19:59 UTC).**
+- Added `trust proxy` = 1 hop and `AppThrottlerGuard`: signed-in requests are
+  keyed by user id, anonymous by the resolved client address. Previously every
+  reader behind the Render/Pages proxy shared one 300/min bucket.
+- Added a database-backed per-account login lockout: five wrong passwords lock
+  the account for 15 minutes; a correct password clears an expired lock. The
+  counter survives a redeploy.
+- Scoped body limits: 15 MB only for `POST /api/images/upload`, 2 MB for
+  `/api/admin/*`, 1 MB everywhere else (was 15 MB globally).
+- Replaced `!==` secret checks with `timingSafeEqual`
+  (`src/common/secure-compare.ts`) in all scan/guard/channel cron routes, the
+  premium-expiry cron and the Telegram bot webhook. A missing secret now fails
+  closed; the bot webhook refuses to run in production without one.
+- Added `StaffGuard` to all four `/admin` controllers as defence in depth.
+- Removed hand-parsed first-entry `X-Forwarded-For` from the admin audit log and
+  the assistant quota; both use `req.ip` after the trusted hop.
+- Wrote `docs/SECURITY-AUDIT.md`: scope, fixes, accepted risks, auth
+  boundaries, test-account plan, rules of engagement and a generated 264-route
+  inventory, with no secrets.
+- `npm audit`: 10 advisories (0 critical, 3 high, 7 moderate). High items are in
+  Expo/`expo-router` build tooling, not the API runtime; the Nest `file-type`
+  advisory is unreachable because the API has no multipart upload route. Fixing
+  them needs a major Expo/Nest upgrade, recorded as accepted/monitor.
+- Tests: `test:auth` 7/7, `test:admin-audit` 4/4, `test:secure-compare` 3/3,
+  `test:pipeline-watchdog` 5/5, `test:guard` 11/11, `test:payments` 8/8; API
+  typecheck and production build pass.
+
+**Still open for T-053.**
+- Owner to provision a staging API/database and the three test accounts, or give
+  written production scope. Passwords go through a password manager, never the
+  repo.
+- Rotate secrets pasted during setup (Cloudflare token, GitHub dispatch token,
+  any gateway key); prefer a fine-grained GitHub PAT for
+  `GITHUB_DISPATCH_TOKEN`.
+- The tester runs; findings are triaged and either fixed or recorded here.
 
 **Rules for this task.** No offensive tooling against production, no real
 payment attempts, no access to other readers' data, no denial-of-service
@@ -2260,3 +2297,19 @@ the pipeline is incomplete. Finish it before advertising it as clean.
   production build pass.
 - Next: set `GITHUB_DISPATCH_TOKEN` on Render so the watchdog can dispatch,
   then verify the run settles all 65 parts.
+
+**Progress (2026-12-08 19:53 UTC).**
+- `GITHUB_DISPATCH_TOKEN` is set on Render (40 chars) and the `2a508a7` deploy
+  is live. Watchdog logs confirm it started and dispatched:
+  `pipeline watchdog every 10 min: large guard + search index`, then
+  `watchdog: 17 archive(s) waiting for the large guard` and
+  `index dispatch (watchdog) accepted`.
+- DB: 34/65 `cleaned` with vault + manifest, 14 `processing`, 17 `pending`
+  (was 24/24/17). The guard chain is still running (run `48144698259`).
+- The watchdog also found a wider backlog: ~1,399 cleaned archives across the
+  catalogue still have `indexStatus = pending`. It now dispatches the indexer
+  every ten minutes until that drains; this is expected to take hours.
+- `index-large` run `48146098512` is queued behind the shared `telegram-mtproto`
+  slot and will run when the guard chain stops chaining.
+- Still to verify: all 65 parts `cleaned`/`clean`, `indexStatus` advanced,
+  `vaultedAt` set, and a live page check of "What's inside".

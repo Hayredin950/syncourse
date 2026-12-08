@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
@@ -15,6 +16,7 @@ import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { AdminAuditInterceptor } from '../admin/admin-audit.interceptor';
+import { StaffGuard } from '../common/staff.guard';
 import { PromotionsService } from './promotions.service';
 
 class PromotionDto {
@@ -148,6 +150,7 @@ export class PromotionsController {
 
 /** Staff editor: create, pause, schedule and delete house banners. */
 @Controller('admin/promotions')
+@UseGuards(StaffGuard)
 @UseInterceptors(AdminAuditInterceptor)
 export class AdminPromotionsController {
   constructor(private readonly promotions: PromotionsService) {}

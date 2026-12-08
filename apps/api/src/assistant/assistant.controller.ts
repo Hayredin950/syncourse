@@ -32,13 +32,13 @@ export class AssistantController {
   @HttpCode(200)
   @Throttle({ default: { limit: 8, ttl: 60_000 } })
   ask(@Body() dto: AskDto, @CurrentUser() user?: AuthUser, @Req() req?: Request) {
-    // Vercel forwards the real client address; `req.ip` would be the edge proxy
-    // and put every visitor in one daily bucket.
-    const forwarded = (req?.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim();
+    // `req.ip` is resolved by Express against the single trusted proxy hop
+    // (`trust proxy` in main.ts). Reading the first X-Forwarded-For entry by
+    // hand let a caller choose its own quota bucket.
     return this.assistant.ask(dto.question, {
       courseSlug: dto.courseSlug,
       userId: user?.id,
-      ip: forwarded || req?.ip,
+      ip: req?.ip,
       history: dto.history,
     });
   }

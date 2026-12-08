@@ -478,6 +478,11 @@ model User {
   verifyExpiresAt  DateTime?
   verifyAttempts   Int       @default(0)
   verifySentAt     DateTime? // rate-limits "resend"
+  // Password brute-force protection. Five wrong passwords lock the account for
+  // fifteen minutes; a successful sign-in clears both fields. Kept in the
+  // database (not memory) so a redeploy does not reset an attacker's budget.
+  loginFailures    Int       @default(0)
+  lockedUntil      DateTime?
   // Password recovery: the same 6-digit-code shape as verification. Typing a code
   // beats tapping a magic link on a phone, where the link usually lands in spam.
   resetCode        String?

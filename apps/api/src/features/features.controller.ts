@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, MaxLength } from 'class-validator';
@@ -12,6 +13,7 @@ import { Public } from '../common/public.decorator';
 import { CurrentUser } from '../common/current-user.decorator';
 import { AuthUser } from '../common/jwt-auth.guard';
 import { AdminAuditInterceptor } from '../admin/admin-audit.interceptor';
+import { StaffGuard } from '../common/staff.guard';
 import { FeatureService } from './features.service';
 
 class FeatureStageDto {
@@ -72,6 +74,7 @@ export class FeaturesController {
 
 /** Staff controls for pulling an unfinished shelf back to admin-only. */
 @Controller('admin/features')
+@UseGuards(StaffGuard)
 @UseInterceptors(AdminAuditInterceptor)
 export class AdminFeaturesController {
   constructor(private readonly features: FeatureService) {}

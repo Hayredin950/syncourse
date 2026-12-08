@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { EmailService } from '../email/email.service';
@@ -29,6 +30,9 @@ interface FakeUser {
   verifyExpiresAt: Date | null;
   verifyAttempts: number;
   verifySentAt: Date | null;
+  passwordHash: string | null;
+  loginFailures: number;
+  lockedUntil: Date | null;
 }
 
 function user(overrides: Partial<FakeUser> = {}): FakeUser {
@@ -48,6 +52,9 @@ function user(overrides: Partial<FakeUser> = {}): FakeUser {
     verifyExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
     verifyAttempts: 0,
     verifySentAt: new Date(),
+    passwordHash: null,
+    loginFailures: 0,
+    lockedUntil: null,
     ...overrides,
   };
 }
@@ -145,4 +152,56 @@ test('an expired code is refused', async () => {
     (e) => status(e) === 400,
   );
   assert.equal(db.sessions.length, 0);
+});
+
+test('five wrong passwords lock the account instead of allowing an endless guess', async () => {
+  const passwordHash = await bcrypt.hash('correct-horse', 10);
+  const { db, service } = setup([user({ isVerified: true, passwordHash })]);
+
+  for (let i = 0; i < 5; i++) {
+    await assert.rejects(
+      () => service.login('reader@syncourse.app', 'wrong'),
+      (e) => status(e) === 401 || status(e) === 429,
+    );
+  }
+
+  assert.equal(db.rows[0].loginFailures, 0, 'the counter resets when the lock starts');
+  assert.ok(db.rows[0].lockedUntil && db.rows[0].lockedUntil.getTime() > Date.now());
+  assert.equal(db.sessions.length, 0);
+});
+
+test('a locked account refuses even the correct password until the lock expires', async () => {
+  const passwordHash = await bcrypt.hash('correct-horse', 10);
+  const { db, service } = setup([
+    user({
+      isVerified: true,
+      passwordHash,
+      lockedUntil: new Date(Date.now() + 10 * 60 * 1000),
+    }),
+  ]);
+
+  await assert.rejects(
+    () => service.login('reader@syncourse.app', 'correct-horse'),
+    (e) => status(e) === 429,
+  );
+  assert.equal(db.sessions.length, 0);
+});
+
+test('a correct password clears an expired lock', async () => {
+  const passwordHash = await bcrypt.hash('correct-horse', 10);
+  const { db, service } = setup([
+    user({
+      isVerified: true,
+      passwordHash,
+      loginFailures: 4,
+      lockedUntil: new Date(Date.now() - 1000),
+    }),
+  ]);
+
+  const res = (await service.login('reader@syncourse.app', 'correct-horse')) as {
+    accessToken: string;
+  };
+  assert.equal(res.accessToken, 'signed-token');
+  assert.equal(db.rows[0].loginFailures, 0);
+  assert.equal(db.rows[0].lockedUntil, null);
 });

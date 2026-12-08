@@ -40,6 +40,14 @@ const VERIFY_TTL_MS = 15 * 60 * 1000;
 const MAX_VERIFY_ATTEMPTS = 5;
 /** Minimum gap between resend requests. */
 const RESEND_MIN_MS = 60 * 1000;
+/**
+ * Password brute-force protection. Per-IP throttling alone cannot stop a
+ * distributed attempt against one address, so the account itself is locked
+ * after this many consecutive wrong passwords. The counter lives in the
+ * database, which means a redeploy does not hand an attacker a fresh budget.
+ */
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
 
 /**
  * Compared against when the email has no account or no password. Without a
@@ -524,12 +532,42 @@ export class AuthService {
       await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
       throw new UnauthorizedException('Invalid credentials');
     }
+    if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+      const minutes = Math.max(1, Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000));
+      throw new HttpException(
+        `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     const ok = await bcrypt.compare(password, user.passwordHash);
-    if (!ok) throw new UnauthorizedException('Invalid credentials');
+    if (!ok) {
+      const failures = user.loginFailures + 1;
+      const locked = failures >= MAX_LOGIN_FAILURES;
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: locked
+          ? { loginFailures: 0, lockedUntil: new Date(Date.now() + LOGIN_LOCK_MS) }
+          : { loginFailures: failures },
+      });
+      if (locked) {
+        throw new HttpException(
+          'Too many failed attempts. Try again in 15 minutes.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      throw new UnauthorizedException('Invalid credentials');
+    }
     if (!user.isVerified) {
       throw new ForbiddenException(
         'Please verify your email first — check your inbox for the 6-digit code.',
       );
+    }
+    // A correct password clears an expired lock and the failure count.
+    if (user.loginFailures || user.lockedUntil) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { loginFailures: 0, lockedUntil: null },
+      });
     }
     const session = await this.openSession(user.id, 'login');
     return this.buildAuthResponse(user, session.id);

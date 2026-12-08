@@ -1,6 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
-import { json, urlencoded } from 'express';
+import { json, urlencoded, type NextFunction, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
@@ -50,25 +50,64 @@ function assertProductionSecrets() {
   }
 }
 
+/**
+ * Body limits are scoped to the route that actually needs the space.
+ *
+ * The API used to accept 15 MB of JSON on every route. Only `/api/images/upload`
+ * carries base64 image bytes; an ordinary login, review or webhook body is a
+ * few kilobytes. A global 15 MB ceiling let anyone make the single free Render
+ * CPU parse 15 MB per request, which is both a memory cost and a cheap
+ * denial-of-service lever. Admin authoring payloads get 2 MB for batch edits;
+ * everything else gets 1 MB.
+ */
+const IMAGE_UPLOAD_PATH = /^\/api\/images\/upload\/?$/;
+const ADMIN_PATH = /^\/api\/admin(?:\/|$)/;
+
+function bodyLimitFor(req: Request): string {
+  const path = (req.originalUrl || req.url || '').split('?')[0];
+  if (IMAGE_UPLOAD_PATH.test(path)) return '15mb';
+  if (ADMIN_PATH.test(path)) return '2mb';
+  return '1mb';
+}
+
 async function bootstrap() {
   assertProductionSecrets();
   const app = await NestFactory.create(AppModule, { rawBody: true });
-  // Images are uploaded as base64 data URLs — the default 100kb body limit
-  // rejected them with "request entity too large". 15mb covers photos/banners.
-  //
+  // Render (and Cloudflare Pages in front of it) terminates the connection, so
+  // the socket address is the proxy. Without this every reader shared one
+  // throttler bucket and `req.ip` was the proxy, which broke both rate limiting
+  // and the per-IP login limit. Trust exactly one hop, never a client-supplied
+  // `X-Forwarded-For` chain of arbitrary length.
+  const expressApp = app.getHttpAdapter().getInstance() as {
+    set: (key: string, value: unknown) => void;
+  };
+  expressApp.set('trust proxy', 1);
   // These parsers run before the one Nest registers for `rawBody`, and
   // body-parser skips a request that is already parsed. Without the `verify`
   // hook below, `req.rawBody` stayed undefined and every signed Tikur Pay
   // webhook was rejected as invalid even though the HMAC was correct.
-  app.use(
-    json({
-      limit: '15mb',
-      verify: (req, _res, buf) => {
-        (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-      },
-    }),
-  );
-  app.use(urlencoded({ extended: true, limit: '15mb' }));
+  const verify = (req: Request, _res: Response, buf: Buffer) => {
+    (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+  };
+  const jsonFor = (limit: string) => json({ limit, verify });
+  const urlencodedFor = (limit: string) => urlencoded({ extended: true, limit });
+  const jsonParsers: Record<string, ReturnType<typeof jsonFor>> = {
+    '15mb': jsonFor('15mb'),
+    '2mb': jsonFor('2mb'),
+    '1mb': jsonFor('1mb'),
+  };
+  const formParsers: Record<string, ReturnType<typeof urlencodedFor>> = {
+    '15mb': urlencodedFor('15mb'),
+    '2mb': urlencodedFor('2mb'),
+    '1mb': urlencodedFor('1mb'),
+  };
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const limit = bodyLimitFor(req);
+    const parser = req.is('application/x-www-form-urlencoded')
+      ? formParsers[limit]
+      : jsonParsers[limit];
+    parser(req, res, next);
+  });
   app.setGlobalPrefix('api');
   app.enableCors({
     origin(origin, callback) {

@@ -62,6 +62,7 @@ jobs:
           npm run test:admin-audit -w apps/api
           npm run test:catalog -w apps/api
           npm run test:pipeline-watchdog -w apps/api
+          npm run test:secure-compare -w apps/api
           npm run test:qr -w apps/api
           npm run test:payment-alert -w apps/api
 
