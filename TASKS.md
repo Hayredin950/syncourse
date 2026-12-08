@@ -1497,3 +1497,61 @@ API Keys → revoke, create a new one. It was never committed.
 for the first week: 750 instance hours, 5 GB outbound, 500 build minutes.
 
 **Status:** todo (owner).
+
+---
+
+## T-039 — Independent keep-warm + alerting (user request, 2026-12-08)
+
+**Request.** "if the github is weak then we may use also another alternative as
+backup or fallback instead of relying on sht that may fail but in the way that
+benefits us and our project live longer", with three comparison links
+(UptimeRobot alternatives, Better Stack alternatives, OpenAlternative).
+
+**Audited against the providers' own pricing pages, not the blog posts
+(2026-12-08).**
+- UptimeRobot Free: 50 monitors, **5-minute** interval, no credit card, email
+  alerts, re-checks from other data centres before alerting.
+- Better Stack free: 10 monitors + 10 heartbeats, 1 status page, Slack/email
+  alerts; the free uptime interval is not stated on the pricing page.
+- cron-job.org: free, no card, jobs up to **once per minute** (60/hour),
+  execution history, email/webhook/Telegram/Discord alerts on failure and
+  recovery, REST API, GPL, running 15+ years.
+
+**Owner decision (2026-12-08).** Supplied the cron-job.org API key:
+"i loged into [cron-job.org] and here is the api key … but how do you planed to
+prevent the suspention and make the project stay on in the most needed time".
+So: create the job now, 5-minute interval, alerts on.
+
+**Status:** in-progress (job creation + first executions).
+
+---
+
+## T-040 — Nightly quiet window to protect the 750-hour meter (owner question, 2026-12-08)
+
+**Request.** "how much it worth and how much it give us and buy us or how much
+we lose, [the lever is a 2-hour nightly sleep window (saves ~60 h)] … how do you
+planed to prevent the suspention adn make the project stay on in the most needed
+time".
+
+**Decision.** Sleep 03:00–05:00 Africa/Addis_Ababa (UTC+3, no DST) every day.
+That is the lowest-traffic window for this audience and it converts the
+31-day month from 744 h used against 750 h (6 h margin) into ~682 h used
+(~68 h margin). All three keep-warm layers must go quiet together or the
+self-ping immediately undoes the window:
+1. in-process self-ping (code gate),
+2. GitHub `keep-warm.yml` (cron in UTC: skip 00:00–02:00 UTC),
+3. cron-job.org (schedule in Africa/Addis_Ababa: skip hours 3 and 4).
+
+**Cost of the window.** ~1 min cold start for anyone who opens the app between
+03:00 and 05:00 EAT, and Telegram holds (and retries) bot updates until the
+service wakes. No messages are lost. If the owner later dislikes it, setting
+`KEEP_WARM_QUIET_HOURS` to empty on Render turns it off without a deploy.
+
+**Acceptance criteria.**
+- `parseQuietWindow`/`inQuietWindow` unit-tested for normal, wrapping and
+  invalid input, and for the EAT conversion.
+- `/api/health` still 200 after deploy, and the boot log states the window.
+- GitHub cron and the cron-job.org schedule both exclude the window.
+- `TASKS.md` carries the evidence.
+
+**Status:** in-progress.
