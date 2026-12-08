@@ -2188,8 +2188,29 @@ target and test accounts still to be provisioned before the tester starts).
   advisory is unreachable because the API has no multipart upload route. Fixing
   them needs a major Expo/Nest upgrade, recorded as accepted/monitor.
 - Tests: `test:auth` 7/7, `test:admin-audit` 4/4, `test:secure-compare` 3/3,
-  `test:pipeline-watchdog` 5/5, `test:guard` 11/11, `test:payments` 8/8; API
-  typecheck and production build pass.
+  `test:errors` 4/4, `test:pipeline-watchdog` 5/5, `test:guard` 11/11,
+  `test:payments` 8/8, plus `test:bot-format`, `test:vault-plan`,
+  `test:content-guard`, `test:payment-alert`; API typecheck and production build
+  pass.
+- Shipped in `1745809` (hardening) and `6409750` (body-parser errors return
+  413/400 instead of 500). Render deploy `6409750` is live.
+
+**Live verification (2026-12-08 20:09 UTC, production).**
+- `GET /api/health` → 200, `database: ok`.
+- `POST /api/auth/login` with 2 MB of JSON → **413** `Request body too large`
+  (was a 500 before `6409750`), proving the 1 MB default limit.
+- The same 2 MB body to `POST /api/images/upload` → **401** `Missing bearer
+  token`, proving the 15 MB route-specific limit parses and then rejects on
+  auth.
+- Temporary self-test user `pentest-selftest-20261208@syncourse.invalid`
+  (created directly in the DB, then deleted): wrong passwords 1–4 → 401,
+  wrong password 5 → **429**, correct password while locked → **429**. The row
+  showed `lockedUntil` 15 minutes ahead; it and any sessions were deleted
+  afterwards (0 rows remain).
+- `GET /api/admin/courses` without a token → 401 `Missing bearer token`.
+- Watchdog logs after deploy: `pipeline watchdog every 10 min: large guard +
+  search index`, `watchdog: 17 archive(s) waiting for the large guard`,
+  `index dispatch (watchdog) accepted`.
 
 **Still open for T-053.**
 - Owner to provision a staging API/database and the three test accounts, or give
@@ -2297,6 +2318,21 @@ the pipeline is incomplete. Finish it before advertising it as clean.
   production build pass.
 - Next: set `GITHUB_DISPATCH_TOKEN` on Render so the watchdog can dispatch,
   then verify the run settles all 65 parts.
+
+**Progress (2026-12-08 20:10 UTC).**
+- First guard run `48142559133` processed 24 parts; the chained run
+  `48144698259` processed 24 more (48/65 cleaned, each with vault + manifest)
+  and completed. Run `48150149118` started at 20:07:48Z and is processing the
+  remaining 17.
+- `index-large` run `48146098512` was cancelled when the guard queued a newer
+  run in the shared `telegram-mtproto` group; the watchdog dispatched
+  `48150164025`, which is pending behind the current guard run. It will run
+  when the guard stops chaining.
+- The watchdog also reports ~1,413 cleaned archives across the whole catalogue
+  with `indexStatus = pending`. That backlog is now being dispatched every ten
+  minutes; it is a background drain, not a T-055 blocker.
+- Still to verify: all 65 parts `cleaned`/`clean`, `indexStatus` advanced,
+  `vaultedAt` set, and a live page check of "What's inside".
 
 **Progress (2026-12-08 19:53 UTC).**
 - `GITHUB_DISPATCH_TOKEN` is set on Render (40 chars) and the `2a508a7` deploy
