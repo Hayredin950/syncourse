@@ -755,6 +755,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // fire-and-forget: registering must not delay the first request
       void this.syncWebhook();
       void this.syncCommands();
+      // Telegram keeps exactly one webhook URL, and every deployment process
+      // calls setWebhook on boot — the paused Vercel project re-registers its
+      // own URL the moment it wakes. Re-assert this host every 30 minutes so a
+      // stray boot cannot silently move the bot onto a host that is out of
+      // quota. 48 calls a day; idempotent and cheap.
+      setInterval(() => void this.syncWebhook(), 30 * 60 * 1000).unref();
       return;
     }
     this.polling = true;
