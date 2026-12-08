@@ -1282,6 +1282,15 @@ Vercel.
   the paused mirror, not the canonical site; leave it or update it if the
   mirror is revived.
 
+- Final check on the shipping build `f8579a5`: CI passed (verify + mobile),
+  `gh workflow run keep-warm.yml` succeeded, GitHub's `releases/latest` is
+  `app-latest`, and `uptime` reached 1028 s — past Render's 15-minute idle
+  window — with the service still answering. The keep-warm design works.
+- Vercel inventory confirmed after the cutover: `syncourse-api`,
+  `syncourse-web`, `forno` and `addisfurnish` all still exist, no custom
+  domains were attached (0), and the only env edit is
+  `TELEGRAM_MODE=polling` in production.
+
 **Status:** done. Owner actions that cannot be done from here, tracked as
 T-038.
 
@@ -1445,6 +1454,15 @@ should be revoked/rotated once the migration is verified.
 - `apps/web/vercel.json` still names only the Vercel API in its CSP. That is
   the paused mirror, not the canonical site; leave it or update it if the
   mirror is revived.
+
+- Final check on the shipping build `f8579a5`: CI passed (verify + mobile),
+  `gh workflow run keep-warm.yml` succeeded, GitHub's `releases/latest` is
+  `app-latest`, and `uptime` reached 1028 s — past Render's 15-minute idle
+  window — with the service still answering. The keep-warm design works.
+- Vercel inventory confirmed after the cutover: `syncourse-api`,
+  `syncourse-web`, `forno` and `addisfurnish` all still exist, no custom
+  domains were attached (0), and the only env edit is
+  `TELEGRAM_MODE=polling` in production.
 
 **Status:** done. Owner actions that cannot be done from here, tracked as
 T-038.
