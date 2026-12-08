@@ -1522,7 +1522,21 @@ benefits us and our project live longer", with three comparison links
 prevent the suspention and make the project stay on in the most needed time".
 So: create the job now, 5-minute interval, alerts on.
 
-**Status:** in-progress (job creation + first executions).
+**Built (job 9032837).**
+- `PUT /jobs` → jobId `9032837`; `GET /jobs/9032837` confirms: enabled, GET,
+  URL `https://syncourse-api-wqif.onrender.com/api/health`, `requestTimeout`
+  60 s, timezone `Africa/Addis_Ababa`, minutes `0,5,…,55`, hours
+  `[0,1,2,5,…,23]` (i.e. no runs at 03:00 or 04:00), `saveResponses` on.
+- Notifications: on failure (2 consecutive, so a single 05:00 cold-start
+  timeout does not email), on recovery, on auto-disable, and 7 days before the
+  TLS certificate expires. Channel mode 1 = the account's email.
+- First execution `2026-12-08 05:30:00Z` (08:30 EAT): HTTP **200**, 2.676 s,
+  body `{"status":"ok","service":"syncourse-api","database":"ok",…}`.
+  Predictions: 08:35, 08:40, 08:45 EAT.
+- This job is an independent waker *and* the alarm that was missing: if the
+  API fails twice in a row, the owner's email hears about it.
+
+**Status:** done (2026-12-08).
 
 ---
 
@@ -1534,10 +1548,12 @@ planed to prevent the suspention adn make the project stay on in the most needed
 time".
 
 **Decision.** Sleep 03:00–05:00 Africa/Addis_Ababa (UTC+3, no DST) every day.
-That is the lowest-traffic window for this audience and it converts the
-31-day month from 744 h used against 750 h (6 h margin) into ~682 h used
-(~68 h margin). All three keep-warm layers must go quiet together or the
-self-ping immediately undoes the window:
+The honest saving is **not** the full 2 h: the last external ping is ~02:55 and
+Render only spins down after 15 idle minutes, so the instance is off for about
+**1 h 50 min**. That is ~55 h in a 30-day month and ~57 h in a 31-day month.
+The 31-day month moves from 744 h used against 750 h (**6 h** margin) to
+~687 h used (**~63 h** margin). All three keep-warm layers must go quiet
+together or the self-ping immediately undoes the window:
 1. in-process self-ping (code gate),
 2. GitHub `keep-warm.yml` (cron in UTC: skip 00:00–02:00 UTC),
 3. cron-job.org (schedule in Africa/Addis_Ababa: skip hours 3 and 4).
@@ -1554,4 +1570,32 @@ service wakes. No messages are lost. If the owner later dislikes it, setting
 - GitHub cron and the cron-job.org schedule both exclude the window.
 - `TASKS.md` carries the evidence.
 
-**Status:** in-progress.
+**Verified (2026-12-08).**
+- `npm run test:keep-warm -w apps/api` → 5/5 pass (plain window, malformed
+  input, EAT conversion, 03:00–05:00 boundaries, post-midnight wrap);
+  `npx tsc --noEmit -p apps/api/tsconfig.json` → exit 0; wired into CI.
+- Render env has `KEEP_WARM_QUIET_HOURS=3-5` and
+  `KEEP_WARM_TZ=Africa/Addis_Ababa` (52 vars total). Deploy `a01bf71` is live
+  and its boot log says
+  `keep-warm every 4 min; quiet 03:00-05:00 Africa/Addis_Ababa`.
+- `/api/health` → 200 after the deploy; CI on `a01bf71` passed.
+- GitHub `keep-warm.yml` now runs `*/5 2-23 * * *` (UTC) = 05:00–02:59 EAT;
+  a manual dispatch after the edit passed. cron-job.org job 9032837 excludes
+  hours 3 and 4.
+- Cost is bounded and reversible: an empty `KEEP_WARM_QUIET_HOURS` on Render
+  restores 24/7 without a code change.
+
+**Status:** done (implementation). The first real overnight window is
+2026-12-09 03:00–05:00 EAT; observing it is T-041.
+
+---
+
+## T-041 — Watch the first quiet window and the hour meter (2026-12-09)
+
+**What.** At ~05:05 EAT confirm the 05:00 cron-job execution woke the instance
+(window from cron-job.org history + `/api/health` uptime), then read
+dashboard.render.com/billing#included-usage and confirm one service and the
+month's instance hours are tracking. This is the only acceptance criterion of
+T-040 that a calendar, not a command, can prove.
+
+**Status:** todo (2026-12-09).
