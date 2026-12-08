@@ -115,16 +115,20 @@ async function download() {
     }
     let last = -10;
     const started = Date.now();
+    const onProgress = (rawDone: unknown, rawTotal: unknown) => {
+      const done = Number(rawDone);
+      const total = Number(rawTotal) || 1;
+      const pct = Math.floor((done / total) * 100);
+      if (pct >= last + 10) {
+        last = pct;
+        const secs = Math.max(1, Math.round((Date.now() - started) / 1000));
+        console.log(`    ${pct}% · ${mb(done)} MB · ${secs}s`);
+      }
+    };
     await client.downloadMedia(msg, {
       outputFile: dest,
-      progressCallback: (done: number, total: number) => {
-        const pct = Math.floor((done / total) * 100);
-        if (pct >= last + 10) {
-          last = pct;
-          const secs = Math.max(1, Math.round((Date.now() - started) / 1000));
-          console.log(`    ${pct}% · ${mb(done)} MB · ${secs}s`);
-        }
-      },
+      // GramJS declares the counters as BigInteger; they are plain numbers here.
+      progressCallback: onProgress as never,
     });
     console.log('    saved', mb(statSync(dest).size), 'MB');
   }
