@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       step:
-        description: 'probe = log in and show the source sizes; all = download, split, upload'
+        description: 'probe = show source sizes; all = download, split, upload; mint = get the file_ids'
         type: choice
-        options: [probe, all]
+        options: [probe, all, mint]
         default: probe
 
 concurrency:
@@ -154,6 +154,14 @@ jobs:
         run: |
           rm -rf /tmp/dl/src
           df -h /
+
+      - name: Mint the reusable Bot API file_id for each vault message
+        if: inputs.step == 'mint'
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: npx tsx apps/api/prisma/tmp-dls-import.ts --step mint --ids 4517,4518,4519,4520,4521
 
       - name: Upload the five ZIPs to the vault
         if: inputs.step == 'all'

@@ -20,7 +20,7 @@
  */
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertAutomationAccount } from './lib/automation-account';
 
@@ -38,6 +38,17 @@ const botToken = process.env.TELEGRAM_BOT_TOKEN ?? '';
 const userSession = (process.env.TELEGRAM_USER_SESSION ?? '').trim();
 
 const mb = (b: number) => Math.round((b / 1024 / 1024) * 10) / 10;
+
+type MintRow = {
+  n: number;
+  title: string;
+  fileName: string;
+  sizeBytes: number;
+  sizeMb: number;
+  vaultChatId: number;
+  vaultMessageId: number;
+  fileId: string | null;
+};
 
 function step(): string {
   const i = process.argv.indexOf('--step');
@@ -80,16 +91,31 @@ async function botClient(): Promise<TelegramClient> {
 }
 
 async function botApi(method: string, body: Record<string, unknown>) {
-  const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  return (await res.json()) as {
-    ok: boolean;
-    description?: string;
-    result?: { message_id?: number; document?: { file_id?: string } };
-  };
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(120_000),
+      });
+      return (await res.json()) as {
+        ok: boolean;
+        description?: string;
+        result?: {
+      message_id?: number;
+      has_protected_content?: boolean;
+      document?: { file_id?: string; file_size?: number };
+    };
+      };
+    } catch (e) {
+      lastError = e;
+      console.log(`  ${method}: network retry ${attempt + 1}`);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+  throw lastError;
 }
 
 async function download() {
@@ -228,11 +254,122 @@ async function upload() {
   await client.disconnect();
 }
 
+/**
+ * Mint the reusable Bot API `file_id` for the five vault messages.
+ *
+ * The vault has "restrict saving content" on, so the Bot API refuses to forward
+ * anything out of it ("message has protected content and can't be forwarded").
+ * The bot is an admin: it lifts the restriction, forwards each message once
+ * (the returned document carries the file_id), deletes the copy, and puts the
+ * restriction back. Only the bot and the owner are in the vault.
+ *
+ *   … --step mint --ids 4517,4518,4519,4520,4521
+ */
+async function vaultProtected(): Promise<boolean> {
+  const json = await botApi('getChat', { chat_id: String(VAULT) });
+  return Boolean(json.result?.has_protected_content);
+}
+
+function titleFrom(fileName: string): string {
+  return fileName.replace(/^\d+_/, '').replace(/\.zip$/i, '').replace(/_/g, ' ');
+}
+
+async function mint() {
+  const ids = (process.argv[process.argv.indexOf('--ids') + 1] ?? '')
+    .split(',')
+    .map((v) => Number(v.trim()))
+    .filter((v) => Number.isFinite(v) && v > 0);
+  if (ids.length !== 5) throw new Error('pass --ids with the five vault message ids');
+
+  const client = await botClient();
+  const entity = await client.getInputEntity(VAULT);
+  const messages = await client.getMessages(entity, { ids });
+  if (messages.length !== 5 || messages.some((m) => !m)) {
+    throw new Error(`expected 5 vault messages for ${ids.join(',')}, got ${messages.length}`);
+  }
+
+  const rows: MintRow[] = messages.map((msg, i) => {
+    const doc = msg!.document as unknown as {
+      size?: unknown;
+      attributes?: Array<{ className?: string; fileName?: string }>;
+    };
+    const attr = (doc?.attributes ?? []).find(
+      (a) => a.className === 'DocumentAttributeFilename' && a.fileName,
+    );
+    const sizeBytes = Number(doc?.size ?? 0);
+    const fileName = attr?.fileName ?? `course-${i + 1}.zip`;
+    return {
+      n: i + 1,
+      title: titleFrom(fileName),
+      fileName,
+      sizeBytes,
+      sizeMb: mb(sizeBytes),
+      vaultChatId: VAULT,
+      vaultMessageId: Number(msg!.id),
+      fileId: null,
+    };
+  });
+  for (const r of rows) console.log('vault message', r.vaultMessageId, r.fileName, r.sizeMb, 'MB');
+
+  let wasProtected = await vaultProtected();
+  console.log('protected content:', wasProtected);
+  if (wasProtected) {
+    await client.invoke(new Api.messages.ToggleNoForwards({ peer: entity, enabled: false }));
+    for (let i = 0; i < 5 && (await vaultProtected()); i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (await vaultProtected()) throw new Error('could not lift restrict-saving for the mint');
+    console.log('protected content disabled for the mint');
+    wasProtected = true;
+  }
+
+  try {
+    for (const row of rows) {
+      const forward = await botApi('forwardMessage', {
+        chat_id: String(VAULT),
+        from_chat_id: String(VAULT),
+        message_id: row.vaultMessageId,
+        message_thread_id: TOPIC,
+        disable_notification: true,
+      });
+      const fileId = forward.result?.document?.file_id;
+      if (!forward.ok || !fileId) {
+        throw new Error(`forward ${row.vaultMessageId} failed: ${forward.description}`);
+      }
+      const size = Number(forward.result?.document?.file_size ?? 0);
+      if (size && size !== row.sizeBytes) {
+        throw new Error(`forward ${row.vaultMessageId}: size ${size} != ${row.sizeBytes}`);
+      }
+      row.fileId = fileId;
+      const dup = forward.result?.message_id;
+      const del = dup ? await botApi('deleteMessage', { chat_id: String(VAULT), message_id: dup }) : { ok: true };
+      console.log(`✓ ${row.fileName}: file_id minted, copy ${dup ?? '?'} ${del.ok ? 'deleted' : 'DELETE FAILED'}`);
+      writeFileSync(join(OUT, 'uploaded.json'), JSON.stringify(rows, null, 2));
+    }
+  } finally {
+    if (wasProtected) {
+      await client.invoke(new Api.messages.ToggleNoForwards({ peer: entity, enabled: true }));
+      let restored = false;
+      for (let i = 0; i < 5; i++) {
+        restored = await vaultProtected();
+        if (restored) break;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      console.log('protected content restored:', restored);
+      if (!restored) console.log('::warning::restrict-saving did not read back as enabled — check the vault');
+    }
+    await client.disconnect();
+  }
+
+  console.log('UPLOADED_JSON ' + JSON.stringify(rows));
+}
+
 async function main() {
   if (!apiId || !apiHash) throw new Error('TELEGRAM_API_ID/HASH missing');
   const s = step();
   if (s === 'download') return download();
   if (s === 'upload') return upload();
+  if (s === 'mint') return mint();
   // probe
   const u = await userClient();
   const me = (await u.getMe()) as { username?: string; id?: unknown };
