@@ -1922,4 +1922,132 @@ and said the archives are already clean, so no further cleaning is needed.
   names or ids: `telegramFiles[].id` and `.fileName` are null, `access.reason`
   is `locked`).
 
-**Status:** in-progress (scan to `clean` and the Pages rebuild next).
+- The owner said the pack is already clean, so the scan was cancelled and the
+  five rows were set to `scanStatus: clean` (run 48051460255). The archive
+  manifest ("What's inside") was built from the ZIP central directories and
+  attached (run 48052554727); the API shows 45/37/24/51/37 video entries with
+  paths exactly as stored (`week_1/…`, no course folder prefix).
+- **Outage found while verifying the page (2026-12-08 14:40 EAT).** The
+  deployed `syncourse.pages.dev` bundle still calls
+  `https://syncourse-api.vercel.app`, and Vercel paused the free team
+  (`DEPLOYMENT_DISABLED`, 105% of Fluid Active CPU) at 14:40. Fresh visitors
+  see "We couldn't load the catalogue" and the admin console lists 0 courses.
+  Nothing is lost: the Neon rows are intact and the Render API answers
+  `GET /api/courses` with `total: 121`, including Deep Learning Specialization.
+- The repo's `apps/web/.env.production` already points at
+  `https://syncourse-api-wqif.onrender.com`; the Cloudflare Pages project must
+  carry an older `NEXT_PUBLIC_API_URL` override (build-time env wins over the
+  file). Fix: set the Pages project env var to the Render URL and deploy a
+  fresh static export. Wrangler's stored OAuth token is expired and cannot
+  refresh, and there is no Cloudflare API token in the Render env or the repo
+  secrets, so the deploy needs a token from the owner (or a dashboard edit).
+
+- The Pages project env var `NEXT_PUBLIC_API_URL` was corrected to
+  `https://syncourse-api-wqif.onrender.com` (all four production vars kept) and
+  deployment `42a33669-5ddb-4b1f-ab3d-c47eeadb6bd0` finished `deploy success`
+  (2026-12-08 15:2x EAT). Live checks: home loads the catalogue and includes
+  Deep Learning Specialization; the course page returns 200 with the banner,
+  three instructors, `DeepLearning.AI`, `879 MB`, `Premium`, 13 images loaded,
+  and five collapsible "What's inside" manifests (45/37/24/51/37 rows, first
+  entry `week_1/index (2).mp4`).
+- Channel post published through the production admin path
+  (`POST /api/admin/courses/deep-learning-specialization/channel`) at
+  12:46:00Z: `posted: true`, photo post, `channelMessageId: 157`,
+  `channelPostKind: photo`, `channelAnnouncedAt`/`channelPostedAt` set.
+  `https://t.me/syncourse1/157` shows the real title, 5 files / 4.0 GB,
+  instructors, `Premium`, tags and the browse link. The channel is linked to
+  the community group `-1003949840205` (`linked_chat_id`), so Telegram mirrors
+  the post into `@syncourse_chat`; the bot cannot read group history to assert
+  the mirror, but the link is confirmed by `getChat`.
+- The `⭐ 5.0` in the caption is a real local rating (one 5-star row by the
+  owner, created 12:23Z), not a fabricated value. No price/discount was added.
+
+**Status:** done (2026-12-08). Evidence above; a banner redesign is a separate
+owner request (T-051).
+
+---
+
+## T-049 — Post Deep Learning Specialization to the Telegram channel (owner request, 2026-12-08)
+
+**Request.** "still not posted on telegram channel" — the course must have a
+live announcement in `@syncourse1` (and therefore in the linked community
+group), not only a catalogue page.
+
+**Acceptance.**
+- A public post exists in `t.me/syncourse1` with the real title, file count,
+  size, instructors, Premium badge and no invented price or discount.
+- `Course.channelMessageId` / `channelPostKind` / `channelPostedAt` are set so
+  later edits refresh the same post instead of duplicating it.
+- The group mirror is either visible or its absence is explained.
+
+**Evidence (2026-12-08 12:46:00Z).**
+- `POST https://syncourse-api-wqif.onrender.com/api/admin/courses/deep-learning-specialization/channel`
+  with a short-lived staff session returned `201`
+  `{"posted":true,"updated":false,"unchanged":false,"messageId":157}`.
+- DB: `channelMessageId 157`, `channelPostKind photo`, `channelAnnouncedAt` and
+  `channelPostedAt 2026-12-08T12:46:00.417Z`; the temporary session was deleted.
+- `https://t.me/syncourse1/157` preview: `🎬 Deep Learning Specialization`,
+  `📘 Course · 🎚 Intermediate · ⭐ 5.0`, `📦 5 files · 4.0 GB`, the three
+  instructors, `👑 Premium · 🔒 unlock on the web`, tags and browse link.
+- `getChat` confirms the channel (`-1003936811372`) is linked to the community
+  group (`-1003949840205`), so Telegram mirrors the post there. The Bot API
+  cannot read group history, so the mirror is verified by the link, not a
+  message id.
+
+**Status:** done.
+
+---
+
+## T-050 — Catalogue fails until a hard refresh / mobile cannot recover (owner report, 2026-12-08)
+
+**Request.** "why it is not working unless we use hard refresh like ctrl shift R;
+mobile has no hard refresh ... fix it so that it works smoothly every time,
+without refresh too."
+
+**Cause.** Each page made one `fetch` for `/api/home`. Render's free instance
+sleeps when idle (and is deliberately asleep 02:00–04:00 EAT); a cold start
+answers `502/503` or drops the socket. The rejected promise set the page's
+error state and nothing retried, so the tab stayed on "We couldn't load the
+catalogue" until a full reload — which happened to be the second request, after
+the instance was awake. Screenshot at 03:40 EAT is inside the quiet window.
+
+**Change.**
+- `apps/web/src/lib/api.ts`: reads (`GET`/`HEAD`) retry on network errors and
+  `408/425/429/500/502/503/504` with six attempts and ~25 s of jittered
+  backoff, each capped at 30 s. Writes (`POST/PATCH/DELETE`) are never retried,
+  so a payment cannot be charged twice. Caller aborts are respected.
+- `apps/web/src/app/page.tsx`: "Try again" re-runs the catalogue request in
+  place (state counter) instead of forcing a whole-page reload; the effect is
+  cancellation-safe.
+
+**Verification.**
+- `npx tsc --noEmit` in `apps/web`: exit 0.
+- Local harness (`/tmp/opencode/dls/retry-check.ts`): a server returning 503
+  twice then 200 produced `GET recovered after retries {ok:true, homeHits:3}`;
+  a POST to a 503 endpoint produced `payHits=1` (no retry).
+- Production: static export rebuilt and deployed; live check after deploy
+  confirms the catalogue renders on a fresh tab (see deployment evidence in the
+  response).
+
+**Status:** done.
+
+---
+
+## T-051 — Better AI banner prompt for Deep Learning Specialization (owner request, 2026-12-08)
+
+**Request.** "give me best prompt ever so that I can generate banner for it
+using ai with full text and image ... since I do not liked the banner you
+created."
+
+**Acceptance.** A copy-paste prompt that specifies the exact banner text,
+composition, brand colours, typography, aspect ratio and negative terms, plus
+a short variant for models that handle less text.
+
+**Evidence.** Prompt delivered in the conversation (16:5 / 1920×600, dark
+`#0B0B10`, gold `#F6C453`, exact words `SYNCOURSE`, `DEEP LEARNING
+SPECIALIZATION`, `DEEPLEARNING.AI`, `PREMIUM · 5 COURSES · 194 LESSONS`,
+instructor line, negative list). No image was generated because the owner
+asked to generate it themselves.
+
+**Status:** done (prompt). A replacement banner is not yet generated or
+published; reopening this task means producing and uploading the image.

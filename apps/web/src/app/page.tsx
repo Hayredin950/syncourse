@@ -50,6 +50,9 @@ export default function HomePage() {
   /** Last courses opened on this device; useful before sign-in too. */
   const [recent, setRecent] = useState<RecentCourse[]>([]);
   const [error, setError] = useState(false);
+  /** Bumped by "Try again" so the catalogue is fetched in place, without a
+   *  full reload that would re-download the app just to retry one request. */
+  const [homeAttempt, setHomeAttempt] = useState(0);
   const { user } = useAuth();
 
   const [trendTab, setTrendTab] = useState<"popular" | "top" | "newest">("popular");
@@ -107,10 +110,19 @@ export default function HomePage() {
   }, [instructorRow]);
 
   useEffect(() => {
+    let alive = true;
+    setError(false);
     get<HomeData>("/home")
-      .then(setHome)
-      .catch(() => setError(true));
-  }, []);
+      .then((data) => {
+        if (alive) setHome(data);
+      })
+      .catch(() => {
+        if (alive) setError(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [homeAttempt]);
 
   useEffect(() => setRecent(readRecentCourses()), []);
 
@@ -222,7 +234,11 @@ export default function HomePage() {
           <p style={{ margin: "0 auto", maxWidth: "44ch" }}>
             The connection dropped on the way to our servers. Your courses are still there.
           </p>
-          <button className="btn primary" style={{ marginTop: 12 }} onClick={() => window.location.reload()}>
+          <button
+            className="btn primary"
+            style={{ marginTop: 12 }}
+            onClick={() => setHomeAttempt((n) => n + 1)}
+          >
             Try again
           </button>
         </div>
