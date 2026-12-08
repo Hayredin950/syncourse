@@ -5,12 +5,19 @@ name: keep-warm
 # webhook and make the first reader wait, so something has to touch the API
 # more often than that.
 #
-# Two layers, on purpose:
+# Three layers, on purpose:
 #   1. The API pings its own /api/health every four minutes while
 #      KEEP_WARM_URL is set (apps/api/src/main.ts). This cannot be delayed.
 #   2. This job is the external waker. The API's own timer dies when the
 #      process stops, so after a deploy, a restart or a Render-side pause only
 #      an outside request can bring it back.
+#   3. The cron-job.org job 9032837 does the same wake every five minutes from
+#      outside GitHub, and emails after two consecutive failures — the alarm
+#      GitHub alone did not provide. It shares this quiet-window schedule.
+#
+# The content crons (telegram-scan, channel-sync, content-guard,
+# content-guard-large, qr-guard) skip the same window; a single one of them
+# would wake the instance and erase the saving.
 #
 # Scheduled workflows are best-effort and can run late during GitHub's busy
 # periods; the two layers cover each other's gaps. GitHub also disables a
