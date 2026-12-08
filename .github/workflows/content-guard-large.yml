@@ -234,7 +234,7 @@ jobs:
       - name: Post settled packs to the channel now
         if: always()
         env:
-          API_URL: https://syncourse-api.vercel.app
+          API_URL: https://syncourse-api-wqif.onrender.com
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
         run: |
           curl -sS --max-time 120 -X POST "$API_URL/api/telegram/channel/sync/cron" \

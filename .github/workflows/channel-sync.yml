@@ -9,7 +9,7 @@ name: channel-sync
 # often does not spam subscribers.
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
     inputs:
       limit:
@@ -31,7 +31,7 @@ jobs:
     steps:
       - name: Publish settled packs and refresh the index
         env:
-          API_URL: https://syncourse-api.vercel.app
+          API_URL: https://syncourse-api-wqif.onrender.com
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
           LIMIT: ${{ github.event.inputs.limit || '10' }}
         run: |

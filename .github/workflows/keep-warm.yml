@@ -1,0 +1,48 @@
+name: keep-warm
+
+# Render's Free web service spins down after 15 minutes without an inbound
+# request and needs about a minute to wake. That would break the Telegram
+# webhook and make the first reader wait, so something has to touch the API
+# more often than that.
+#
+# Two layers, on purpose:
+#   1. The API pings its own /api/health every four minutes while
+#      KEEP_WARM_URL is set (apps/api/src/main.ts). This cannot be delayed.
+#   2. This job is the external waker. The API's own timer dies when the
+#      process stops, so after a deploy, a restart or a Render-side pause only
+#      an outside request can bring it back.
+#
+# Scheduled workflows are best-effort and can run late during GitHub's busy
+# periods; the two layers cover each other's gaps. GitHub also disables a
+# schedule after 60 days without repository activity, so this file is touched
+# whenever the project ships.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-warm
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    name: Ping /api/health
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wake the API and prove the database answers
+        run: |
+          set -euo pipefail
+          # --max-time 90 covers a cold start (~60s) as well as a warm response.
+          body=$(curl -sS --max-time 90 -w '\n%{http_code}' \
+            https://syncourse-api-wqif.onrender.com/api/health)
+          code=${body##*$'\n'}
+          json=${body%$'\n'*}
+          echo "$json"
+          [ "$code" = "200" ] || { echo "::error::health returned $code"; exit 1; }
+          echo "$json" | grep -q '"database":"ok"' \
+            || { echo "::error::database not ok"; exit 1; }

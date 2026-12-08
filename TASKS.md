@@ -1228,7 +1228,30 @@ and rebuild; update the `API_URL` in the five cron workflows; set
 `TELEGRAM_WEBHOOK_URL`; update the Tikur merchant webhook if it points at
 Vercel.
 
-**Status:** in-progress.
+5. Deploy `dep-dcbo7glg1s2s73a6kv00` went live in 2 min; the public
+   `https://syncourse-api-wqif.onrender.com/api/health` answers 200 in ~0.4 s
+   with `{"status":"ok","service":"syncourse-api","database":"ok"}`, and
+   `/api/courses?limit=2` returns the real catalogue (`total: 120`) and
+   `/api/payments/plans` the ETB prices.
+6. Telegram: Render's boot had registered the new webhook, but the still-live
+   Vercel deployment re-registered the old one (both run `setWebhook` on boot).
+   Re-set it explicitly with the Render URL and the existing secret;
+   `getWebhookInfo` now shows
+   `https://syncourse-api-wqif.onrender.com/api/telegram/webhook`, 0 pending,
+   no error.
+7. Repointed every client to Render: `apps/mobile/lib/api.dart` default,
+   `apps/web/.env.production`, the Pages CSP (`apps/web/public/_headers`) and
+   preconnect (`layout.tsx`), the five cron workflows' `API_URL`, and Render's
+   `NEXT_PUBLIC_API_URL` (used by `pipeline.kick`). Vercel URL kept in the CSP
+   as a fallback; nothing on Vercel deleted, disabled or downgraded.
+8. Added two keep-warm layers: `KEEP_WARM_URL` makes the API ping its own
+   health every 4 min, and `.github/workflows/keep-warm.yml` pings it every 5
+   min from outside so a stopped process can still be woken.
+9. `webhookMode` no longer requires `VERCEL`; a configured
+   `TELEGRAM_WEBHOOK_URL` is enough for any long-lived host.
+10. App bumped to `0.5.6+21` so the installed build carries the Render URL.
+
+**Status:** in-progress (web rebuild and APK release pending).
 
 ### T-036 · Render free-tier accounting (verified 2026-12-08)
 
@@ -1306,4 +1329,27 @@ should be revoked/rotated once the migration is verified.
 4. `apps/api/Dockerfile` + `.dockerignore` committed and pushed (Render builds
    from the public repo).
 
-**Status:** in-progress.
+5. Deploy `dep-dcbo7glg1s2s73a6kv00` went live in 2 min; the public
+   `https://syncourse-api-wqif.onrender.com/api/health` answers 200 in ~0.4 s
+   with `{"status":"ok","service":"syncourse-api","database":"ok"}`, and
+   `/api/courses?limit=2` returns the real catalogue (`total: 120`) and
+   `/api/payments/plans` the ETB prices.
+6. Telegram: Render's boot had registered the new webhook, but the still-live
+   Vercel deployment re-registered the old one (both run `setWebhook` on boot).
+   Re-set it explicitly with the Render URL and the existing secret;
+   `getWebhookInfo` now shows
+   `https://syncourse-api-wqif.onrender.com/api/telegram/webhook`, 0 pending,
+   no error.
+7. Repointed every client to Render: `apps/mobile/lib/api.dart` default,
+   `apps/web/.env.production`, the Pages CSP (`apps/web/public/_headers`) and
+   preconnect (`layout.tsx`), the five cron workflows' `API_URL`, and Render's
+   `NEXT_PUBLIC_API_URL` (used by `pipeline.kick`). Vercel URL kept in the CSP
+   as a fallback; nothing on Vercel deleted, disabled or downgraded.
+8. Added two keep-warm layers: `KEEP_WARM_URL` makes the API ping its own
+   health every 4 min, and `.github/workflows/keep-warm.yml` pings it every 5
+   min from outside so a stopped process can still be woken.
+9. `webhookMode` no longer requires `VERCEL`; a configured
+   `TELEGRAM_WEBHOOK_URL` is enough for any long-lived host.
+10. App bumped to `0.5.6+21` so the installed build carries the Render URL.
+
+**Status:** in-progress (web rebuild and APK release pending).

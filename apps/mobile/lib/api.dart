@@ -10,7 +10,7 @@ const apiBase = String.fromEnvironment(
   // A release build talks to production unless the build passes
   // --dart-define=API_URL=… ; the old localhost default made every installed
   // app look broken because it pointed at the phone itself.
-  defaultValue: 'https://syncourse-api.vercel.app',
+  defaultValue: 'https://syncourse-api-wqif.onrender.com',
 );
 
 class ApiException implements Exception {

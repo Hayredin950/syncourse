@@ -59,7 +59,7 @@ jobs:
     steps:
       - name: Repaint leaked Telegram media and text
         env:
-          API_URL: https://syncourse-api.vercel.app
+          API_URL: https://syncourse-api-wqif.onrender.com
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
           LIMIT: ${{ inputs.limit || '3' }}
           SINCE_DAYS: ${{ inputs.since_days || '30' }}

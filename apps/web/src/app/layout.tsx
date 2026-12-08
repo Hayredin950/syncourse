@@ -66,8 +66,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             Warming DNS + TLS here saves the first card a full round trip. */}
         <link rel="preconnect" href="https://res.cloudinary.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://res.cloudinary.com" />
-        <link rel="preconnect" href="https://syncourse-api.vercel.app" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://syncourse-api.vercel.app" />
+        {/* The API moved off Vercel's paused Hobby team to Render (see
+            apps/api/Dockerfile). The Vercel host stays in the CSP only as a
+            fallback while the old deployments are still reachable. */}
+        <link rel="preconnect" href="https://syncourse-api-wqif.onrender.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://syncourse-api-wqif.onrender.com" />
       </head>
       <body>
         <AuthProvider>

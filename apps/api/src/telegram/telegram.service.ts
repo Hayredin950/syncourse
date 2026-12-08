@@ -674,7 +674,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const mode = (process.env.TELEGRAM_MODE || '').trim().toLowerCase();
     if (mode === 'webhook') return true;
     if (mode === 'polling') return false;
-    return Boolean(process.env.VERCEL);
+    // Any host that can hold a socket open for the duration of a POST can take
+    // the webhook — that is Render and a VPS just as much as Vercel. Before
+    // this, only VERCEL turned the webhook on, so a container on Render fell
+    // back to long polling and collided with whatever webhook was registered.
+    return Boolean(process.env.TELEGRAM_WEBHOOK_URL || process.env.VERCEL);
   }
 
   /** Public https URL Telegram should POST updates to. */

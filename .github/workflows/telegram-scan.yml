@@ -5,15 +5,17 @@ name: telegram-scan
 # used to have to be forwarded to the bot by hand before it appeared.
 #
 # The API now walks the group's message ids and imports the bot's own posts
-# itself. This workflow wakes it every five minutes — the shortest interval
-# GitHub allows — with one HTTP call. No files move through Actions.
+# itself. This workflow wakes it every ten minutes with one HTTP call. No files
+# move through Actions. (It ran every five minutes until the Vercel Hobby team
+# reached 75% of its Fluid Active CPU allowance; ten minutes halves that cost
+# while keeping new bot posts visible quickly.)
 #
 # Required repository secret: TELEGRAM_SCAN_SECRET (same value as the Vercel
 # environment variable of that name).
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -30,7 +32,7 @@ jobs:
     steps:
       - name: Import the bot's own group posts
         env:
-          API_URL: https://syncourse-api.vercel.app
+          API_URL: https://syncourse-api-wqif.onrender.com
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
         run: |
           set -euo pipefail

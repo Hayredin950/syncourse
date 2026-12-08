@@ -113,5 +113,42 @@ async function bootstrap() {
   await app.listen(port);
   // eslint-disable-next-line no-console
   console.log(`Syncourse API listening on http://localhost:${port}/api`);
+  startKeepWarm();
 }
+
+/**
+ * Free hosts spin a service down after a short idle window (Render: 15 minutes,
+ * then about a minute to wake). A sleeping API cannot receive a Telegram
+ * webhook and makes the first reader wait, so when KEEP_WARM_URL is set the
+ * process pings its own public URL every four minutes. That request arrives as
+ * inbound traffic, which is what resets the idle timer.
+ *
+ * Deliberately tiny: one GET returning a few hundred bytes, ~360 a day, far
+ * below any "service-initiated traffic" threshold. The timers are unref'd so a
+ * CLI that imports the app still exits. Set KEEP_WARM_URL only on hosts that
+ * sleep; do not set it on Vercel, where an interval would never fire.
+ */
+function startKeepWarm(): void {
+  const url = (process.env.KEEP_WARM_URL || '').trim();
+  if (!url) return;
+
+  const ping = () => {
+    fetch(url, { method: 'GET', signal: AbortSignal.timeout(20_000) })
+      .then((res) => {
+        if (!res.ok) {
+          // eslint-disable-next-line no-console
+          console.warn(`keep-warm ping returned ${res.status}`);
+        }
+      })
+      .catch((err: unknown) => {
+        // eslint-disable-next-line no-console
+        console.warn(`keep-warm ping failed: ${(err as Error).message}`);
+      });
+  };
+
+  // Let the container finish booting before the first ping.
+  setTimeout(ping, 60_000).unref();
+  setInterval(ping, 4 * 60 * 1000).unref();
+}
+
 bootstrap();
