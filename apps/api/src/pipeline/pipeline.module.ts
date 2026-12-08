@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PipelineService } from './pipeline.service';
+import { PipelineWatchdogService } from './pipeline-watchdog.service';
 
 /**
  * A tiny module with no controllers: it exists so any ingest path can inject
@@ -7,7 +8,7 @@ import { PipelineService } from './pipeline.service';
  * would create a cycle (telegram-ingest → telegram → pipeline).
  */
 @Module({
-  providers: [PipelineService],
+  providers: [PipelineService, PipelineWatchdogService],
   exports: [PipelineService],
 })
 export class PipelineModule {}

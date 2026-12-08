@@ -39,18 +39,6 @@ jobs:
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
         run: |
           set -uo pipefail
-          # 02:00-04:00 EAT is the API's nightly quiet window. Skipping here
-          # also leaves `large_pending` empty, so the watchdog below does not
-          # wake the large worker either.
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            hour=$(TZ=Africa/Addis_Ababa date +%H)
-            case "$hour" in
-              02|03)
-                echo "quiet window (02:00-04:00 EAT); skipping this run"
-                exit 0
-                ;;
-            esac
-          fi
           # One call vaults a batch and scans two files. Four passes keep a
           # course's worth of small ZIPs moving without turning this into a
           # long-running job. A failed pass is reported but must not hide the
@@ -59,11 +47,21 @@ jobs:
           user=0
           ok=1
           for pass in 1 2 3 4; do
-            if ! body=$(curl -sS --max-time 90 -X POST "$API_URL/api/telegram/guard/scan/cron" \
-              -H 'content-type: application/json' \
-              -H "x-scan-secret: $SCAN_SECRET" \
-              -d '{"limit":2,"clean":true}'); then
-              echo "pass $pass: request failed"
+            body=""
+            # Render can be cold or briefly unavailable; retry the same pass
+            # instead of dropping the whole batch.
+            for attempt in 1 2 3; do
+              if body=$(curl -sS --max-time 90 -X POST "$API_URL/api/telegram/guard/scan/cron" \
+                -H 'content-type: application/json' \
+                -H "x-scan-secret: $SCAN_SECRET" \
+                -d '{"limit":2,"clean":true}'); then
+                break
+              fi
+              echo "pass $pass attempt $attempt: request failed"
+              sleep 5
+            done
+            if [ -z "$body" ]; then
+              echo "pass $pass: no response"
               ok=0
               continue
             fi

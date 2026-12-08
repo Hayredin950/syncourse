@@ -21,6 +21,8 @@ export class PipelineService {
   private lastKick = 0;
   /** Per shard: a bot dispatch must not suppress a user-shard one. */
   private lastLarge: Record<'bot' | 'user', number> = { bot: 0, user: 0 };
+  /** Debounce index dispatches the same way. */
+  private lastIndex = 0;
   /** Warn once per instance, not on every upload, so the logs stay useful. */
   private warnedNoToken = false;
 
@@ -93,7 +95,7 @@ export class PipelineService {
     const repo = (process.env.GITHUB_REPO ?? 'Hayredin950/syncourse').trim();
     // A run already holds (or is waiting for) the single MTProto slot. Queueing
     // another one would only pin a session and delay the one that is working.
-    void this.hasActiveLargeRun(token, repo)
+    void this.hasActiveRun(token, repo, 'content-guard-large.yml')
       .then((active) => {
         if (active) {
           this.logger.log(`large-guard dispatch (${reason}) skipped: a run is already active`);
@@ -145,10 +147,65 @@ export class PipelineService {
     return true;
   }
 
-  /** True when any run of the large worker is queued or running. */
-  private async hasActiveLargeRun(token: string, repo: string): Promise<boolean> {
+  /**
+   * Ask GitHub Actions to run `index-large`, which extracts the searchable text
+   * from archives the Bot API cannot download.
+   *
+   * The guard builds the user-facing "What's inside" manifest while it has the
+   * ZIP open; this worker fills `ContentChunk` for search. It is dispatched
+   * only after the guard marks a file clean, so it never indexes an archive
+   * that is about to be replaced.
+   */
+  dispatchIndexLarge(reason = 'watchdog'): boolean {
+    const token = (process.env.GITHUB_DISPATCH_TOKEN ?? '').trim();
+    if (!token) return false;
+    const now = Date.now();
+    if (now - this.lastIndex < 5 * 60_000) return true;
+    this.lastIndex = now;
+    const repo = (process.env.GITHUB_REPO ?? 'Hayredin950/syncourse').trim();
+    void this.hasActiveRun(token, repo, 'index-large.yml')
+      .then((active) => {
+        if (active) {
+          this.logger.log(`index dispatch (${reason}) skipped: a run is already active`);
+          return undefined;
+        }
+        return fetch(
+          `https://api.github.com/repos/${repo}/actions/workflows/index-large.yml/dispatches`,
+          {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${token}`,
+              accept: 'application/vnd.github+json',
+              'content-type': 'application/json',
+              'user-agent': 'syncourse-api',
+            },
+            body: JSON.stringify({
+              ref: process.env.GITHUB_DISPATCH_REF ?? 'main',
+              inputs: { limit: '20' },
+            }),
+          },
+        )
+          .then((res) => {
+            if (res.ok || res.status === 204) {
+              this.logger.log(`index dispatch (${reason}) accepted`);
+            } else {
+              this.logger.warn(`index dispatch (${reason}) returned ${res.status}`);
+            }
+          })
+          .catch((err) =>
+            this.logger.warn(`index dispatch (${reason}) failed: ${(err as Error).message}`),
+          );
+      })
+      .catch((err) =>
+        this.logger.warn(`index dispatch (${reason}) failed: ${(err as Error).message}`),
+      );
+    return true;
+  }
+
+  /** True when a run of `workflow` is queued or running. */
+  private async hasActiveRun(token: string, repo: string, workflow: string): Promise<boolean> {
     const res = await fetch(
-      `https://api.github.com/repos/${repo}/actions/workflows/content-guard-large.yml/runs?per_page=10`,
+      `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/runs?per_page=10`,
       {
         headers: {
           authorization: `Bearer ${token}`,

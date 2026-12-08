@@ -19,6 +19,11 @@ name: index-large-files
 # Never add TELEGRAM_API_ID/HASH to Vercel: only this job needs them.
 
 on:
+  # Backstop only. GitHub's scheduler is best-effort (it ran the half-hourly
+  # guard only a few times a day), so the API watchdog is the primary trigger.
+  # This schedule still catches a backlog if the API is down for a long time.
+  schedule:
+    - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:
       limit:
@@ -99,12 +104,12 @@ jobs:
           # Optional dedicated account for files above the bot ceiling; the
           # worker refuses any id other than 8935285901.
           TELEGRAM_USER_SESSION: ${{ secrets.TELEGRAM_USER_SESSION }}
-          LIMIT: ${{ inputs.limit }}
-          COURSE: ${{ inputs.course }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          PROBE: ${{ inputs.probe }}
-          FORCE: ${{ inputs.force }}
-          USER_SESSION: ${{ inputs.user_session }}
+          LIMIT: ${{ inputs.limit || '10' }}
+          COURSE: ${{ inputs.course || '' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          PROBE: ${{ inputs.probe || false }}
+          FORCE: ${{ inputs.force || false }}
+          USER_SESSION: ${{ inputs.user_session || false }}
         run: |
           args=()
           if [ "$PROBE" = "true" ]; then

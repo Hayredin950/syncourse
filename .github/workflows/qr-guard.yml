@@ -69,18 +69,6 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
-          # 02:00-04:00 EAT is the API's nightly quiet window. The 6-hourly and
-          # weekly sweeps are idempotent, so the next run after 04:00 catches
-          # anything this one would have found.
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            hour=$(TZ=Africa/Addis_Ababa date +%H)
-            case "$hour" in
-              02|03)
-                echo "quiet window (02:00-04:00 EAT); skipping this run"
-                exit 0
-                ;;
-            esac
-          fi
           if [ -z "$SCAN_SECRET" ]; then
             echo "::error::Missing repository secret: TELEGRAM_SCAN_SECRET"
             exit 1

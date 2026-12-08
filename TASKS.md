@@ -2103,3 +2103,160 @@ it go".
   external cron now runs every five minutes at every hour.
 
 **Acceptance evidence.** pending.
+
+**T-052 evidence (2026-12-08, after `16e3b9f`).**
+- Cloudflare Pages deployment finished and the live same-origin proxy answers:
+  `GET https://syncourse.pages.dev/api/features` → 200 with
+  `x-syncourse-proxy: pages`, `x-syncourse-cache: miss` then `hit`;
+  `GET /api/home` → 200, miss 1.56 s then hit 0.60 s; `GET /api/courses/
+  deep-learning-specialization` → 200 through the proxy. Browser requests now
+  go to `https://syncourse.pages.dev/api/...` only — Playwright counted 8–9
+  API requests, all same-origin, none to Render.
+- Edge cache revalidation works: polling `/api/home` showed
+  `age 74 stale` then `age 16 hit`, i.e. the background refresh replaced the
+  copy instead of serving it forever.
+- Signed-in reads use a private per-token cache: with an `Authorization`
+  header the response is `cache-control: private, max-age=10` and `miss` then
+  `hit`, while a different token gets its own `miss`. A live invalid-token
+  request demonstrated the path; the real owner session could not be minted
+  because this machine could not reach Neon, so the viewer-data assertions were
+  covered by the local Worker harness instead.
+- Local Worker harness (`/tmp/opencode/dls/proxy-test.mjs`) proved: anon miss →
+  hit; stale copy served while upstream is down; cold miss returns 503 with
+  `retry-after`; a 404 stays a 404; cookie/non-JSON responses are never cached
+  and keep `Set-Cookie`; `/api/me/...` and `/download` bypass the cache; viewer
+  cache keys are SHA-256 hashes, never tokens.
+- Playwright on the live site: course page content at 4.08 s, back to home
+  4.2 s, `/browse` no error; a fresh mobile context with the service worker
+  blocked and the first **three** `/api/home` requests aborted still rendered
+  the catalogue with no error page. This machine's link to Cloudflare is very
+  slow (static HTML alone measured 1.9–11.3 s), so first-load totals are
+  dominated by static assets; the API portion of a warm navigation is
+  edge-cached.
+- The keep-warm workflow now runs every five minutes at every hour and the API
+  self-pings 24/7; `KEEP_WARM_QUIET_HOURS` is no longer read, so the Render env
+  value that caused the 03:00–05:00 sleep is inert.
+
+**Status:** done for the reliability/cold-start defect and the API navigation
+cost. Residual first-load cost is static-asset download on a slow link, not the
+API; a separate bundle-size pass is needed if that remains a problem.
+
+---
+
+## T-053 — Harden the system before handing the API to a penetration tester (owner request, 2026-12-08)
+
+**Request (quoted).** "my freind who is learning cyber wanted to test our app,
+api test, penetration test, and he needs our api end points, first i want to
+make our system in vernerable and unpenetrable then i want to give him so that
+he could test and find our loop hole and vernerable points."
+
+**Acceptance.**
+- A written security review of the API and web app: authentication,
+  authorization, input validation, rate limiting, CORS, headers, uploads,
+  webhooks, payments, file delivery, secrets and error handling.
+- Every finding is either fixed in the tree, or recorded as accepted risk with
+  a reason. No claim that any system is "impenetrable".
+- A handover document listing the endpoints, auth boundaries, test accounts and
+  rules of engagement, containing **no secrets**.
+- The tester works against a staging deployment or with explicit permission and
+  a scope, never unrestricted production payment/data testing.
+
+**Status:** in-progress.
+
+**Rules for this task.** No offensive tooling against production, no real
+payment attempts, no access to other readers' data, no denial-of-service
+against the free Render instance. Findings are reported privately to the owner.
+
+---
+
+## T-054 — Check the status of the newly uploaded "Modern Computer Vision" course (owner request, 2026-12-08)
+
+**Request (quoted).** "and also check the status of new uploaded course" with a
+screenshot of the Telegram post in the General group: "🧠 Modern Computer
+Vision™ PyTorch, Tensorflow2 Keras & OpenCV4", "⭐ 4.2 - 1170 votes", "Original
+Price: $74.99", "Taught By: Rajeev D. Ratan", posted December 8.
+
+**Acceptance.**
+- Say whether the course exists in the catalogue, and if so its slug, status,
+  price/currency, modules/lessons, files, Premium flag and channel post.
+- Say whether the Telegram post is live and whether the catalogue copy matches
+  it (title, instructor, rating, price, file count/size).
+- Report any mismatch as a concrete finding; do not invent data that the API or
+  database does not return.
+
+**Status:** done.
+
+**Evidence (2026-12-08 19:10 UTC, read-only).**
+- Live catalogue: `GET /api/courses/modern-computer-vision-pytorch-tensorflow2-keras-and-opencv4`
+  returns 200. It is Premium, published `16:13:23Z`, with 65 ZIP parts across
+  57 modules, 12,928.9 MB total, rating 4.2 / 1170, real price **189 ETB**
+  (big tier, founding phase; member prices 170 / 161 / 151 ETB), early access
+  until 2026-12-15.
+- Telegram: the course appears in the channel's `letter:M` digest
+  (`https://t.me/syncourse1/158`, "65 files · 12.6 GB"). There is **no
+  dedicated per-course channel post**: `ChannelPost` contains only `letter:M`
+  (message 158) for it. The screenshot is the source forwarded post in the
+  General group, not our channel post.
+- Database `TelegramCourseLink` for the course: 65 rows, **65 `indexStatus =
+  pending`**, **65 `scanStatus = pending`**, **19 vaulted**, **0 manifests**,
+  0 indexed. The last `TelegramActivity` row is `16:15:45Z`; at `19:10Z`
+  nothing had moved for ~2 h 55 min. Cleaning, indexing / "What's inside" and
+  46 of 65 vaults are **not finished; the pipeline is stalled**, not actively
+  running.
+- Cause: every part is 30–765 MB, above the Bot API's 19 MB ceiling, so the
+  API content guard skips them. The MTProto worker
+  (`content-guard-large.yml`) is the only path for them, and Render's
+  `GITHUB_DISPATCH_TOKEN` is empty, so ingest cannot dispatch it. The last
+  visible scheduled run of that workflow was `15:35Z`, before the `16:13`
+  upload. `index-large.yml` has no schedule at all, so manifests need an
+  explicit run.
+- Consequence: the course is already published, Premium and purchasable at
+  189 ETB, and the digest advertises 65 files / 12.6 GB, while 0/65 files have
+  been scanned or indexed and 46/65 are not vaulted. All 65 have a source
+  `fileId`, so bot delivery can still work from the source chat, but no
+  cleaning has happened.
+
+---
+
+## T-055 — Finish cleaning, indexing and vaulting the Modern Computer Vision pack (follow-up to T-054)
+
+**Request.** From the owner's status question: the new course is published but
+the pipeline is incomplete. Finish it before advertising it as clean.
+
+**Acceptance.**
+- `scanStatus` reaches `clean`/`cleaned` for all 65 parts (or each exception is
+  recorded with a reason), `reviewNeeded` is resolved.
+- `indexStatus` reaches `done` and `manifestJson` is present for every part, so
+  the course page can show a real "What's inside".
+- `vaultedAt`/`vaultFileId` are set for all 65 parts.
+- A dedicated channel post exists for the course (or the digest is confirmed as
+  the intended representation) and its claims match the DB.
+- Evidence: SQL counts before/after and a live page check.
+
+**Status:** in-progress (owner approved the run on 2026-12-08).
+
+**Work started (2026-12-08 19:29 UTC).**
+- Dispatched `content-guard-large.yml` for
+  `modern-computer-vision-pytorch-tensorflow2-keras-and-opencv4`
+  (run `48142559133`, `workflow_dispatch`, `limit=24`, `clean=true`,
+  `shard=bot`). It was `in_progress` when this entry was written.
+- Dispatched `index-large.yml` for the same course (run `48142616085`);
+  it is queued behind the shared `telegram-mtproto` slot.
+- Added `PipelineWatchdogService`: the API (kept awake 24/7) checks the
+  database every ten minutes and dispatches the large guard for
+  `pending`/`too-large`/`failed`/stale-`processing` archives, the user shard
+  above 1900 MB, and `index-large` for cleaned archives whose search index is
+  pending. This does not depend on GitHub's scheduler, which was running the
+  half-hourly guard only a few times a day.
+- Added `PipelineService.dispatchIndexLarge()` and a generic active-run check.
+- Added a six-hourly `schedule` to `index-large.yml` as a backstop and made its
+  inputs safe for `schedule` events (GitHub leaves `inputs.*` empty there).
+- Removed the now-inert 02:00–04:00 EAT quiet-window skips from
+  `content-guard`, `content-guard-large`, `qr-guard`, `channel-sync` and
+  `telegram-scan`; the API no longer sleeps.
+- Added retries to the `content-guard` API calls so a cold Render start does
+  not drop a whole batch.
+- `npm run test:pipeline-watchdog -w apps/api`: 5/5 pass; API typecheck and
+  production build pass.
+- Next: set `GITHUB_DISPATCH_TOKEN` on Render so the watchdog can dispatch,
+  then verify the run settles all 65 parts.
