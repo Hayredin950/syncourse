@@ -28,16 +28,20 @@ function build(file: string): ArchiveManifest {
   let totalBytes = 0;
   for (const entry of zip.getEntries()) {
     if (entry.isDirectory) continue;
+    // The workflow's split drops the course folder (`<course>/…` -> `…`), so
+    // the preview has to show the same paths the vault archive really has.
+    const rel = entry.entryName.split('/').slice(1).join('/');
+    if (!rel) continue;
     entryCount++;
     const size = entry.header.size ?? 0;
     totalBytes += size;
-    const label = manifestKindOf(entry.entryName);
+    const label = manifestKindOf(rel);
     const bucket = kinds.get(label) ?? { label, count: 0, bytes: 0 };
     bucket.count++;
     bucket.bytes += size;
     kinds.set(label, bucket);
     if (entries.length < MANIFEST_MAX_ENTRIES) {
-      entries.push(makeManifestEntry(entry.entryName, size));
+      entries.push(makeManifestEntry(rel, size));
     }
   }
   return {
