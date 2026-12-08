@@ -163,17 +163,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: npx tsx apps/api/prisma/tmp-dls-import.ts --step upload
 
-      - name: Summary
+      - name: Disk after
         if: always()
         run: |
-          if [ -f /tmp/dl/out/uploaded.json ]; then
-            python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-            import json
-            rows = json.load(open('/tmp/dl/out/uploaded.json'))
-            print('| # | Course | File | MB | Vault message | File id |')
-            print('|---|---|---|---:|---|---|')
-            for r in rows:
-                print(f"| {r['n']} | {r['title']} | {r['fileName']} | {r['sizeMb']} | {r['vaultMessageId']} | {'yes' if r['fileId'] else 'no'} |")
-            PY
-          fi
           df -h /
+          ls -lh /tmp/dl/out 2>/dev/null || true

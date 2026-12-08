@@ -20,11 +20,11 @@
  */
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertAutomationAccount } from './lib/automation-account';
 
-const CHANNEL = 'syncourse';
+const CHANNEL = '@syncourse';
 const SOURCE_IDS = [3017, 3018];
 const VAULT = -1005774572662;
 const TOPIC = 5; // "ai" shelf
@@ -86,7 +86,8 @@ async function download() {
   const me = (await client.getMe()) as { username?: string; id?: unknown };
   console.log('user session:', me.username, String(me.id));
 
-  const messages = await client.getMessages(CHANNEL, { ids: SOURCE_IDS });
+  const channel = await client.getInputEntity(CHANNEL);
+  const messages = await client.getMessages(channel, { ids: SOURCE_IDS });
   console.log('resolved', messages.length, 'messages');
   for (const [i, msg] of messages.entries()) {
     const doc = msg?.document as unknown as { size?: number; attributes?: unknown[] } | undefined;
@@ -128,6 +129,14 @@ async function upload() {
     .filter((f) => f.toLowerCase().endsWith('.zip'))
     .sort();
   if (files.length !== 5) throw new Error(`expected 5 ZIPs in ${OUT}, found ${files.length}`);
+
+  const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+  if (summaryFile) {
+    appendFileSync(
+      summaryFile,
+      '| # | Course | File | MB | Vault message | file_id |\n|---|---|---|---:|---|---|\n',
+    );
+  }
 
   const done: Array<Record<string, unknown>> = [];
   for (const [i, name] of files.entries()) {
@@ -191,6 +200,13 @@ async function upload() {
       fileId,
     });
     writeFileSync(join(OUT, 'uploaded.json'), JSON.stringify(done, null, 2));
+    const summary = process.env.GITHUB_STEP_SUMMARY;
+    if (summary) {
+      appendFileSync(
+        summary,
+        `| ${n} | ${String(done[done.length - 1].title)} | ${name} | ${mb(size)} | ${messageId} | ${fileId ? 'yes' : 'no'} |\n`,
+      );
+    }
   }
   console.log('UPLOADED_JSON ' + JSON.stringify(done));
   await client.disconnect();
@@ -205,7 +221,8 @@ async function main() {
   const u = await userClient();
   const me = (await u.getMe()) as { username?: string; id?: unknown };
   console.log('user ok:', me.username, String(me.id));
-  const messages = await u.getMessages(CHANNEL, { ids: SOURCE_IDS });
+  const channel = await u.getInputEntity(CHANNEL);
+  const messages = await u.getMessages(channel, { ids: SOURCE_IDS });
   for (const [i, msg] of messages.entries()) {
     const doc = msg?.document as unknown as { size?: number } | undefined;
     console.log(`  ${SOURCE_IDS[i]}:`, doc ? `${mb(Number(doc.size ?? 0))} MB` : 'no document');
