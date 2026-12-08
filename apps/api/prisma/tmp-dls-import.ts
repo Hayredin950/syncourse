@@ -298,6 +298,7 @@ function titleFrom(fileName: string): string {
 }
 
 async function mint() {
+  mkdirSync(OUT, { recursive: true });
   const ids = (process.argv[process.argv.indexOf('--ids') + 1] ?? '')
     .split(',')
     .map((v) => Number(v.trim()))
