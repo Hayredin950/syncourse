@@ -24,7 +24,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFile
 import { join } from 'node:path';
 import { assertAutomationAccount } from './lib/automation-account';
 
-const CHANNEL = '@syncourse';
+const CHANNEL_ID = -1004340808889; // t.me/c/4340808889
 const SOURCE_IDS = [3017, 3018];
 const VAULT = -1005774572662;
 const TOPIC = 5; // "ai" shelf
@@ -57,6 +57,18 @@ async function userClient(): Promise<TelegramClient> {
   return client;
 }
 
+/** The channel entity, from the numeric id or, failing that, the dialog list. */
+async function channelEntity(client: TelegramClient) {
+  try {
+    return await client.getInputEntity(CHANNEL_ID);
+  } catch {
+    const dialogs = await client.getDialogs({ limit: 300 });
+    const hit = dialogs.find((d) => String(d.entity?.id) === '4340808889');
+    if (!hit) throw new Error('channel 4340808889 is not in this account\'s dialogs');
+    return hit.inputEntity;
+  }
+}
+
 async function botClient(): Promise<TelegramClient> {
   if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN is not set');
   const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
@@ -86,7 +98,7 @@ async function download() {
   const me = (await client.getMe()) as { username?: string; id?: unknown };
   console.log('user session:', me.username, String(me.id));
 
-  const channel = await client.getInputEntity(CHANNEL);
+  const channel = await channelEntity(client);
   const messages = await client.getMessages(channel, { ids: SOURCE_IDS });
   console.log('resolved', messages.length, 'messages');
   for (const [i, msg] of messages.entries()) {
@@ -221,7 +233,7 @@ async function main() {
   const u = await userClient();
   const me = (await u.getMe()) as { username?: string; id?: unknown };
   console.log('user ok:', me.username, String(me.id));
-  const channel = await u.getInputEntity(CHANNEL);
+  const channel = await channelEntity(u);
   const messages = await u.getMessages(channel, { ids: SOURCE_IDS });
   for (const [i, msg] of messages.entries()) {
     const doc = msg?.document as unknown as { size?: number } | undefined;
