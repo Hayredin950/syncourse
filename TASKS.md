@@ -1854,3 +1854,45 @@ about twice as much).
 - `npm run test:keep-warm -w apps/api` → 5/5 pass.
 
 **Status:** done.
+
+---
+
+## T-048 — Publish Deep Learning Specialization with five ZIPs (owner request, 2026-12-08)
+
+**Request.** The owner forwarded the Deep Learning Specialization pack to
+Telegram (`t.me/c/4340808889/1/3017` and `.../3018`, about 1.82 GB + 1.98 GB)
+and asked to add it to the catalogue with the correct description, banner,
+instructor photo, publisher and organisation, then make it live. They also
+asked to split the pack into **five ZIPs, one per course**, instead of the two
+forwarded parts. They supplied candidate images in `/home/hayredin/Pictures`
+and said the archives are already clean, so no further cleaning is needed.
+
+**Acceptance.**
+- A public course `Deep Learning Specialization` exists with the real
+  description, publisher `DeepLearning.AI`, the three instructors, level
+  `Intermediate`, the AI/ML categories and the requested tags.
+- Banner and instructor photo are real assets (not an AI-generated portrait),
+  stored in the same place the catalogue uses for covers.
+- Five course ZIPs/modules: Neural Networks and Deep Learning; Improving Deep
+  Neural Networks; Structuring Machine Learning Projects; Convolutional Neural
+  Networks; Sequence Models.
+- Each ZIP is attached to the course and downloadable through the normal
+  Premium gate; locked readers see names/sizes but no file IDs or links.
+- The course is visible on the public catalogue and the web page renders.
+- No fake price, size, rating or discount; unknown values stay blank.
+
+**Progress (2026-12-08).**
+- The two local archives were inspected and split store-only as a rehearsal:
+  five ZIPs of 0.54-1.04 GiB, 194 MP4 entries, zero non-video entries, every
+  archive passes `testzip`/`unzip -t`. A local upload proved the bot can log
+  in over MTProto and resolve the vault, but the owner's upstream is too slow
+  to push ~4 GB, so the real run moves to a GitHub runner (the pattern the
+  cleaning worker already uses).
+- Temporary workflow `.github/workflows/dls-import.yml` +
+  `apps/api/prisma/tmp-dls-import.ts`: the automation account downloads source
+  messages 3017/3018, Python repacks five per-course ZIPs (no re-encode), the
+  bot uploads them to vault chat `-1005774572662` topic `5`, then forwards each
+  once through the Bot API to mint a reusable `file_id` and deletes the copy.
+  Both files are deleted after the one-off run.
+
+**Status:** in-progress (GitHub run pending; catalogue rows and images next).

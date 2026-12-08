@@ -1,0 +1,179 @@
+name: dls-import
+
+# ONE-OFF: split the Deep Learning Specialization pack into five per-course
+# ZIPs and vault them. Delete this workflow and
+# apps/api/prisma/tmp-dls-import.ts once the course is live.
+#
+# The two ~2 GB source archives are already in the public channel (messages
+# 3017/3018). A runner downloads them with the dedicated automation account
+# (the bot MTProto ceiling is ~2 GB per file), repacks five store-only ZIPs
+# (no video re-encode), and uploads them as the bot into the private vault.
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: 'probe = log in and show the source sizes; all = download, split, upload'
+        type: choice
+        options: [probe, all]
+        default: probe
+
+concurrency:
+  # Same slot as every other MTProto workflow: two runners on one auth key are
+  # rejected with AUTH_KEY_DUPLICATED.
+  group: telegram-mtproto
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the secrets are present
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_USER_SESSION: ${{ secrets.TELEGRAM_USER_SESSION }}
+        run: |
+          missing=0
+          for name in TELEGRAM_BOT_TOKEN TELEGRAM_API_ID TELEGRAM_API_HASH TELEGRAM_USER_SESSION; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Install
+        run: |
+          npm ci
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+
+      - name: Disk before
+        run: df -h /
+
+      - name: Probe the source messages
+        if: inputs.step == 'probe'
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_USER_SESSION: ${{ secrets.TELEGRAM_USER_SESSION }}
+        run: npx tsx apps/api/prisma/tmp-dls-import.ts --step probe
+
+      - name: Download the two source archives
+        if: inputs.step == 'all'
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_USER_SESSION: ${{ secrets.TELEGRAM_USER_SESSION }}
+        run: npx tsx apps/api/prisma/tmp-dls-import.ts --step download
+
+      - name: Split into five store-only course ZIPs
+        if: inputs.step == 'all'
+        run: |
+          python3 - <<'PY'
+          import zipfile, os, glob, collections
+          srcs = sorted(glob.glob('/tmp/dl/src/*.zip'))
+          if len(srcs) != 2:
+              raise SystemExit(f'expected 2 source archives, found {len(srcs)}')
+          outdir = '/tmp/dl/out'
+          os.makedirs(outdir, exist_ok=True)
+          clean = {
+              '1_Neural_Networks_and_Deep_Learning': '1_Neural_Networks_and_Deep_Learning',
+              '2_Improving_deep_neural_network': '2_Improving_Deep_Neural_Networks',
+              '3_Structuring_Machine_Learning_Projects': '3_Structuring_Machine_Learning_Projects',
+              '4_Convolutional_Neural_Network': '4_Convolutional_Neural_Networks',
+              '5_Sequence_Models': '5_Sequence_Models',
+          }
+          courses = collections.OrderedDict()
+          for f in srcs:
+              z = zipfile.ZipFile(f)
+              for i in z.infolist():
+                  p = i.filename.split('/')
+                  if len(p) < 2 or not p[1]:
+                      continue
+                  courses.setdefault(p[1], []).append((f, i))
+          print('course folders:', list(courses))
+          for course, entries in courses.items():
+              if course not in clean:
+                  raise SystemExit(f'unexpected course folder: {course}')
+              dest = os.path.join(outdir, clean[course] + '.zip')
+              by_src = collections.defaultdict(list)
+              for f, i in entries:
+                  by_src[f].append(i)
+              with zipfile.ZipFile(dest, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) as zo:
+                  for f, items in by_src.items():
+                      z = zipfile.ZipFile(f)
+                      for i in sorted(items, key=lambda x: x.filename):
+                          rel = '/'.join(i.filename.split('/')[1:])
+                          if not rel:
+                              continue
+                          if i.is_dir():
+                              zi = zipfile.ZipInfo(rel.rstrip('/') + '/')
+                              zi.date_time = i.date_time
+                              zi.external_attr = i.external_attr
+                              zi.compress_type = zipfile.ZIP_STORED
+                              zo.writestr(zi, b'')
+                              continue
+                          zi = zipfile.ZipInfo(rel)
+                          zi.date_time = i.date_time
+                          zi.external_attr = i.external_attr
+                          zi.file_size = i.file_size
+                          zi.compress_type = zipfile.ZIP_STORED
+                          with z.open(i) as r, zo.open(zi, 'w', force_zip64=True) as w:
+                              while True:
+                                  b = r.read(1 << 20)
+                                  if not b:
+                                      break
+                                  w.write(b)
+              print('wrote', dest, round(os.path.getsize(dest) / 2**30, 3), 'GiB')
+          # Every per-course ZIP must pass its own CRC check before it is sent.
+          for f in sorted(glob.glob(outdir + '/*.zip')):
+              z = zipfile.ZipFile(f)
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f'{f}: corrupt entry {bad}')
+              files = [i for i in z.infolist() if not i.is_dir()]
+              print(os.path.basename(f), len(files), 'files',
+                    round(sum(i.file_size for i in files) / 2**30, 3), 'GiB')
+          PY
+
+      - name: Free the source archives
+        if: inputs.step == 'all'
+        run: |
+          rm -rf /tmp/dl/src
+          df -h /
+
+      - name: Upload the five ZIPs to the vault
+        if: inputs.step == 'all'
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: npx tsx apps/api/prisma/tmp-dls-import.ts --step upload
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f /tmp/dl/out/uploaded.json ]; then
+            python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+            import json
+            rows = json.load(open('/tmp/dl/out/uploaded.json'))
+            print('| # | Course | File | MB | Vault message | File id |')
+            print('|---|---|---|---:|---|---|')
+            for r in rows:
+                print(f"| {r['n']} | {r['title']} | {r['fileName']} | {r['sizeMb']} | {r['vaultMessageId']} | {'yes' if r['fileId'] else 'no'} |")
+            PY
+          fi
+          df -h /
