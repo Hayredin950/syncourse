@@ -13,28 +13,26 @@ name: keep-warm
 #      an outside request can bring it back.
 #   3. The cron-job.org job 9032837 does the same wake every five minutes from
 #      outside GitHub, and emails after two consecutive failures — the alarm
-#      GitHub alone did not provide. It shares this quiet-window schedule.
+#      GitHub alone did not provide.
 #
-# The content crons (telegram-scan, channel-sync, content-guard,
-# content-guard-large, qr-guard) skip the same window; a single one of them
-# would wake the instance and erase the saving.
+# This used to skip a nightly 02:00-04:00 EAT window to preserve the free
+# plan's 750-hour month. The API then slept exactly when readers opened the
+# site, and a cold start outlasted the browser's retries, so the saving was
+# removed (2026-12-08). The instance now runs around the clock; if the hour
+# allowance becomes tight, upgrade the Render instance instead of putting the
+# service back to sleep.
 #
 # Scheduled workflows are best-effort and can run late during GitHub's busy
 # periods; the two layers cover each other's gaps. GitHub also disables a
 # schedule after 60 days without repository activity, so this file is touched
 # whenever the project ships.
 #
-# The cron is UTC and deliberately skips 23:00-00:59 UTC, which is
-# 02:00-03:59 in Africa/Addis_Ababa (UTC+3, no DST). That is the nightly quiet
-# window in apps/api/src/main.ts: all three pingers and every content cron have
-# to stop together or the service never gets to spin down and the 750-hour
-# meter gains nothing.
 # A manual dispatch still runs at any hour, which is what you want when
 # deliberately waking the service.
 
 on:
   schedule:
-    - cron: '*/5 1-22 * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions: {}

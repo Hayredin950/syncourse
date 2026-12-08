@@ -23,7 +23,7 @@ import {
   Star,
   Trash2,
 } from "lucide-react";
-import { del, get, patch, post, apiUrl } from "@/lib/api";
+import { del, get, patch, post, apiUrl, ApiError } from "@/lib/api";
 import type { CourseDetail, CourseSummary, ReviewRow, TelegramFile } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import { openAssistant } from "@/lib/assistantDock";
@@ -136,6 +136,10 @@ export function CourseDetailView({ slug }: { slug: string }) {
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [similar, setSimilar] = useState<CourseSummary[]>([]);
   const [error, setError] = useState(false);
+  /** A real 404 is different from a server that is waking. */
+  const [notFound, setNotFound] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [slow, setSlow] = useState(false);
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [liked, setLiked] = useState(false);
@@ -309,8 +313,16 @@ export function CourseDetailView({ slug }: { slug: string }) {
   };
 
   useEffect(() => {
+    let alive = true;
+    setError(false);
+    setNotFound(false);
+    setSlow(false);
+    const hint = setTimeout(() => {
+      if (alive) setSlow(true);
+    }, 6_000);
     get<CourseDetail>(`/courses/${slug}`)
       .then((d) => {
+        if (!alive) return;
         setCourse(d);
         rememberCourse(d);
         setOpenSection(d.sections[0]?.id ?? null);
@@ -332,12 +344,25 @@ export function CourseDetailView({ slug }: { slug: string }) {
           `/recommendations/similar/${encodeURIComponent(slug)}?limit=8`,
         )
           .then((r) => {
+            if (!alive) return;
             setSimilar(r.source === "related" ? r.courses.filter((c) => c.id !== d.id) : []);
           })
           .catch(() => {});
       })
-      .catch(() => setError(true));
-  }, [slug]);
+      .catch((err) => {
+        if (!alive) return;
+        if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
+          setNotFound(true);
+        } else {
+          setError(true);
+        }
+      })
+      .finally(() => clearTimeout(hint));
+    return () => {
+      alive = false;
+      clearTimeout(hint);
+    };
+  }, [slug, loadAttempt]);
 
   const flash = (msg: string) => {
     setToast(msg);
@@ -567,10 +592,28 @@ export function CourseDetailView({ slug }: { slug: string }) {
       <main className="page">
         <MobileHeader title="Course" />
         <div className="empty-state" style={{ padding: "48px 24px" }}>
-          <div className="empty-icon">🔎</div>
-          <h3 style={{ margin: "0 0 6px" }}>We can&apos;t find that course</h3>
-          <p>It may have been unpublished, or the link may be out of date.</p>
-          <Link href="/browse" className="btn" style={{ marginTop: 18 }}>Browse the catalogue</Link>
+          <div className="empty-icon">{notFound ? "🔎" : "📡"}</div>
+          <h3 style={{ margin: "0 0 6px" }}>
+            {notFound ? "We can't find that course" : "We couldn't load this course"}
+          </h3>
+          <p>
+            {notFound
+              ? "It may have been unpublished, or the link may be out of date."
+              : "The connection dropped on the way to our servers. The page will keep trying."}
+          </p>
+          {notFound ? (
+            <Link href="/browse" className="btn" style={{ marginTop: 18 }}>
+              Browse the catalogue
+            </Link>
+          ) : (
+            <button
+              className="btn primary"
+              style={{ marginTop: 18 }}
+              onClick={() => setLoadAttempt((n) => n + 1)}
+            >
+              Try again
+            </button>
+          )}
         </div>
       </main>
     );
@@ -581,6 +624,11 @@ export function CourseDetailView({ slug }: { slug: string }) {
       <main className="page">
         <MobileHeader title="Course" />
         <SkHero label="Loading the course" />
+        {slow && (
+          <p style={{ margin: "10px 2px 0", fontSize: 13, opacity: 0.75 }} role="status">
+            Waking the server. After a quiet spell the first visit can take up to a minute.
+          </p>
+        )}
       </main>
     );
   }

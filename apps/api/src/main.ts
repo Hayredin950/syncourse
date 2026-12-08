@@ -4,7 +4,6 @@ import { json, urlencoded } from 'express';
 import { randomUUID } from 'node:crypto';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
-import { hourInZone, inQuietWindow, parseQuietWindow } from './common/keep-warm';
 
 /**
  * Browser origins allowed to call this API.
@@ -124,13 +123,11 @@ async function bootstrap() {
  * process pings its own public URL every four minutes. That request arrives as
  * inbound traffic, which is what resets the idle timer.
  *
- * On Render's free plan, hours are metered by wall-clock time the instance is
- * running. Pinging 24/7 therefore consumes the whole 750-hour allowance in a
- * 31-day month (744 h) and leaves no room for deploy overlap. `KEEP_WARM_QUIET_HOURS`
- * (e.g. `3-5`) silences this timer for a low-traffic stretch in
- * `KEEP_WARM_TZ`, so the instance can spin down and the month keeps a real
- * buffer. The external pingers must use the same window — see
- * `.github/workflows/keep-warm.yml` and the cron-job.org job.
+ * This used to pause for a nightly `KEEP_WARM_QUIET_HOURS` window to save the
+ * free plan's 750-hour allowance. That saving cost readers the site: the API
+ * was asleep exactly when people opened it (03:00–05:00 EAT) and a cold start
+ * outlasted the browser's retries. Reliability wins; a paid instance (or an
+ * allowance increase) is the right answer if the hour meter becomes tight.
  *
  * Deliberately tiny: one GET returning a few hundred bytes, ~360 a day, far
  * below any "service-initiated traffic" threshold. The timers are unref'd so a
@@ -141,28 +138,10 @@ function startKeepWarm(): void {
   const url = (process.env.KEEP_WARM_URL || '').trim();
   if (!url) return;
 
-  const quiet = parseQuietWindow(process.env.KEEP_WARM_QUIET_HOURS);
-  const timeZone = (process.env.KEEP_WARM_TZ || 'Africa/Addis_Ababa').trim();
-  let quietEnabled = Boolean(quiet);
-  if (quiet) {
-    try {
-      // Fail at boot, loudly, rather than on every ping.
-      hourInZone(new Date(), timeZone);
-    } catch {
-      // eslint-disable-next-line no-console
-      console.warn(`keep-warm: unknown KEEP_WARM_TZ "${timeZone}" — quiet window disabled`);
-      quietEnabled = false;
-    }
-  }
   // eslint-disable-next-line no-console
-  console.log(
-    quiet && quietEnabled
-      ? `keep-warm every 4 min; quiet ${String(quiet.start).padStart(2, '0')}:00-${String(quiet.end).padStart(2, '0')}:00 ${timeZone}`
-      : 'keep-warm every 4 min; no quiet window',
-  );
+  console.log('keep-warm every 4 min; the API stays awake around the clock');
 
   const ping = () => {
-    if (quiet && quietEnabled && inQuietWindow(new Date(), quiet, timeZone)) return;
     fetch(url, { method: 'GET', signal: AbortSignal.timeout(20_000) })
       .then((res) => {
         if (!res.ok) {

@@ -50,6 +50,8 @@ export default function HomePage() {
   /** Last courses opened on this device; useful before sign-in too. */
   const [recent, setRecent] = useState<RecentCourse[]>([]);
   const [error, setError] = useState(false);
+  /** True when the first catalogue read is taking long enough to explain why. */
+  const [slow, setSlow] = useState(false);
   /** Bumped by "Try again" so the catalogue is fetched in place, without a
    *  full reload that would re-download the app just to retry one request. */
   const [homeAttempt, setHomeAttempt] = useState(0);
@@ -112,15 +114,23 @@ export default function HomePage() {
   useEffect(() => {
     let alive = true;
     setError(false);
+    setSlow(false);
+    // The API is kept warm, but a cold free instance can still take a minute.
+    // Say so instead of showing a skeleton that looks frozen.
+    const hint = setTimeout(() => {
+      if (alive) setSlow(true);
+    }, 5_000);
     get<HomeData>("/home")
       .then((data) => {
         if (alive) setHome(data);
       })
       .catch(() => {
         if (alive) setError(true);
-      });
+      })
+      .finally(() => clearTimeout(hint));
     return () => {
       alive = false;
+      clearTimeout(hint);
     };
   }, [homeAttempt]);
 
@@ -234,6 +244,9 @@ export default function HomePage() {
           <p style={{ margin: "0 auto", maxWidth: "44ch" }}>
             The connection dropped on the way to our servers. Your courses are still there.
           </p>
+          <p style={{ margin: "6px auto 0", maxWidth: "44ch", fontSize: 13, opacity: 0.7 }}>
+            The server may still be waking. This usually clears in under a minute.
+          </p>
           <button
             className="btn primary"
             style={{ marginTop: 12 }}
@@ -252,6 +265,11 @@ export default function HomePage() {
         <MobileHeader />
         <div role="status" aria-busy="true">
           <span className="sk-label">Loading the catalogue…</span>
+          {slow && (
+            <p style={{ margin: "6px 0 0", fontSize: 13, opacity: 0.75 }} role="status">
+              Waking the catalogue. After a quiet spell the first visit can take up to a minute.
+            </p>
+          )}
           <Sk className="sk-hero" style={{ minHeight: 440, borderRadius: 22, marginTop: 12 }} />
           {[0, 1].map((i) => (
             <div key={i} style={{ marginTop: 42 }}>

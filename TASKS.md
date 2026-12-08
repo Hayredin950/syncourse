@@ -2056,3 +2056,50 @@ asked to generate it themselves.
 
 **Status:** done (prompt). A replacement banner is not yet generated or
 published; reopening this task means producing and uploading the image.
+
+---
+
+## T-052 — Catalogue still needs a hard refresh; every navigation takes 5+ s (owner report, 2026-12-08)
+
+**Request (quoted).** "still the same the disctop work only on hard refresh and
+it wont work whatever times you refreshed it untill you hard represh it and the
+web on mobile it never shows it" … "i tried on other profile on my edge
+browser teh same result" … "it is too slow for the user to wait … every
+navigation cost at least 5sec with is unberable for the user and they may let
+it go".
+
+**Acceptance.**
+- A first visit and every repeat navigation render the catalogue on desktop
+  and mobile with **no** hard refresh; a fresh browser profile behaves the
+  same.
+- Repeat navigation must not wait seconds for the API: anonymous catalogue
+  reads are served from the Cloudflare edge, not a serialised Render queue.
+- A genuinely cold start shows a "waking" message and recovers by itself.
+- Payments still never retried; locked readers still receive no file ids.
+
+**Cause.** Two independent problems:
+1. `apps/web` called the free Render origin directly from the browser. The
+   free instance sleeps after 15 minutes and, worse, its own keep-warm timer
+   honoured `KEEP_WARM_QUIET_HOURS=3-5` (03:00–05:00 EAT), which is exactly
+   when the owner tested. A cold start can exceed the 25 s retry budget, so the
+   page fell through to the error state until a hard reload (a phone has none).
+2. Even warm, Render's single free CPU serialises the home page's ten API
+   calls: measured `/api/home` 0.5–4.3 s TTFB, course detail 2.1–3.2 s, and
+   Playwright showed first course card at 9.8 s / course content at 8.6 s.
+
+**Changes.**
+- `functions/api/[[path]].js` + `apps/web/public/_routes.json`: same-origin
+  `/api/*` Pages Function that proxies Render and edge-caches anonymous JSON
+  reads (60 s fresh, stale-while-revalidate, in-isolate coalescing, stale copy
+  on upstream failure, no cache for `Authorization` or `/pdf`). This removes
+  the cross-origin preflight and makes repeat navigation milliseconds.
+- `apps/web/src/lib/api.ts`: use the same-origin `/api` on `*.pages.dev`; send
+  `Content-Type` only when a body exists; retry reads up to 8 attempts (~1
+  minute) with feature-detected `AbortSignal`; never retry writes; storage
+  access is exception-safe.
+- `apps/web/src/app/page.tsx` and the course page: a "waking" hint after a few
+  seconds; a network failure offers an in-place retry instead of a hard reload.
+- `apps/api/src/main.ts`: keep-warm runs 24/7 (quiet window removed); the
+  external cron now runs every five minutes at every hour.
+
+**Acceptance evidence.** pending.

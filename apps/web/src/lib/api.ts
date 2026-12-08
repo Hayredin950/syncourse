@@ -1,20 +1,40 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/+$/, "");
 
 /**
  * A free Render service sleeps when idle and spends up to a minute booting.
  * During that window its proxy answers 502/503 or the socket drops, so a
  * single `fetch` turned one cold start into a dead page until the reader did a
  * hard reload — on a phone there is no hard reload at all. Reads are
- * idempotent, so retry them briefly while the instance wakes. Writes are
- * deliberately not retried: a retried payment must never charge twice.
+ * idempotent, so retry them for about a minute while the instance wakes.
+ * Writes are deliberately not retried: a retried payment must never charge
+ * twice.
  */
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
-/** Six attempts, ~25 s of backoff in total, then the page shows its retry UI. */
-const RETRY_DELAYS_MS = [700, 1_500, 3_000, 6_000, 10_000];
+/** Eight attempts, ~50 s of backoff in total, then the page shows its retry UI. */
+const RETRY_DELAYS_MS = [700, 1_500, 3_000, 5_000, 8_000, 12_000, 18_000];
 /** One attempt never hangs forever; a booting instance answers/aborts sooner. */
 const READ_TIMEOUT_MS = 30_000;
 
+/**
+ * Absolute URL of the API, for links the browser follows itself (OAuth,
+ * certificate PDFs). Page data goes through `apiBase` instead.
+ */
 export function apiUrl(): string {
+  return API_URL;
+}
+
+/**
+ * Where page data is fetched from.
+ *
+ * `syncourse.pages.dev` also serves `functions/api/[[path]].js`, a same-origin
+ * proxy with an edge cache. Using it removes the CORS preflight, lets a nearby
+ * Cloudflare colo answer repeat reads, and keeps the reader on one origin.
+ * Every other host (local dev, Vercel) still talks to the Render URL directly.
+ */
+function apiBase(): string {
+  if (typeof window !== "undefined" && /(^|\.)pages\.dev$/i.test(window.location.hostname)) {
+    return "";
+  }
   return API_URL;
 }
 
@@ -22,6 +42,28 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function retryDelay(attempt: number): number {
   return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)] + Math.random() * 250;
+}
+
+/**
+ * Cap one read attempt without breaking the caller's own abort. Older mobile
+ * browsers lack `AbortSignal.timeout`/`AbortSignal.any`, and calling them there
+ * threw before `fetch` ran — every request failed, on every refresh.
+ */
+function attemptSignal(
+  caller: AbortSignal | null | undefined,
+  timeoutMs: number,
+): AbortSignal | undefined {
+  const Timeout = AbortSignal as typeof AbortSignal & {
+    timeout?: (ms: number) => AbortSignal;
+    any?: (signals: AbortSignal[]) => AbortSignal;
+  };
+  const timeout = Timeout.timeout ? Timeout.timeout(timeoutMs) : undefined;
+  if (!caller) return timeout;
+  if (!timeout) return caller;
+  // Both abort sources must be honoured. A browser with `timeout` but no `any`
+  // is rare; falling back to the caller's signal is still correct, it just has
+  // no per-attempt cap.
+  return Timeout.any ? Timeout.any([caller, timeout]) : caller;
 }
 
 export class ApiError extends Error {
@@ -34,38 +76,46 @@ export class ApiError extends Error {
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("syncourse_token");
+  try {
+    return window.localStorage.getItem("syncourse_token");
+  } catch {
+    // Storage can be blocked (private modes, embedded browsers). That must not
+    // take every read down with it: the pages still work signed out.
+    return null;
+  }
 }
 
 export function setToken(token: string | null) {
   if (typeof window === "undefined") return;
-  if (token) localStorage.setItem("syncourse_token", token);
-  else localStorage.removeItem("syncourse_token");
+  try {
+    if (token) window.localStorage.setItem("syncourse_token", token);
+    else window.localStorage.removeItem("syncourse_token");
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string>),
-  };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-
   const method = (options.method ?? "GET").toUpperCase();
   const retryable = method === "GET" || method === "HEAD";
+
+  const headers = new Headers(options.headers);
+  // Only a body needs a JSON content type. Sending it on a GET makes the
+  // request non-simple, adding a CORS preflight round trip to every read — the
+  // last thing a cold Render instance needs.
+  if (options.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const base = apiBase();
 
   let res: Response | null = null;
   let lastError: unknown = null;
   for (let attempt = 0; ; attempt += 1) {
-    const timeout = retryable ? AbortSignal.timeout(READ_TIMEOUT_MS) : null;
-    // Keep the caller's own abort working (auth, uploads) while also capping a
-    // single read so a socket that never answers cannot wedge the page.
-    const signal =
-      timeout && options.signal
-        ? AbortSignal.any([options.signal, timeout])
-        : (options.signal ?? timeout ?? undefined);
+    const signal = retryable ? attemptSignal(options.signal, READ_TIMEOUT_MS) : options.signal;
     try {
-      res = await fetch(`${API_URL}/api${path}`, { ...options, method, headers, signal });
+      res = await fetch(`${base}/api${path}`, { ...options, method, headers, signal });
       if (!retryable || !RETRYABLE_STATUS.has(res.status) || attempt >= RETRY_DELAYS_MS.length) {
         break;
       }
