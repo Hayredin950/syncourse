@@ -27,10 +27,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<Response>();
 
+    // Body-parser and similar middleware throw plain errors with a `status`
+    // (413 for an oversized body, 400 for malformed JSON). Treating those as
+    // 500 hid the real reason from the caller and made a correct rejection look
+    // like a server fault. Only 4xx values are trusted; anything else stays a
+    // generic 500 so internal details never leak.
+    const rawStatus = exception instanceof HttpException
+      ? exception.getStatus()
+      : (exception as { status?: unknown; statusCode?: unknown })?.status ??
+        (exception as { statusCode?: unknown })?.statusCode;
     const status =
-      exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+      typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus < 500
+        ? rawStatus
+        : exception instanceof HttpException
+          ? exception.getStatus()
+          : HttpStatus.INTERNAL_SERVER_ERROR;
     const requestId =
       (res.getHeader('x-request-id') as string | undefined) ||
       (req.headers['x-request-id'] as string | undefined) ||
@@ -44,6 +55,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
         typeof response === 'string'
           ? { message: response }
           : { ...(response as Record<string, unknown>) };
+    } else if (status === HttpStatus.PAYLOAD_TOO_LARGE) {
+      body = { message: 'Request body too large' };
+    } else if (status === HttpStatus.BAD_REQUEST) {
+      body = { message: 'Malformed request body' };
     } else {
       body = { message: 'Internal server error' };
     }

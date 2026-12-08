@@ -63,6 +63,7 @@ jobs:
           npm run test:catalog -w apps/api
           npm run test:pipeline-watchdog -w apps/api
           npm run test:secure-compare -w apps/api
+          npm run test:errors -w apps/api
           npm run test:qr -w apps/api
           npm run test:payment-alert -w apps/api
 
