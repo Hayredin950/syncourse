@@ -5,7 +5,7 @@ an attacker can reach — the web app, the API, Telegram, and the admin console 
 and states plainly which controls are automatic and which are a one-time
 setting in Telegram's UI.
 
-Canonical site: `https://syncourse.pages.dev` · API: `https://syncourse-api.vercel.app/api`
+Canonical site: `https://syncourse.pages.dev` · API: `https://syncourse-api-wqif.onrender.com/api`
 Bot: `@syncourse_bot` · Public channel: `https://t.me/syncourse1` · Group: `https://t.me/syncourse_chat`
 
 ---

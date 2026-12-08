@@ -17,7 +17,7 @@ Telegram ingestion, better search and recommendations to Syncourse — under a
 |---|---|
 | Hosting budget | $0. Existing free tiers only. |
 | Local AI | Not possible. Intel i3-7100U, 2C/4T, 11 GB RAM, Intel HD 620, no GPU. |
-| Production API | Vercel serverless (`syncourse-api.vercel.app`), Telegram webhook mode. |
+| Production API | Render free Docker service (`syncourse-api-wqif.onrender.com`), Telegram webhook mode, kept warm by a 4-minute self-ping plus `.github/workflows/keep-warm.yml`. |
 | Database | Neon Postgres 18.7, 12 MB used, free tier. |
 | Repository | Public → GitHub Actions minutes are free and unlimited. |
 | Telegram source | Private **supergroup** `syncourse` (3 members, forum topics). No public web preview (`t.me/s/syncourse` → 302). Bot already has message access. |

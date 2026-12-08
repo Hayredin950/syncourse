@@ -28,7 +28,7 @@ export class PipelineService {
     return (
       process.env.API_PUBLIC_URL ||
       process.env.NEXT_PUBLIC_API_URL ||
-      'https://syncourse-api.vercel.app'
+      'https://syncourse-api-wqif.onrender.com'
     ).replace(/\/$/, '');
   }
 

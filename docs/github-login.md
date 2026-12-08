@@ -28,16 +28,15 @@ identity that removes a password without adding a support burden.
    `https://github.com/settings/developers` → **New OAuth App**.
    - Homepage URL: `https://syncourse.pages.dev`
    - Authorization callback URL:
-     `https://syncourse-api.vercel.app/api/auth/github/callback`
+     `https://syncourse-api-wqif.onrender.com/api/auth/github/callback`
 2. Copy the client id and generate a client secret.
-3. Set these on the API project (Vercel → `syncourse-api` → Settings →
-   Environment Variables, Production and Preview):
+3. Set these on the API project (the API host (Render → `syncourse-api` → Environment)):
 
    | Variable | Value |
    | --- | --- |
    | `GITHUB_CLIENT_ID` | the app's client id |
    | `GITHUB_CLIENT_SECRET` | the generated secret |
-   | `GITHUB_REDIRECT_URI` | `https://syncourse-api.vercel.app/api/auth/github/callback` |
+   | `GITHUB_REDIRECT_URI` | `https://syncourse-api-wqif.onrender.com/api/auth/github/callback` |
 
 4. Redeploy the API. `GET /api/auth/providers` should now return
    `{"google":true,"github":true}` and the button appears on `/auth`.

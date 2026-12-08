@@ -1251,7 +1251,70 @@ Vercel.
    `TELEGRAM_WEBHOOK_URL` is enough for any long-lived host.
 10. App bumped to `0.5.6+21` so the installed build carries the Render URL.
 
-**Status:** in-progress (web rebuild and APK release pending).
+**Verified end to end (2026-12-08).**
+- Render: `syncourse-api` (`srv-dcbo6qetlv9c7383f4n0`), free Docker plan,
+  Frankfurt, deploy `dep-dcboe93tqb8s73fldjqg` live at `cb42a1b`. Auto-deploy
+  on push is enabled.
+- `GET /api/health` → 200 in ~0.4 s, `{"status":"ok","database":"ok"}`;
+  `uptime` passed 1008 s without a reset, i.e. the instance never hit Render's
+  15-minute idle spin-down with the keep-warm timer running.
+- `GET /api/courses?limit=2` → `total: 120`; `GET /api/payments/plans` → ETB
+  prices (`priceEtb: 199` for 1 month).
+- Telegram: `getWebhookInfo` → `https://syncourse-api-wqif.onrender.com/api/telegram/webhook`,
+  0 pending updates, no error. The five cron workflows now call the same host,
+  and `.github/workflows/keep-warm.yml` pings `/api/health` every 5 minutes.
+- Web: Cloudflare Pages rebuilt from the push on its own (no token needed).
+  Live `https://syncourse.pages.dev` embeds only the Render API host, its CSP
+  header allows it, a real course page returns 200 with the right title, and
+  the API answers the Pages origin with
+  `access-control-allow-origin: https://syncourse.pages.dev`.
+- App: `app-latest` is `0.5.6` build `21`, sha256
+  `9745b46b9ee8f3c16a3309109c2e585f0ac2be43610caf14f7de77a382d12ca4`.
+  Installed over `0.5.5` on `R58W703D4GA` (`versionName=0.5.6`,
+  `versionCode=21`), launched, and a course detail page rendered modules, file
+  sizes, instructor, rating and "More like this" from the API. The APK's
+  `libapp.so` contains the Render host once and the Vercel host zero times.
+- Vercel kept intact: no project, domain, deployment or secret was deleted.
+  The only change is `TELEGRAM_MODE=polling` in the production env, so a
+  Vercel deployment that wakes after the pause cannot take the webhook from
+  Render; revert it to `webhook` if the API ever moves back.
+- `apps/web/vercel.json` still names only the Vercel API in its CSP. That is
+  the paused mirror, not the canonical site; leave it or update it if the
+  mirror is revived.
+
+**Status:** done. Owner actions that cannot be done from here, tracked as
+T-038.
+
+---
+
+## T-038 — Owner-only steps after the Render cutover
+
+**1. GitHub sign-in.** The OAuth app accepts one callback URL. Replace
+`https://syncourse-api.vercel.app/api/auth/github/callback` with
+`https://syncourse-api-wqif.onrender.com/api/auth/github/callback` at
+github.com/settings/developers → Syncourse → Authorization callback URL.
+`GITHUB_REDIRECT_URI` is already set to that value on Render.
+
+**2. Google sign-in.** Google Cloud Console → APIs & Services → Credentials →
+the OAuth web client → add
+`https://syncourse-api-wqif.onrender.com/api/auth/google/callback` as an
+authorised redirect URI. Google allows several, so the Vercel one can stay.
+`GOOGLE_REDIRECT_URI` is already set to the Render value.
+The app's native flow (`GOOGLE_MOBILE_REDIRECT_URI=syncourse://auth`) does not
+depend on the API host and needs no change.
+
+**3. Tikur Pay webhook.** In the Tikur merchant dashboard set the callback to
+`https://syncourse-api-wqif.onrender.com/api/payments/tikur/webhook`. Without
+it, a manual transfer is only confirmed when the reader returns to the app
+(the signature-verified POST never arrives).
+
+**4. Rotate the Render API key** pasted in chat: Render → Account Settings →
+API Keys → revoke, create a new one. It was never committed.
+
+**5. Watch the free-tier meters** at dashboard.render.com/billing#included-usage
+for the first week: 750 instance hours, 5 GB outbound, 500 build minutes.
+
+**Status:** todo (owner).
 
 ### T-036 · Render free-tier accounting (verified 2026-12-08)
 
@@ -1352,4 +1415,67 @@ should be revoked/rotated once the migration is verified.
    `TELEGRAM_WEBHOOK_URL` is enough for any long-lived host.
 10. App bumped to `0.5.6+21` so the installed build carries the Render URL.
 
-**Status:** in-progress (web rebuild and APK release pending).
+**Verified end to end (2026-12-08).**
+- Render: `syncourse-api` (`srv-dcbo6qetlv9c7383f4n0`), free Docker plan,
+  Frankfurt, deploy `dep-dcboe93tqb8s73fldjqg` live at `cb42a1b`. Auto-deploy
+  on push is enabled.
+- `GET /api/health` → 200 in ~0.4 s, `{"status":"ok","database":"ok"}`;
+  `uptime` passed 1008 s without a reset, i.e. the instance never hit Render's
+  15-minute idle spin-down with the keep-warm timer running.
+- `GET /api/courses?limit=2` → `total: 120`; `GET /api/payments/plans` → ETB
+  prices (`priceEtb: 199` for 1 month).
+- Telegram: `getWebhookInfo` → `https://syncourse-api-wqif.onrender.com/api/telegram/webhook`,
+  0 pending updates, no error. The five cron workflows now call the same host,
+  and `.github/workflows/keep-warm.yml` pings `/api/health` every 5 minutes.
+- Web: Cloudflare Pages rebuilt from the push on its own (no token needed).
+  Live `https://syncourse.pages.dev` embeds only the Render API host, its CSP
+  header allows it, a real course page returns 200 with the right title, and
+  the API answers the Pages origin with
+  `access-control-allow-origin: https://syncourse.pages.dev`.
+- App: `app-latest` is `0.5.6` build `21`, sha256
+  `9745b46b9ee8f3c16a3309109c2e585f0ac2be43610caf14f7de77a382d12ca4`.
+  Installed over `0.5.5` on `R58W703D4GA` (`versionName=0.5.6`,
+  `versionCode=21`), launched, and a course detail page rendered modules, file
+  sizes, instructor, rating and "More like this" from the API. The APK's
+  `libapp.so` contains the Render host once and the Vercel host zero times.
+- Vercel kept intact: no project, domain, deployment or secret was deleted.
+  The only change is `TELEGRAM_MODE=polling` in the production env, so a
+  Vercel deployment that wakes after the pause cannot take the webhook from
+  Render; revert it to `webhook` if the API ever moves back.
+- `apps/web/vercel.json` still names only the Vercel API in its CSP. That is
+  the paused mirror, not the canonical site; leave it or update it if the
+  mirror is revived.
+
+**Status:** done. Owner actions that cannot be done from here, tracked as
+T-038.
+
+---
+
+## T-038 — Owner-only steps after the Render cutover
+
+**1. GitHub sign-in.** The OAuth app accepts one callback URL. Replace
+`https://syncourse-api.vercel.app/api/auth/github/callback` with
+`https://syncourse-api-wqif.onrender.com/api/auth/github/callback` at
+github.com/settings/developers → Syncourse → Authorization callback URL.
+`GITHUB_REDIRECT_URI` is already set to that value on Render.
+
+**2. Google sign-in.** Google Cloud Console → APIs & Services → Credentials →
+the OAuth web client → add
+`https://syncourse-api-wqif.onrender.com/api/auth/google/callback` as an
+authorised redirect URI. Google allows several, so the Vercel one can stay.
+`GOOGLE_REDIRECT_URI` is already set to the Render value.
+The app's native flow (`GOOGLE_MOBILE_REDIRECT_URI=syncourse://auth`) does not
+depend on the API host and needs no change.
+
+**3. Tikur Pay webhook.** In the Tikur merchant dashboard set the callback to
+`https://syncourse-api-wqif.onrender.com/api/payments/tikur/webhook`. Without
+it, a manual transfer is only confirmed when the reader returns to the app
+(the signature-verified POST never arrives).
+
+**4. Rotate the Render API key** pasted in chat: Render → Account Settings →
+API Keys → revoke, create a new one. It was never committed.
+
+**5. Watch the free-tier meters** at dashboard.render.com/billing#included-usage
+for the first week: 750 instance hours, 5 GB outbound, 500 build minutes.
+
+**Status:** todo (owner).

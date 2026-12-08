@@ -69,16 +69,16 @@ GitHub → Settings → Developer settings → **OAuth Apps** → **New OAuth Ap
 | --- | --- |
 | Application name | Syncourse |
 | Homepage URL | `https://syncourse.pages.dev` |
-| Authorization callback URL | `https://syncourse-api.vercel.app/api/auth/github/callback` |
+| Authorization callback URL | `https://syncourse-api-wqif.onrender.com/api/auth/github/callback` |
 
 Register, copy the Client ID, then **Generate a new client secret**.
 
-Set these on the Vercel `syncourse-api` project (Production and Preview):
+Set these on the API host (Render → `syncourse-api` → Environment):
 
 ```
 GITHUB_CLIENT_ID=<client id>
 GITHUB_CLIENT_SECRET=<client secret>
-GITHUB_REDIRECT_URI=https://syncourse-api.vercel.app/api/auth/github/callback
+GITHUB_REDIRECT_URI=https://syncourse-api-wqif.onrender.com/api/auth/github/callback
 ```
 
 Redeploy the API. `GET /api/auth/providers` flips `github` to `true`, and the

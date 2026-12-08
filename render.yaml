@@ -1,21 +1,23 @@
 # Syncourse — Render Blueprint (infrastructure as code)
 #
-# NOTE: production now runs on Vercel — `apps/api` (NestJS, serverless) and
-# `apps/web` (Next.js). This blueprint is kept only as a fallback/self-host
-# path; the Telegram bot polls here but over a webhook on Vercel, and the web
-# app is no longer deployed to Cloudflare Pages.
+# Production runs here: the Vercel Hobby team is paused for exceeding its
+# rolling 30-day CPU window, so `apps/api` is deployed as a free Docker web
+# service (see apps/api/Dockerfile). `apps/web` is a static export on Cloudflare
+# Pages. The Vercel projects are left in place and can be reused once their
+# quota clears; the app's API base would then need pointing back.
 #
-# Deploys the NestJS API as a free web service. Secrets are injected via
-# Render's dashboard/API (marked sync: false below) — never committed.
+# Secrets are injected via Render's dashboard/API (marked sync: false below) —
+# never committed.
 
 services:
   - type: web
     name: syncourse-api
-    runtime: node
+    runtime: docker
     plan: free
-    region: oregon
-    buildCommand: npm ci && npm run build -w packages/design-tokens && npm run build -w packages/shared-types && npm run db:generate -w apps/api && npm run build -w apps/api
-    startCommand: node apps/api/dist/main.js
+    region: frankfurt
+    rootDir: apps/api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:

@@ -32,7 +32,7 @@ show a short "unavailable" note instead of a dead button. The manifest patches
 in step 3 are what grant the microphone on Android and add the Apple purpose
 strings.
 
-Release builds default to `https://syncourse-api.vercel.app`; pass
+Release builds default to `https://syncourse-api-wqif.onrender.com`; pass
 `--dart-define=API_URL=…` to point a build somewhere else.
 
 ## Build a release
