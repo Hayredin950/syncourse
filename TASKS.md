@@ -1657,16 +1657,20 @@ unreadable.
   `sender_chat.id` (the code's `@syncourse1` fallback can never match).
 
 **Still empty — owner-only; no copy exists on this machine.**
-- `TIKURPAY_API_KEY` → `/api/payments/tikur/config` reports `enabled: false`,
-  so online checkout cannot start. The manual bank rails still display.
-- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` → GitHub sign-in cannot start.
-- `GITHUB_DISPATCH_TOKEN` → the API cannot dispatch `channel-sync` immediately
-  after a Telegram post; the 10-minute scan still picks new posts up.
-- Confirm `TIKURPAY_WEBHOOK_SECRET` matches the gateway before enabling the
-  Tikur webhook (it was restored from the 2026-11-20 local env).
+- `TIKURPAY_API_KEY` → **fixed 2026-12-08**: set from the owner's key, see
+  T-043. `/api/payments/tikur/config` now reports `enabled: true`.
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` → still empty on Render, so
+  GitHub sign-in is still off (Google sign-in is on). See T-046.
+- `GITHUB_DISPATCH_TOKEN` → still empty; the API cannot dispatch
+  `channel-sync` immediately after a Telegram post, the 10-minute scan still
+  picks new posts up. Optional, see T-046.
+- `TIKURPAY_WEBHOOK_SECRET`: the gateway's 64-char value restored from
+  `apps/api/.env` shares its first 52 characters with the dashboard value
+  visible in the owner's screenshot (`0ee90394…3c07`), so it is the same
+  secret, not a stale one. Signed webhook verified in T-043.
 
-**Status:** blocked (owner must supply/copy the four values; everything
-recoverable has been restored and the deploy is live at `f61d32a`).
+**Status:** done for the cron/secret recovery. The remaining GitHub OAuth
+values are tracked separately as T-046 so this task does not hide them.
 
 ---
 
@@ -1686,7 +1690,31 @@ HMAC signing secret `0ee90394…3c07`.
   401.
 - The gateway account is reachable with the key (`GET /api/account`).
 
-**Status:** in-progress.
+**Evidence (2026-12-08).**
+- Render env `TIKURPAY_API_KEY` set to the 40-char `tp_live_…` key (value
+  never printed into the repo); a fresh deploy
+  `dep-dcbq2je8bjmc73a0gbpg` of `cebd5e0` went live at 06:19:31Z.
+- `GET https://syncourse-api-wqif.onrender.com/api/payments/tikur/config` →
+  `{"enabled":true,…}` with the three rails.
+- `GET https://tikurpays.et/api/account` (with the key) → 200,
+  `businessName: "Syncourse"`, `isSuspended: false`,
+  `webhookUrl: https://syncourse-api-wqif.onrender.com/api/payments/tikur/webhook`,
+  `webhookConfigured: true`, `hasWebhookSecret: true`,
+  `telegramAlertsEnabled: false`.
+- Signed synthetic `payment.completed` (HMAC-SHA256 hex over the raw body) →
+  HTTP 201 `{"received":true}`; the same body with the `sha256=` prefix → 201;
+  a forged signature → HTTP 401 `Invalid webhook signature`.
+- Render logs show the new boot line
+  `keep-warm every 4 min; quiet 03:00-05:00 Africa/Addis_Ababa` and the
+  expected `Tikur webhook for unknown session SMOKE-UNKNOWN-001` warning —
+  the live code handled the test, not a stale container.
+
+**Open discrepancy:** the gateway's merchant profile lists CBE
+`1000490528575`, while `TIKURPAY_CBE_ACCOUNT` (and therefore the fallback
+checkout panel) said `1000849201938`. Names matched; the account number did
+not. **Resolved 2026-12-08** in favour of the gateway value — see T-045.
+
+**Status:** done.
 
 ---
 
@@ -1709,4 +1737,75 @@ can never fail a settlement.
   settlement is not a duplicate replay.
 - A real message reaches the owner's Telegram.
 
-**Status:** in-progress.
+**Evidence (2026-12-08).**
+- `apps/api/src/payments/payment-alert.ts` + `.test.ts` (4 tests) and
+  `payment-alert-delivery.test.ts` (2 tests): the delivery test stubs `fetch`
+  and asserts the exact URL (`/bottest-token/sendMessage`), both admin chat
+  ids, `parse_mode: HTML`, `disable_web_page_preview: true`, and that a
+  missing token/owner list sends nothing. `npm run test:payment-alert -w
+  apps/api` → 6/6 pass; `tsc --noEmit` → exit 0.
+- Live in `cebd5e0`. A real message built by the same formatter (prefixed
+  `🧪 Test alert — no money moved`) was delivered to chat `2078574296`:
+  Telegram returned `ok: true`, `message_id: 5455`, showing the plan, amount,
+  rail, escaped payer name, reference and payment number.
+- Both settlement hooks (`settleTikur`, `settleCourseTikur`) call the sender
+  only after a first-time claim and only when activation succeeded, so a
+  replayed webhook stays silent. Delivery is fire-and-forget.
+- Tikur's own dashboard Telegram Alerts stays **off** so the owner does not
+  receive duplicate notifications.
+
+**Status:** done. The first real customer payment is the final field check;
+the message shape and delivery are already proven above.
+
+---
+
+## T-045 — CBE receiving account disagrees with the gateway (found 2026-12-08)
+
+**Request.** The owner supplied the live Tikur key; the gateway's merchant
+profile is the authority for where transfers are verified.
+
+**Finding.** `GET https://tikurpays.et/api/account` reports the CBE rail as
+`1000490528575` (`Hayredin Mohammed`). Render's
+`TIKURPAY_CBE_ACCOUNT` — restored from `apps/api/.env` — is
+`1000849201938`. Telebirr and M-Pesa match. A customer who sees the fallback
+rail would transfer to a number the gateway profile does not name.
+
+**Acceptance.**
+- Owner confirms which CBE account receives customer transfers.
+- If the gateway is right, update `TIKURPAY_CBE_ACCOUNT` on Render to
+  `1000490528575`; `GET /api/payments/tikur/config` then matches
+  `/api/account`.
+- If the env value is right, update the receiving account in the Tikur
+  dashboard; the hosted checkout's `payment_methods` is what customers
+  actually see.
+
+**Resolution (2026-12-08).** Owner chose the gateway account. Render
+`TIKURPAY_CBE_ACCOUNT` set to `1000490528575`, deploy
+`dep-dcbq8uuc6qcc73ck259g` live, and
+`GET /api/payments/tikur/config` now reports CBE
+`1000490528575` / `Hayredin Mohammed`, matching `/api/account`.
+`apps/api/.env` was updated too (untracked).
+
+**Status:** done.
+
+---
+
+## T-046 — GitHub OAuth values are not on Render (found 2026-12-08)
+
+**Request.** The owner said Google and GitHub were configured.
+
+**Finding.** `GET /api/auth/providers` → `{"google":true,"github":false}`.
+Render still has `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` empty.
+Google works (`GOOGLE_CLIENT_ID` is set and providers reports `google: true`).
+Google/GitHub console callback URLs both already point at
+`https://syncourse-api-wqif.onrender.com/api/auth/…`.
+
+**Acceptance.**
+- `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` added to the **Render**
+  service's environment (not only GitHub Actions secrets — the API reads the
+  Render env).
+- `GET /api/auth/providers` reports `"github": true`.
+- Optional: `GITHUB_DISPATCH_TOKEN` on Render so a new Telegram post can
+  trigger `channel-sync` immediately.
+
+**Status:** blocked (owner-only values).
