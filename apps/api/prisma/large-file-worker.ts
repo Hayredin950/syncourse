@@ -129,6 +129,11 @@ function whereFor(args: Args, take?: number) {
       ...(args.course ? { course: { slug: args.course } } : {}),
       fileId: { not: null },
       fileSizeMb: { gte: args.minMb, lte: args.maxMb },
+      // Index only after the content guard has settled the archive. Indexing a
+      // file that is still `pending`/`processing` would read the pre-clean
+      // copy, and the guard may replace it moments later with the cleaned one.
+      // `skipped` is a finished state (media-only or no extractable text).
+      scanStatus: { in: ['clean', 'cleaned', 'skipped'] },
       ...(args.force ? {} : { indexStatus: { not: 'indexed' } }),
     },
     // Smallest first: more files finished per run, and a failure early costs

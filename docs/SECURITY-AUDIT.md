@@ -176,6 +176,7 @@ timestamp, reviewer and gateway metadata.
 | Rate limits are best-effort behind proxies | Low | Accepted | Per-account lockout is authoritative for passwords. Cloudflare absorbs volumetric traffic; DoS testing is out of scope. |
 | Email/account enumeration on registration and reset | Low | Accepted | Registering an existing address returns a conflict, and reset sends mail only for real accounts. This is a common trade-off; responses are otherwise uniform. |
 | No CSRF tokens | Low | Not applicable | Authentication is a Bearer header, not a cookie. There is no ambient credential a cross-site form can ride. |
+| OAuth callbacks return the access token in the URL query | Low | Accepted / monitor | The callback appends the token to the allowlisted redirect origin over HTTPS, and the API sends `Referrer-Policy: no-referrer`. A URL fragment or a one-time code would be stricter, but the token is session-bound and revocable from the account page. |
 | Free Render instance is a single point of failure | Medium | Accepted / operational | A deliberate cost trade-off. The web app now serves cached catalogue reads from the edge and keeps the API warm; a paid instance is the real fix if traffic grows. |
 | Telegram vault and MTProto sessions are owner-controlled | High if leaked | Operational | Session files and API hashes must stay out of the repo and out of CI logs. Rotate them if a runner is ever suspected. |
 
@@ -271,6 +272,28 @@ npm run test:payments -w apps/api
 The live deployment was checked with `GET /api/health` (200, `database: ok`) and
 the watchdog logs (`pipeline watchdog every 10 min`).
 
+Auth boundaries were spot-checked against production on 2026-12-08:
+
+```text
+PATCH /api/users/me                  -> 401 Missing bearer token
+POST  /api/payments/checkout         -> 401 Missing bearer token
+POST  /api/payments/course/x/checkout-> 401 Missing bearer token
+GET   /api/activity                  -> 401 Missing bearer token
+GET   /api/lessons/abc/video-url     -> 401 Missing bearer token
+POST  /api/circles                   -> 401 Missing bearer token
+POST  /api/courses/x/progress        -> 401 Missing bearer token
+GET   /api/search?q=python           -> 200 (public controller)
+GET   /api/courses/<slug>            -> 200 (public controller)
+POST  /api/assistant/ask             -> 400 validation (public controller)
+```
+
+Security headers observed on `GET /api/health`: `content-security-policy:
+default-src 'none'; frame-ancestors 'none'`, `strict-transport-security:
+max-age=63072000; includeSubDomains`, `x-content-type-options: nosniff`,
+`x-frame-options: DENY`, `referrer-policy: no-referrer`, and an `x-request-id`.
+The Pages app adds HSTS with `preload`, a `default-src 'self'` CSP,
+`permissions-policy`, and the same framing/nosniff/referrer protections.
+
 The lockout adds two columns to `User`. They were applied to production with:
 
 ```sql
@@ -297,14 +320,24 @@ A fresh environment must apply them before starting this build — either with
 
 ## Appendix — route inventory
 
-Generated from the controller decorators. `Public` means no Bearer token is
-required; `Bearer` means the global session guard applies. Some `Public` routes
-still authenticate with a shared secret or signature, as noted in section 3.
+Generated from the controller decorators with the TypeScript AST, so a
+class-level `@Public()` and a method-level `@Public()` are attributed to the
+right routes. `Public` means no Bearer token is required; `Bearer` means the
+global session guard applies. Some `Public` routes still authenticate with a
+shared secret or signature, as noted in section 3.
+
+A first regex-generated draft of this table mis-attributed `@Public()` to the
+route *after* the decorated one. That draft is superseded; the table below was
+re-generated and spot-checked live on 2026-12-08 (`PATCH /users/me`,
+`POST /payments/checkout`, `GET /activity`, `GET /lessons/:id/video-url` and
+`POST /circles` return 401 without a token; `GET /search`, `GET /courses/:slug`
+and `GET /recommendations/*` return 200 because their controllers are
+class-level public).
 
 | Route | Auth | Source |
 | --- | --- | --- |
 | `Get /` | Public | app.controller.ts |
-| `Get /activity` | Public | circles.controller.ts |
+| `Get /activity` | Bearer | circles.controller.ts |
 | `Get /admin/activity` | Bearer | admin.controller.ts |
 | `Get /admin/audit` | Bearer | admin.controller.ts |
 | `Post /admin/batch/apply` | Bearer | admin.controller.ts |
@@ -401,11 +434,11 @@ still authenticate with a shared secret or signature, as noted in section 3.
 | `Patch /admin/users/:id/role` | Bearer | admin.controller.ts |
 | `Post /admin/users/:id/suspend` | Bearer | admin.controller.ts |
 | `Post /admin/users/:id/unban` | Bearer | admin.controller.ts |
-| `Get /app-versions` | Bearer | catalog.controller.ts |
+| `Get /app-versions` | Public | catalog.controller.ts |
 | `Post /assistant/actions/confirm` | Bearer | assistant.controller.ts |
 | `Post /assistant/actions/propose` | Bearer | assistant.controller.ts |
-| `Post /assistant/ask` | Bearer | assistant.controller.ts |
-| `Get /assistant/status` | Bearer | assistant.controller.ts |
+| `Post /assistant/ask` | Public | assistant.controller.ts |
+| `Get /assistant/status` | Public | assistant.controller.ts |
 | `Post /auth/forgot-password` | Public | auth.controller.ts |
 | `Get /auth/github` | Public | auth.controller.ts |
 | `Get /auth/github/callback` | Public | auth.controller.ts |
@@ -423,14 +456,14 @@ still authenticate with a shared secret or signature, as noted in section 3.
 | `Post /auth/reset-password` | Public | auth.controller.ts |
 | `Post /auth/verify` | Public | auth.controller.ts |
 | `Post /auth/verify-reset` | Public | auth.controller.ts |
-| `Get /categories` | Bearer | catalog.controller.ts |
-| `Get /categories/:slug/courses` | Bearer | catalog.controller.ts |
-| `Get /categories/tree` | Bearer | catalog.controller.ts |
+| `Get /categories` | Public | catalog.controller.ts |
+| `Get /categories/:slug/courses` | Public | catalog.controller.ts |
+| `Get /categories/tree` | Public | catalog.controller.ts |
 | `Get /certificates/:serial` | Public | progress.controller.ts |
 | `Get /certificates/:serial/pdf` | Public | progress.controller.ts |
 | `Get /certificates/me` | Bearer | progress.controller.ts |
 | `Get /circles` | Public | circles.controller.ts |
-| `Post /circles` | Public | circles.controller.ts |
+| `Post /circles` | Bearer | circles.controller.ts |
 | `Delete /circles/:id` | Bearer | circles.controller.ts |
 | `Get /circles/:id` | Public | circles.controller.ts |
 | `Patch /circles/:id` | Bearer | circles.controller.ts |
@@ -439,32 +472,32 @@ still authenticate with a shared secret or signature, as noted in section 3.
 | `Delete /circles/:id/members/:memberId` | Bearer | circles.controller.ts |
 | `Post /circles/:id/posts` | Bearer | circles.controller.ts |
 | `Delete /circles/:id/posts/:postId` | Bearer | circles.controller.ts |
-| `Get /courses` | Bearer | catalog.controller.ts |
+| `Get /courses` | Public | catalog.controller.ts |
 | `Get /courses/:courseId/downloads/stats` | Public | content.controller.ts |
 | `Get /courses/:id/discussion` | Public | discussions.controller.ts |
-| `Post /courses/:id/discussion` | Public | discussions.controller.ts |
+| `Post /courses/:id/discussion` | Bearer | discussions.controller.ts |
 | `Post /courses/:id/like` | Bearer | library.controller.ts |
 | `Post /courses/:id/rate` | Bearer | reviews.controller.ts |
 | `Get /courses/:id/reviews` | Public | reviews.controller.ts |
 | `Post /courses/:id/reviews` | Bearer | reviews.controller.ts |
 | `Post /courses/:id/save` | Bearer | library.controller.ts |
-| `Get /courses/:slug` | Bearer | catalog.controller.ts |
+| `Get /courses/:slug` | Public | catalog.controller.ts |
 | `Post /courses/:slug/certificate` | Bearer | progress.controller.ts |
 | `Get /courses/:slug/offline-manifest` | Bearer | content.controller.ts |
 | `Get /courses/:slug/progress` | Public | progress.controller.ts |
-| `Post /courses/:slug/progress` | Public | progress.controller.ts |
+| `Post /courses/:slug/progress` | Bearer | progress.controller.ts |
 | `Post /discussion/:reviewId/upvote` | Bearer | discussions.controller.ts |
 | `Get /features` | Public | features.controller.ts |
-| `Post /features/releases/:id/seen` | Public | features.controller.ts |
-| `Get /health` | Bearer | catalog.controller.ts |
+| `Post /features/releases/:id/seen` | Bearer | features.controller.ts |
 | `Get /health` | Public | app.controller.ts |
-| `Get /home` | Bearer | catalog.controller.ts |
+| `Get /health` | Public | catalog.controller.ts |
+| `Get /home` | Public | catalog.controller.ts |
 | `Post /images/upload` | Bearer | cloudinary.controller.ts |
-| `Get /learning-paths` | Bearer | catalog.controller.ts |
-| `Get /learning-paths/:id` | Bearer | catalog.controller.ts |
-| `Get /lecturers` | Bearer | catalog.controller.ts |
-| `Get /lecturers/:slug` | Bearer | catalog.controller.ts |
-| `Get /legal` | Bearer | catalog.controller.ts |
+| `Get /learning-paths` | Public | catalog.controller.ts |
+| `Get /learning-paths/:id` | Public | catalog.controller.ts |
+| `Get /lecturers` | Public | catalog.controller.ts |
+| `Get /lecturers/:slug` | Public | catalog.controller.ts |
+| `Get /legal` | Public | catalog.controller.ts |
 | `Post /legal/accept` | Bearer | legal.controller.ts |
 | `Get /legal/pending` | Bearer | legal.controller.ts |
 | `Get /lessons/:id` | Public | content.controller.ts |
@@ -472,13 +505,13 @@ still authenticate with a shared secret or signature, as noted in section 3.
 | `Post /lessons/:id/download-to-telegram` | Bearer | content.controller.ts |
 | `Get /lessons/:id/file-url` | Bearer | content.controller.ts |
 | `Post /lessons/:id/progress` | Bearer | progress.controller.ts |
-| `Get /lessons/:id/video-url` | Public | content.controller.ts |
-| `Get /levels` | Bearer | catalog.controller.ts |
+| `Get /lessons/:id/video-url` | Bearer | content.controller.ts |
+| `Get /levels` | Public | catalog.controller.ts |
 | `Get /lists` | Public | collections.controller.ts |
 | `Post /lists` | Bearer | collections.controller.ts |
 | `Delete /lists/:id` | Bearer | collections.controller.ts |
 | `Get /lists/:id` | Public | collections.controller.ts |
-| `Patch /lists/:id` | Public | collections.controller.ts |
+| `Patch /lists/:id` | Bearer | collections.controller.ts |
 | `Post /lists/:id/items` | Bearer | collections.controller.ts |
 | `Delete /lists/:id/items/:courseId` | Bearer | collections.controller.ts |
 | `Post /lists/:id/save` | Bearer | collections.controller.ts |
@@ -489,11 +522,11 @@ still authenticate with a shared secret or signature, as noted in section 3.
 | `Post /notifications/read` | Bearer | notifications.controller.ts |
 | `Post /notifications/read/:id` | Bearer | notifications.controller.ts |
 | `Post /notifications/send` | Bearer | notifications.controller.ts |
-| `Get /organizations` | Bearer | catalog.controller.ts |
-| `Get /organizations/:slug` | Bearer | catalog.controller.ts |
-| `Post /payments/checkout` | Public | payments.controller.ts |
+| `Get /organizations` | Public | catalog.controller.ts |
+| `Get /organizations/:slug` | Public | catalog.controller.ts |
+| `Post /payments/checkout` | Bearer | payments.controller.ts |
 | `Get /payments/course/:slug/access` | Public | payments.controller.ts |
-| `Post /payments/course/:slug/checkout` | Public | payments.controller.ts |
+| `Post /payments/course/:slug/checkout` | Bearer | payments.controller.ts |
 | `Get /payments/course/mine` | Bearer | payments.controller.ts |
 | `Get /payments/course/orders` | Bearer | payments.controller.ts |
 | `Get /payments/course/pricing` | Public | payments.controller.ts |
@@ -509,7 +542,7 @@ still authenticate with a shared secret or signature, as noted in section 3.
 | `Post /payments/redeem` | Bearer | payments.controller.ts |
 | `Post /payments/subscriptions/:id/reference` | Bearer | payments.controller.ts |
 | `Post /payments/subscriptions/:id/verify` | Bearer | payments.controller.ts |
-| `Post /payments/tikur/checkout` | Public | payments.controller.ts |
+| `Post /payments/tikur/checkout` | Bearer | payments.controller.ts |
 | `Get /payments/tikur/config` | Public | payments.controller.ts |
 | `Get /payments/tikur/status/:paymentNumber` | Bearer | payments.controller.ts |
 | `Post /payments/tikur/verify` | Bearer | payments.controller.ts |
@@ -518,17 +551,17 @@ still authenticate with a shared secret or signature, as noted in section 3.
 | `Get /promotions` | Public | promotions.controller.ts |
 | `Post /promotions/:id/click` | Public | promotions.controller.ts |
 | `Post /promotions/:id/view` | Public | promotions.controller.ts |
-| `Get /recommendations/for-year` | Bearer | recommendations.controller.ts |
-| `Get /recommendations/for-you` | Bearer | recommendations.controller.ts |
-| `Get /recommendations/similar/:slug` | Bearer | recommendations.controller.ts |
+| `Get /recommendations/for-year` | Public | recommendations.controller.ts |
+| `Get /recommendations/for-you` | Public | recommendations.controller.ts |
+| `Get /recommendations/similar/:slug` | Public | recommendations.controller.ts |
 | `Get /resources` | Public | resources.controller.ts |
 | `Get /resources/:slug` | Public | resources.controller.ts |
 | `Post /resources/:slug/download` | Bearer | resources.controller.ts |
 | `Delete /reviews/:id` | Bearer | reviews.controller.ts |
 | `Patch /reviews/:id` | Bearer | reviews.controller.ts |
-| `Get /search` | Bearer | search.controller.ts |
-| `Post /search/click` | Bearer | search.controller.ts |
-| `Get /search/trending` | Bearer | search.controller.ts |
+| `Get /search` | Public | search.controller.ts |
+| `Post /search/click` | Public | search.controller.ts |
+| `Get /search/trending` | Public | search.controller.ts |
 | `Get /support/settings` | Public | support.controller.ts |
 | `Get /support/tickets` | Bearer | support.controller.ts |
 | `Post /support/tickets` | Public | support.controller.ts |
@@ -557,7 +590,7 @@ still authenticate with a shared secret or signature, as noted in section 3.
 | `Get /updates` | Public | updates.controller.ts |
 | `Post /users/:id/follow` | Bearer | users.controller.ts |
 | `Get /users/me` | Bearer | users.controller.ts |
-| `Patch /users/me` | Public | users.controller.ts |
+| `Patch /users/me` | Bearer | users.controller.ts |
 | `Post /users/me/change-password` | Bearer | users.controller.ts |
 | `Get /users/me/following` | Bearer | users.controller.ts |
 | `Post /users/me/onboarding` | Bearer | users.controller.ts |

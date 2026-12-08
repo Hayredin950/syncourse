@@ -2284,7 +2284,7 @@ the pipeline is incomplete. Finish it before advertising it as clean.
 **Acceptance.**
 - `scanStatus` reaches `clean`/`cleaned` for all 65 parts (or each exception is
   recorded with a reason), `reviewNeeded` is resolved.
-- `indexStatus` reaches `done` and `manifestJson` is present for every part, so
+- `indexStatus` reaches `indexed`/`skipped` and `manifestJson` is present for every part, so
   the course page can show a real "What's inside".
 - `vaultedAt`/`vaultFileId` are set for all 65 parts.
 - A dedicated channel post exists for the course (or the digest is confirmed as
@@ -2318,6 +2318,53 @@ the pipeline is incomplete. Finish it before advertising it as clean.
   production build pass.
 - Next: set `GITHUB_DISPATCH_TOKEN` on Render so the watchdog can dispatch,
   then verify the run settles all 65 parts.
+
+**Progress (2026-12-08 20:57 UTC).**
+- Indexing started. Generic run `48150164025` finished `failure` after
+  43m56s with `15 indexed, 4 skipped, 1 failed`. The one failure is unrelated
+  to this course (`c-intermediate-classes-interfaces-and-oop · 03 Association
+  between Classes.zip`, a transient `Error in batch request`); it is marked
+  `failed` and the watchdog will retry it. The non-zero exit is the worker's
+  deliberate "some files failed, re-run" signal.
+- Course-scoped run `48154853596` (`limit=65`, course slug) started once the
+  generic run released the shared `telegram-mtproto` slot. At 20:57 UTC the
+  course is 5 `indexed`, 60 `pending`; the run is still in `Index a batch`.
+- Remaining: let the course run finish (or re-dispatch if the 350-minute job
+  timeout is hit), then verify `indexStatus` is `indexed`/`skipped` for all 65
+  and re-check the live page.
+
+**Progress (2026-12-08 20:31 UTC).**
+- Cleaning and vaulting are **complete**: guard run `48150149118` finished
+  `success` (23m16s). DB now shows 65/65 parts `cleaned`, 65/65 with
+  `vaultedAt` set, 65/65 with a non-empty `manifestJson`, 0 `processing`,
+  0 failed. The guard chain did not need another run.
+- Anonymous course API: 65 parts, **65 manifests**, 0 file ids, 0 file names.
+  Sample manifest has 8 entries. The locked viewer still receives no download
+  ids or links.
+- `/api/payments/course/…/access`: `priceEtb: 189`, member 170/161/151 ETB,
+  `access.reason: "locked"`. Live page returns 200 with the correct title.
+- Remaining T-055 item: `indexStatus`. Generic `index-large` run
+  `48150164025` started after the guard released the MTProto slot (limit 20,
+  smallest-first). The course's smallest part is 30.4 MB, so a generic run may
+  index only a few of its parts; a course-scoped run will be queued once this
+  one finishes to cover all 65.
+
+**Progress (2026-12-08 20:17 UTC).**
+- `apps/api/prisma/large-file-worker.ts`: `whereFor()` now requires
+  `scanStatus IN ('clean','cleaned','skipped')` before a file is indexed. The
+  indexer previously selected by size only, so it could read a `pending` /
+  `processing` archive and keep text from the pre-clean copy that the guard
+  replaces moments later. `npm run typecheck -w apps/api` passes. Not committed
+  yet (needs owner confirmation to push).
+- Guard run `48150149118` is still working: 52/65 parts `cleaned` (each with
+  vault + manifest), 13 `processing`, 0 `indexed`. No failures so far.
+- Anonymous course API re-check: 65 parts, 51 with `manifest` (grows as parts
+  finish), 0 with `id`/`fileName` — the locked viewer still gets no file IDs.
+  `/api/payments/course/…/access` returns `priceEtb: 189`, member prices
+  170/161/151 ETB, `access.reason: "locked"`.
+- Live page `https://syncourse.pages.dev/courses/modern-computer-vision-…`
+  returns 200 with the correct title/description meta. The body is
+  client-rendered, so the API payload above is the checkable evidence.
 
 **Progress (2026-12-08 20:10 UTC).**
 - First guard run `48142559133` processed 24 parts; the chained run
