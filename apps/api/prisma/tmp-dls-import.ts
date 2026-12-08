@@ -271,6 +271,28 @@ async function vaultProtected(): Promise<boolean> {
   return Boolean(json.result?.has_protected_content);
 }
 
+/** Telegram applies the setting with a delay, so poll instead of assuming. */
+async function waitProtection(want: boolean, timeoutMs = 150_000): Promise<boolean> {
+  const until = Date.now() + timeoutMs;
+  do {
+    if ((await vaultProtected()) === want) return true;
+    await new Promise((r) => setTimeout(r, 5000));
+  } while (Date.now() < until);
+  return false;
+}
+
+async function setProtection(
+  owner: TelegramClient,
+  ownerEntity: Awaited<ReturnType<TelegramClient['getInputEntity']>>,
+  enabled: boolean,
+): Promise<void> {
+  await owner.invoke(new Api.messages.ToggleNoForwards({ peer: ownerEntity, enabled }));
+  const ok = await waitProtection(enabled);
+  if (!ok) {
+    throw new Error(`restrict-saving did not turn ${enabled ? 'on' : 'off'} in time`);
+  }
+}
+
 function titleFrom(fileName: string): string {
   return fileName.replace(/^\d+_/, '').replace(/\.zip$/i, '').replace(/_/g, ' ');
 }
@@ -316,19 +338,14 @@ async function mint() {
   });
   for (const r of rows) console.log('vault message', r.vaultMessageId, r.fileName, r.sizeMb, 'MB');
 
-  let wasProtected = await vaultProtected();
+  const wasProtected = await vaultProtected();
   console.log('protected content:', wasProtected);
-  if (wasProtected) {
-    await owner.invoke(new Api.messages.ToggleNoForwards({ peer: ownerEntity, enabled: false }));
-    for (let i = 0; i < 5 && (await vaultProtected()); i++) {
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-    if (await vaultProtected()) throw new Error('could not lift restrict-saving for the mint');
-    console.log('protected content disabled for the mint');
-    wasProtected = true;
-  }
 
   try {
+    if (wasProtected) {
+      await setProtection(owner, ownerEntity, false);
+      console.log('restrict-saving lifted for the mint');
+    }
     for (const row of rows) {
       const forward = await botApi('forwardMessage', {
         chat_id: String(VAULT),
@@ -352,16 +369,13 @@ async function mint() {
       writeFileSync(join(OUT, 'uploaded.json'), JSON.stringify(rows, null, 2));
     }
   } finally {
-    if (wasProtected) {
-      await owner.invoke(new Api.messages.ToggleNoForwards({ peer: ownerEntity, enabled: true }));
-      let restored = false;
-      for (let i = 0; i < 5; i++) {
-        restored = await vaultProtected();
-        if (restored) break;
-        await new Promise((r) => setTimeout(r, 2000));
-      }
-      console.log('protected content restored:', restored);
-      if (!restored) console.log('::warning::restrict-saving did not read back as enabled — check the vault');
+    // The vault is meant to be protected; restore it even if a previous run
+    // left the flag off.
+    try {
+      await setProtection(owner, ownerEntity, true);
+      console.log('restrict-saving restored');
+    } catch (e) {
+      console.log('::error::could not restore restrict-saving — turn it back on in the vault', e);
     }
     await client.disconnect();
     await owner.disconnect();
