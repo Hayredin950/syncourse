@@ -98,8 +98,28 @@ async function markClean() {
   console.log('marked clean', res.count, 'files for', SLUG);
 }
 
+async function applyManifests() {
+  const rows = JSON.parse(
+    process.env.DLS_MANIFESTS ?? readFileSync('/tmp/opencode/dls/manifests.json', 'utf8'),
+  ) as Array<{ fileName: string; manifest: unknown }>;
+  const course = await prisma.course.findUnique({ where: { slug: SLUG }, select: { id: true } });
+  if (!course) throw new Error(`course ${SLUG} is not in the catalogue yet`);
+  let attached = 0;
+  for (const row of rows) {
+    const res = await prisma.telegramCourseLink.updateMany({
+      where: { courseId: course.id, fileName: row.fileName },
+      data: { manifestJson: JSON.stringify(row.manifest), manifestAt: new Date() },
+    });
+    attached += res.count;
+    console.log(row.fileName, res.count ? 'manifest attached' : 'NO ROW');
+  }
+  if (attached !== rows.length) throw new Error(`attached ${attached}/${rows.length} manifests`);
+  console.log('manifests attached', attached);
+}
+
 async function main() {
   if (process.argv.includes('--mark-clean')) return markClean();
+  if (process.argv.includes('--apply-manifests')) return applyManifests();
   if (dry) {
     console.log('DRY — plan only');
     console.log('org', 'DeepLearning.AI (deeplearning-ai)');

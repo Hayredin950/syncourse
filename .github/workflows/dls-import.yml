@@ -15,7 +15,7 @@ on:
       step:
         description: 'probe = show source sizes; all = download, split, upload; mint = get the file_ids'
         type: choice
-        options: [probe, all, mint, publish, clean]
+        options: [probe, all, mint, publish, clean, manifests]
         default: probe
 
 concurrency:
@@ -167,7 +167,18 @@ jobs:
         if: inputs.step == 'clean'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DLS_UPLOADS: ${{ secrets.DLS_UPLOADS }}
+          DLS_ASSETS: ${{ secrets.DLS_ASSETS }}
         run: npx tsx apps/api/prisma/tmp-publish-dls.ts --mark-clean
+
+      - name: Attach the "What's inside" manifest
+        if: inputs.step == 'manifests'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DLS_MANIFESTS: ${{ secrets.DLS_MANIFESTS }}
+          DLS_UPLOADS: ${{ secrets.DLS_UPLOADS }}
+          DLS_ASSETS: ${{ secrets.DLS_ASSETS }}
+        run: npx tsx apps/api/prisma/tmp-publish-dls.ts --apply-manifests
 
       - name: Mint the reusable Bot API file_id for each vault message
         if: inputs.step == 'mint'
