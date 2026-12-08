@@ -35,6 +35,7 @@ import { EARLY_ACCESS_DAYS, isEarlyAccess } from '../common/early-access';
 import { assistantDailyCaps } from '../common/assistant-caps';
 import { TikurPayClient } from './tikurpay.client';
 import { PricingService } from './pricing.service';
+import { buildPaymentAlert, type PaymentAlert } from './payment-alert';
 
 /**
  * Kept as a re-export so callers that import plans from the service keep
@@ -1175,7 +1176,14 @@ export class PaymentsService {
 
     const payment = await this.prisma.courseTikurPayment.findUnique({
       where: { id: paymentId },
-      include: { order: { include: { course: { select: { title: true, slug: true } } } } },
+      include: {
+        order: {
+          include: {
+            course: { select: { title: true, slug: true } },
+            user: { select: { email: true } },
+          },
+        },
+      },
     });
     if (!payment) return { duplicate: false };
 
@@ -1193,6 +1201,23 @@ export class PaymentsService {
         },
       })
       .catch(() => undefined);
+
+    // Fire-and-forget: a Telegram hiccup must never roll back an entitlement
+    // the bank already paid for.
+    void this.notifyPaymentVerified({
+      kind: 'course',
+      amount: payment.amount,
+      currency: payment.currency,
+      courseTitle: payment.order.course.title,
+      orderKind: payment.order.kind,
+      rail: proof.bankCode ?? payment.bankCode,
+      payerName: proof.payerName,
+      reference: proof.reference,
+      paymentNumber: payment.paymentNumber,
+      account: payment.order.user.email,
+    }).catch((err: unknown) =>
+      this.logger.warn(`payment alert failed: ${(err as Error).message}`),
+    );
 
     return { duplicate: false };
   }
@@ -1668,6 +1693,8 @@ export class PaymentsService {
             periodEnd: true,
             amount: true,
             currency: true,
+            paymentMethod: true,
+            user: { select: { email: true } },
           },
         },
       },
@@ -1682,7 +1709,69 @@ export class PaymentsService {
       currency: payment.subscription.currency,
     });
     if (!activated) return { duplicate: true };
+
+    // The transaction committed, so this is a real, first-time settlement.
+    void this.notifyPaymentVerified({
+      kind: 'subscription',
+      amount: payment.amount,
+      currency: payment.currency,
+      planName: planForId(payment.subscription.planName)?.name ?? payment.subscription.planName,
+      rail: proof.bankCode ?? payment.subscription.paymentMethod,
+      payerName: proof.payerName,
+      reference: proof.reference,
+      paymentNumber: payment.paymentNumber,
+      account: payment.subscription.user?.email ?? null,
+    }).catch((err: unknown) =>
+      this.logger.warn(`payment alert failed: ${(err as Error).message}`),
+    );
+
     return { duplicate: false };
+  }
+
+  /**
+   * Tell the owners a payment settled.
+   *
+   * Sent from here rather than the gateway's own Telegram setting because this
+   * runs for gateway callbacks *and* the in-app verification path, and it can
+   * name the plan or course. DMs only: this is operator data, never a public
+   * channel. Called fire-and-forget, after the entitlement has committed.
+   */
+  private async notifyPaymentVerified(alert: PaymentAlert): Promise<void> {
+    const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    const recipients = (process.env.TELEGRAM_ADMIN_IDS || '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+    if (!token || recipients.length === 0) {
+      this.logger.warn(
+        'payment verified, but TELEGRAM_BOT_TOKEN/TELEGRAM_ADMIN_IDS is not set — no alert sent',
+      );
+      return;
+    }
+
+    const text = buildPaymentAlert(alert);
+    await Promise.all(
+      recipients.map(async (chatId) => {
+        try {
+          const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chatId,
+              text,
+              parse_mode: 'HTML',
+              disable_web_page_preview: true,
+            }),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!res.ok) {
+            this.logger.warn(`payment alert to ${chatId} returned ${res.status}`);
+          }
+        } catch (err) {
+          this.logger.warn(`payment alert to ${chatId} failed: ${(err as Error).message}`);
+        }
+      }),
+    );
   }
 
   /** Both providers spell success differently; accept the documented aliases. */

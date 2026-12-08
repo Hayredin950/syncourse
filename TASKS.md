@@ -1667,3 +1667,46 @@ unreadable.
 
 **Status:** blocked (owner must supply/copy the four values; everything
 recoverable has been restored and the deploy is live at `f61d32a`).
+
+---
+
+## T-043 — Finish the Tikur Pay wiring (owner supplied, 2026-12-08)
+
+**Request.** "i have added what you told me in github and google and tikurpay
+… tp_live_cad258e58b3966b07b213840285f5f98", with screenshots showing the
+webhook now saved as
+`https://syncourse-api-wqif.onrender.com/api/payments/tikur/webhook` and the
+HMAC signing secret `0ee90394…3c07`.
+
+**Acceptance.**
+- `TIKURPAY_API_KEY` set on Render (never committed) and
+  `TIKURPAY_WEBHOOK_SECRET` equal to the dashboard's HMAC secret.
+- `GET /api/payments/tikur/config` reports `enabled: true`.
+- A signed synthetic webhook gets `{"received":true}`; a wrong signature gets
+  401.
+- The gateway account is reachable with the key (`GET /api/account`).
+
+**Status:** in-progress.
+
+---
+
+## T-044 — Telegram alert on every verified payment (owner request, 2026-12-08)
+
+**Request.** "you can add also the sending notification on every verified
+payment", with a screenshot of Tikur's own Telegram Alerts (off).
+
+**Decision.** Send it from our API instead of Tikur's dashboard: the dashboard
+cannot be edited from here, and the API's hook also covers in-app/manual
+verification and can name the plan or course, the real amount, the rail and the
+payer. The message goes only to `TELEGRAM_ADMIN_IDS` DMs — never a public
+channel, because it contains payer data. Fire-and-forget so a Telegram outage
+can never fail a settlement.
+
+**Acceptance.**
+- `buildPaymentAlert` unit-tested (subscription + course, HTML escaping,
+  amount formatting).
+- Subscription and course settlements both notify once, and only when the
+  settlement is not a duplicate replay.
+- A real message reaches the owner's Telegram.
+
+**Status:** in-progress.
