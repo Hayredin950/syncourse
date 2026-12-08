@@ -2025,9 +2025,14 @@ the instance was awake. Screenshot at 03:40 EAT is inside the quiet window.
 - Local harness (`/tmp/opencode/dls/retry-check.ts`): a server returning 503
   twice then 200 produced `GET recovered after retries {ok:true, homeHits:3}`;
   a POST to a 503 endpoint produced `payHits=1` (no retry).
-- Production: static export rebuilt and deployed; live check after deploy
-  confirms the catalogue renders on a fresh tab (see deployment evidence in the
-  response).
+- Production: static export rebuilt (`npm run build:pages`, exit 0), pushed as
+  `22405eb`, and Cloudflare Pages deployment
+  `8455a5a8-39b4-4040-aaa2-226976150c12` finished `deploy success`
+  (2026-12-08 13:0x UTC). Live Playwright on a phone viewport with the service
+  worker blocked and the first **three** `/api/home` requests aborted:
+  `aborted: 3 | error: False | catalogue: True | bodylen: 8006` — the page
+  recovered in place, no hard reload. A normal fresh tab also renders the
+  catalogue with no error.
 
 **Status:** done.
 
