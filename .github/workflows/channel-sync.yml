@@ -36,15 +36,17 @@ jobs:
           LIMIT: ${{ github.event.inputs.limit || '10' }}
         run: |
           set -euo pipefail
-          # 03:00-05:00 EAT is the API's nightly quiet window. A scheduled run
+          # 02:00-04:00 EAT is the API's nightly quiet window. A scheduled run
           # here would wake the free Render instance and cancel the hour
-          # saving; the next run after 05:00 publishes the same queue.
+          # saving; the next run after 04:00 publishes the same queue.
           if [ "${{ github.event_name }}" = "schedule" ]; then
             hour=$(TZ=Africa/Addis_Ababa date +%H)
-            if [ "$hour" = "03" ] || [ "$hour" = "04" ]; then
-              echo "quiet window (03:00-05:00 EAT); skipping this run"
-              exit 0
-            fi
+            case "$hour" in
+              02|03)
+                echo "quiet window (02:00-04:00 EAT); skipping this run"
+                exit 0
+                ;;
+            esac
           fi
           body=$(curl -sS --max-time 120 -X POST "$API_URL/api/telegram/channel/sync/cron" \
             -H 'content-type: application/json' \

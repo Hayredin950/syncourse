@@ -1808,4 +1808,49 @@ Google/GitHub console callback URLs both already point at
 - Optional: `GITHUB_DISPATCH_TOKEN` on Render so a new Telegram post can
   trigger `channel-sync` immediately.
 
-**Status:** blocked (owner-only values).
+**Update (2026-12-08).** The Vercel copy is unrecoverable: Vercel stores these
+as type `sensitive`, and both `vercel env pull` and the REST API with
+`decrypt=true` return empty strings. The owner supplied two GitHub OAuth app
+credential pairs. The newer app (`4071534`, client
+`Ov23liS5…`) was added to Render. `GET /api/auth/providers` now reports
+`{"google":true,"github":true}`, and `GET /api/auth/github` returns a 302 to
+GitHub with `client_id=Ov23liS5…` and
+`redirect_uri=https://syncourse-api-wqif.onrender.com/api/auth/github/callback`.
+The secret is not printed or committed. A real sign-in still has to be
+confirmed by the owner (the app's registered callback must be the Render URL).
+
+**Status:** in-progress (values live; waiting on one real GitHub sign-in).
+
+---
+
+## T-047 — Move the nightly quiet window to 02:00–04:00 EAT (owner choice, 2026-12-08)
+
+**Request.** "make the downtime form 2AM to 4Am [02:00–04:00
+Africa/Addis_Ababa.] instead of 03:00–05:00 Africa/Addis_Ababa."
+
+**Decision.** 02:00–04:00 is the same two-hour length as 03:00–05:00, so it
+saves the same ~56 h in a 31-day month. It shifts the cold hour from
+04:00–05:00 to 02:00–03:00, which is the quieter hour, and leaves the service
+warm for the 04:00–05:00 pre-dawn users and the 05:00 content runs. It is the
+better two-hour window; it is not the maximum-margin option (01:00–05:00 saves
+about twice as much).
+
+**Acceptance.**
+- Render `KEEP_WARM_QUIET_HOURS=2-4`; boot log says
+  `quiet 02:00-04:00 Africa/Addis_Ababa`.
+- GitHub keep-warm cron `*/5 1-22 * * *` UTC (05:00–01:55 EAT).
+- cron-job.org job 9032837 hours exclude 2 and 3.
+- `telegram-scan`, `channel-sync`, `content-guard`, `content-guard-large`
+  (post + chain) and `qr-guard` skip 02:00–04:00 EAT.
+- All workflow YAML parses; `test:keep-warm` passes.
+
+**Evidence (2026-12-08).**
+- Render env set to `2-4`; deploy live; log line
+  `keep-warm every 4 min; quiet 02:00-04:00 Africa/Addis_Ababa` at
+  07:17:45Z.
+- cron-job.org GET returns hours `[0,1,4,…,23]` in
+  `Africa/Addis_Ababa`.
+- Workflow guards use `case "$hour" in 02|03)`; all 23 workflow files parse.
+- `npm run test:keep-warm -w apps/api` → 5/5 pass.
+
+**Status:** done.

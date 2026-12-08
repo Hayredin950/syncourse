@@ -39,15 +39,17 @@ jobs:
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
         run: |
           set -uo pipefail
-          # 03:00-05:00 EAT is the API's nightly quiet window. Skipping here
+          # 02:00-04:00 EAT is the API's nightly quiet window. Skipping here
           # also leaves `large_pending` empty, so the watchdog below does not
           # wake the large worker either.
           if [ "${{ github.event_name }}" = "schedule" ]; then
             hour=$(TZ=Africa/Addis_Ababa date +%H)
-            if [ "$hour" = "03" ] || [ "$hour" = "04" ]; then
-              echo "quiet window (03:00-05:00 EAT); skipping this run"
-              exit 0
-            fi
+            case "$hour" in
+              02|03)
+                echo "quiet window (02:00-04:00 EAT); skipping this run"
+                exit 0
+                ;;
+            esac
           fi
           # One call vaults a batch and scans two files. Four passes keep a
           # course's worth of small ZIPs moving without turning this into a

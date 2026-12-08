@@ -237,15 +237,17 @@ jobs:
           API_URL: https://syncourse-api-wqif.onrender.com
           SCAN_SECRET: ${{ secrets.TELEGRAM_SCAN_SECRET }}
         run: |
-          # 03:00-05:00 EAT is the API's nightly quiet window. The worker above
+          # 02:00-04:00 EAT is the API's nightly quiet window. The worker above
           # talks to Telegram and the database directly, but this call wakes
           # the free Render instance; skip it and let the next hourly run post.
           if [ "${{ github.event_name }}" = "schedule" ]; then
             hour=$(TZ=Africa/Addis_Ababa date +%H)
-            if [ "$hour" = "03" ] || [ "$hour" = "04" ]; then
-              echo "quiet window (03:00-05:00 EAT); skipping this post"
-              exit 0
-            fi
+            case "$hour" in
+              02|03)
+                echo "quiet window (02:00-04:00 EAT); skipping this post"
+                exit 0
+                ;;
+            esac
           fi
           curl -sS --max-time 120 -X POST "$API_URL/api/telegram/channel/sync/cron" \
             -H 'content-type: application/json' \
@@ -284,12 +286,14 @@ jobs:
           set -euo pipefail
           # A chained run is a workflow_dispatch, so the post-step guard above
           # would not stop it from waking the API. Do not chain inside the
-          # 03:00-05:00 EAT quiet window at all; the watchdog resumes after it.
+          # 02:00-04:00 EAT quiet window at all; the watchdog resumes after it.
           hour=$(TZ=Africa/Addis_Ababa date +%H)
-          if [ "$hour" = "03" ] || [ "$hour" = "04" ]; then
-            echo "quiet window (03:00-05:00 EAT); not chaining"
-            exit 0
-          fi
+          case "$hour" in
+            02|03)
+              echo "quiet window (02:00-04:00 EAT); not chaining"
+              exit 0
+              ;;
+          esac
           if [ "$USER_SESSION" = "true" ] && [ "$MAX_MB" = "1900" ]; then MAX_MB=3900; fi
           left=$(npx tsx apps/api/prisma/large-guard-worker.ts \
             --remaining --min-mb "$MIN_MB" --max-mb "$MAX_MB" | tail -1)
