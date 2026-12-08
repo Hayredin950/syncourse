@@ -15,7 +15,7 @@ on:
       step:
         description: 'probe = show source sizes; all = download, split, upload; mint = get the file_ids'
         type: choice
-        options: [probe, all, mint]
+        options: [probe, all, mint, publish]
         default: probe
 
 concurrency:
@@ -154,6 +154,14 @@ jobs:
         run: |
           rm -rf /tmp/dl/src
           df -h /
+
+      - name: Publish the course row, lecturers and the five file links
+        if: inputs.step == 'publish'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DLS_UPLOADS: ${{ secrets.DLS_UPLOADS }}
+          DLS_ASSETS: ${{ secrets.DLS_ASSETS }}
+        run: npx tsx apps/api/prisma/tmp-publish-dls.ts
 
       - name: Mint the reusable Bot API file_id for each vault message
         if: inputs.step == 'mint'
