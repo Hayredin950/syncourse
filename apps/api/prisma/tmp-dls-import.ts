@@ -259,9 +259,10 @@ async function upload() {
  *
  * The vault has "restrict saving content" on, so the Bot API refuses to forward
  * anything out of it ("message has protected content and can't be forwarded").
- * The bot is an admin: it lifts the restriction, forwards each message once
- * (the returned document carries the file_id), deletes the copy, and puts the
- * restriction back. Only the bot and the owner are in the vault.
+ * Bots cannot call messages.toggleNoForwards (BOT_METHOD_INVALID), but the
+ * automation account owns the vault: it lifts the restriction over MTProto, the
+ * Bot API forwards each message once (the returned document carries the
+ * file_id), the copy is deleted, and the restriction goes back on.
  *
  *   … --step mint --ids 4517,4518,4519,4520,4521
  */
@@ -283,6 +284,10 @@ async function mint() {
 
   const client = await botClient();
   const entity = await client.getInputEntity(VAULT);
+  // The bot is only an admin: toggleNoForwards is a user method. The automation
+  // account created the vault, so it can change this setting.
+  const owner = await userClient();
+  const ownerEntity = await owner.getInputEntity(VAULT);
   const messages = await client.getMessages(entity, { ids });
   if (messages.length !== 5 || messages.some((m) => !m)) {
     throw new Error(`expected 5 vault messages for ${ids.join(',')}, got ${messages.length}`);
@@ -314,7 +319,7 @@ async function mint() {
   let wasProtected = await vaultProtected();
   console.log('protected content:', wasProtected);
   if (wasProtected) {
-    await client.invoke(new Api.messages.ToggleNoForwards({ peer: entity, enabled: false }));
+    await owner.invoke(new Api.messages.ToggleNoForwards({ peer: ownerEntity, enabled: false }));
     for (let i = 0; i < 5 && (await vaultProtected()); i++) {
       await new Promise((r) => setTimeout(r, 2000));
     }
@@ -348,7 +353,7 @@ async function mint() {
     }
   } finally {
     if (wasProtected) {
-      await client.invoke(new Api.messages.ToggleNoForwards({ peer: entity, enabled: true }));
+      await owner.invoke(new Api.messages.ToggleNoForwards({ peer: ownerEntity, enabled: true }));
       let restored = false;
       for (let i = 0; i < 5; i++) {
         restored = await vaultProtected();
@@ -359,6 +364,7 @@ async function mint() {
       if (!restored) console.log('::warning::restrict-saving did not read back as enabled — check the vault');
     }
     await client.disconnect();
+    await owner.disconnect();
   }
 
   console.log('UPLOADED_JSON ' + JSON.stringify(rows));
