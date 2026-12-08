@@ -1154,3 +1154,156 @@ the zero-install/Expo path. Work therefore targets Flutter; Expo stays as-is.
   for the phone to be unlocked.
 
 **Status:** done
+
+---
+
+## T-036 — Keep the project online past the Vercel free-tier pause (2026-12-08)
+
+**Request.** "what should i do now what is my best choice now to make it strom
+from stoping my prject in 24hr" with the Vercel email: free team
+`hayredins-projects` used 100% of the included Fluid Active CPU (4 hours);
+account pauses on December 08, 2026.
+
+**Why it matters.** The shipped app compiles
+`API_URL=https://syncourse-api.vercel.app` as its default (no `--dart-define`
+in `.github/workflows/build-apps.yml`), and the web calls the same host. A
+paused Vercel team therefore takes the API down for web, Flutter and Expo at
+once.
+
+**Diagnosis (2026-12-07).**
+- Team plan is Hobby (`GET /v2/teams` → `plan: hobby`, `planIteration:
+  legacy`); the usage endpoint returns `plan_upgrade_required`, so no
+  per-project breakdown is available without Pro.
+- The API runs `telegram-scan` every 10 minutes, `content-guard` every 30
+  minutes, `channel-sync` hourly, `content-guard-large` hourly and `qr-guard`
+  every 6 hours; each scheduled job calls a `*/cron` endpoint on the Vercel
+  function (`telegram.controller.ts`, `admin.controller.ts`) that does
+  Telegram I/O, DB work and sometimes `sharp` image work. Uploads also
+  self-trigger `guard/scan/cron` via `pipeline.kick`.
+- Pro is $20/month and includes a $20 usage credit; Fluid Active CPU is
+  $0.128/hour, so the credit covers roughly 156 CPU-hours — about 39× the
+  4-hour Hobby allowance. The current 4 hours would have cost about $0.51.
+
+**Options and recommendation.**
+1. **Upgrade to Pro now — recommended.** Only option that lifts the pause
+   without touching the app, the API URL or the webhooks inside 24 hours.
+2. Migrate the API to a cheaper fixed host (Railway/Fly, ~$5/month). Needs a
+   new app release with a new API base, web env update, CORS and Tikur webhook
+   update, plus keeping the Vercel API up until the new build is installed.
+   Too much surface for a 24-hour deadline.
+3. Reduce usage and hope the pause is not triggered. Not guaranteed: the
+   monthly quota is already spent, and Hobby only unpauses after upgrading.
+
+**Follow-up work to make Hobby viable again (after the pause is lifted).**
+- Cut cron burn: `telegram-scan` 10 → 30/60 minutes, `content-guard` 30 → 60.
+- Add `Cache-Control: public, s-maxage=…` on public GETs so the CDN answers
+  repeat reads without function CPU.
+- Decide whether the Vercel `syncourse-web` project (Next server) should be
+  retired in favour of Cloudflare Pages, which already serves the site.
+- Re-check usage after one month and downgrade to Hobby or keep Pro.
+
+**Owner decision (2026-12-07).** No paid plan, no Oracle (card), no own-PC
+hosting (the machine is shut down), and Render's idle cold start is not
+acceptable as-is.
+
+**Chosen free path.** Render Free (no credit card, Docker, 750 instance
+hours/month) plus an external keep-warm ping every 5 minutes, so the free
+instance never reaches its 15-minute idle spin-down. 744 running hours fit in
+a 31-day month; the existing 10-minute Telegram scan is a second keep-warm
+signal. Northflank and Koyeb both require a payment method; Cloudflare Workers
+cannot run NestJS + Prisma without a rewrite.
+
+**Prepared and verified.**
+- `apps/api/Dockerfile` + `.dockerignore` build and boot outside Vercel:
+  `docker run` → `/api/health` → `{"status":"ok","database":"ok"}`.
+- `node dist/main.js` also boots from the repo with the 69 production env vars
+  pulled from Vercel; Neon is reachable from outside Vercel.
+- `/tmp/opencode/api-prod-clean.env` holds the unquoted production env for the
+  Render dashboard (secrets; not committed).
+
+**Remaining steps.** Push the Dockerfile; owner creates the Render account and
+connects GitHub; create the free Docker web service; paste env; verify health;
+add keep-warm ping; release app 0.5.6 with the Render URL; set the Pages env
+and rebuild; update the `API_URL` in the five cron workflows; set
+`TELEGRAM_WEBHOOK_URL`; update the Tikur merchant webhook if it points at
+Vercel.
+
+**Status:** in-progress.
+
+### T-036 · Render free-tier accounting (verified 2026-12-08)
+
+Question: "how many hours does render give per month … I don't want to be
+suspended again by Render."
+
+Source: <https://render.com/docs/free>, <https://render.com/docs/outbound-bandwidth>,
+<https://render.com/docs/build-pipeline> (all fetched 2026-12-08).
+
+**Instance hours.** 750 per workspace per calendar month, reset on the 1st,
+no rollover. A running free web service consumes hours by wall clock; a
+spun-down one consumes none. 24/7 uptime is 672 h (Feb), 720 h (30-day),
+744 h (31-day) — all below 750, so **one** always-on free service cannot run
+out of hours. A second always-on free web service would (1,344–1,488 h).
+
+**Other monthly pools on the free (Hobby) workspace.**
+- Outbound bandwidth: **5 GB** (earlier "100 GB" assumption was wrong — see
+  docs above). Exhausting it without a payment method spins down all free
+  services until the 1st.
+- Build pipeline minutes: 500 (Starter tier, 2 CPU / 8 GB). Exhausting it
+  disables new builds until the 1st; running services keep serving.
+- Service-initiated traffic: Render "may suspend" a free service that
+  initiates an uncommonly high volume of public-internet traffic. Restoring
+  requires a paid plan — this is the one trigger the keep-warm design must
+  avoid, and it is why the API must not proxy media.
+
+**Why bandwidth should stay far under 5 GB.** Delivery uses Telegram
+`file_id` (verified `apps/api/src/telegram/telegram.service.ts` ~line 7452),
+so course bytes never transit Render. Images live on Cloudinary, data on
+Neon. The only file responses are receipt and progress PDFs
+(`payments.controller.ts:161`, `progress.controller.ts:67`). JSON only:
+at ~30 KB per response, 5 GB is ~170,000 responses/month, versus ~8,900
+keep-warm pings (≈3 MB) plus real traffic.
+
+**Suspension length.** Hours/bandwidth exhaustion suspends free web services
+until the **1st of the next month** (not a 30-day rolling window like Vercel).
+Worst case is therefore ~30 days if it happens on the 1st, usually days.
+
+**Headroom.** 31-day month at 24/7 leaves 6 h. Zero-downtime deploys overlap
+the old and new instance for well under a minute, so even 100 deploys add
+<2 h. If more margin is wanted, a nightly 2-hour window without pings saves
+~60 h and costs one ~1-minute cold start at that hour only.
+
+**Status:** answered; no code changed.
+
+---
+
+## T-037 — Move the API to Render Free (owner-supplied API key, 2026-12-08)
+
+**Request.** "here it is a render api key […] make the best choice you ever
+could and do not wipe out the vercel setup incase in the future we may need it
+and use it."
+
+**Interpretation.** Authorises creating the Render service and wiring the
+migration, and explicitly forbids deleting or disabling the Vercel projects,
+env vars or domains. Vercel therefore stays exactly as it is; Render is added
+alongside it and becomes the URL the clients use. Nothing on Vercel is
+removed, renamed or downgraded.
+
+**Security.** The key is stored only at `/tmp/opencode/render.key` (mode 600)
+and is never written into the repo or committed. It was pasted in chat, so it
+should be revoked/rotated once the migration is verified.
+
+**Steps and state.**
+1. Verified key: workspace `Hayredin's workspace`
+   (`tea-dcbo4rgm7kps73ct1jp0`), zero existing services.
+2. Created free Docker web service `syncourse-api`
+   (`srv-dcbo6qetlv9c7383f4n0`), region Frankfurt, health check
+   `/api/health`, root dir `apps/api`, public URL
+   `https://syncourse-api-wqif.onrender.com`.
+3. Pushed 49 production env vars (all Vercel/Turbo/NX platform vars dropped),
+   with `NEXT_PUBLIC_API_URL` and `TELEGRAM_WEBHOOK_URL` pointed at the Render
+   host so the app's self-kick and the bot webhook do not call the paused
+   Vercel API.
+4. `apps/api/Dockerfile` + `.dockerignore` committed and pushed (Render builds
+   from the public repo).
+
+**Status:** in-progress.
