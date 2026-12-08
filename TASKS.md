@@ -1895,4 +1895,31 @@ and said the archives are already clean, so no further cleaning is needed.
   once through the Bot API to mint a reusable `file_id` and deletes the copy.
   Both files are deleted after the one-off run.
 
-**Status:** in-progress (GitHub run pending; catalogue rows and images next).
+- The pack was split on the runner in 9 minutes: 45+37+24+51+37 = 194 video
+  entries, 0.54-1.04 GiB per ZIP, every archive passes `testzip`. ZIPs are
+  stored (no video re-encode) and the sum of entries matches the sources
+  (4046 MiB uncompressed), so nothing was dropped or duplicated. They were
+  uploaded to the vault as messages **4517-4521** (topic 5): 879.2, 1061.3,
+  553.9, 977, 575 MB.
+- The Bot API refused to forward the vault messages ("message has protected
+  content and can't be forwarded") because the vault has *restrict saving
+  content* on. That is what delayed this run: a bot cannot call
+  `messages.toggleNoForwards` (`BOT_METHOD_INVALID`), so the automation account
+  that owns the vault lifts the flag, the Bot API forwards each message once,
+  the copy is deleted, and the flag is restored. Telegram applies the change
+  with a delay, so the script polls `getChat.has_protected_content` instead of
+  assuming. Run 48046864620: five file_ids minted, copies 4523-4527 deleted,
+  `restrict-saving restored` at 11:11:50Z.
+- File ids validated with `getFile` (each answers "file is too big", i.e. the
+  id resolves; the 20 MB cap is the Bot API download limit, not the send one).
+- Catalogue written by run 48049392961 at 11:24:46Z: organization
+  `DeepLearning.AI`, lecturers `andrew-ng`, `kian-katanforoosh`,
+  `younes-bensouda-mourri`, course `deep-learning-specialization`
+  (Intermediate, premium, price null) and five `TelegramCourseLink` rows.
+- `GET https://syncourse-api-wqif.onrender.com/api/courses/deep-learning-specialization`
+  returns 200 with banner/cover, the three lecturers, both categories, eight
+  tags and five modules (locked reader sees module titles + sizes, no file
+  names or ids: `telegramFiles[].id` and `.fileName` are null, `access.reason`
+  is `locked`).
+
+**Status:** in-progress (scan to `clean` and the Pages rebuild next).
