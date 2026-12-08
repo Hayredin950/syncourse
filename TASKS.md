@@ -1303,6 +1303,8 @@ T-038.
 `https://syncourse-api-wqif.onrender.com/api/auth/github/callback` at
 github.com/settings/developers → Syncourse → Authorization callback URL.
 `GITHUB_REDIRECT_URI` is already set to that value on Render.
+The Render env also needs `GITHUB_CLIENT_ID` and a freshly generated
+`GITHUB_CLIENT_SECRET`; both came across empty (see T-042).
 
 **2. Google sign-in.** Google Cloud Console → APIs & Services → Credentials →
 the OAuth web client → add
@@ -1312,13 +1314,18 @@ authorised redirect URI. Google allows several, so the Vercel one can stay.
 The app's native flow (`GOOGLE_MOBILE_REDIRECT_URI=syncourse://auth`) does not
 depend on the API host and needs no change.
 
-**3. Tikur Pay webhook.** In the Tikur merchant dashboard set the callback to
-`https://syncourse-api-wqif.onrender.com/api/payments/tikur/webhook`. Without
-it, a manual transfer is only confirmed when the reader returns to the app
-(the signature-verified POST never arrives).
+**3. Tikur Pay.** In the Tikur merchant dashboard set the callback to
+`https://syncourse-api-wqif.onrender.com/api/payments/tikur/webhook`, and paste
+the gateway's `TIKURPAY_API_KEY` into the Render environment. Without the key,
+`/api/payments/tikur/config` stays `enabled: false` and online checkout cannot
+start; without the callback, a manual transfer is only confirmed when the
+reader returns to the app. Confirm `TIKURPAY_WEBHOOK_SECRET` matches the
+dashboard before enabling the webhook.
 
-**4. Rotate the Render API key** pasted in chat: Render → Account Settings →
-API Keys → revoke, create a new one. It was never committed.
+**4. Rotate both API keys pasted in chat.** Render → Account Settings → API
+Keys → revoke, create a new one. cron-job.org → Settings → API key → rotate;
+rotating it does **not** stop job 9032837, only API access. Neither key was
+committed (both live under `/tmp/opencode`, mode 600).
 
 **5. Watch the free-tier meters** at dashboard.render.com/billing#included-usage
 for the first week: 750 instance hours, 5 GB outbound, 500 build minutes.
@@ -1476,6 +1483,8 @@ T-038.
 `https://syncourse-api-wqif.onrender.com/api/auth/github/callback` at
 github.com/settings/developers → Syncourse → Authorization callback URL.
 `GITHUB_REDIRECT_URI` is already set to that value on Render.
+The Render env also needs `GITHUB_CLIENT_ID` and a freshly generated
+`GITHUB_CLIENT_SECRET`; both came across empty (see T-042).
 
 **2. Google sign-in.** Google Cloud Console → APIs & Services → Credentials →
 the OAuth web client → add
@@ -1485,13 +1494,18 @@ authorised redirect URI. Google allows several, so the Vercel one can stay.
 The app's native flow (`GOOGLE_MOBILE_REDIRECT_URI=syncourse://auth`) does not
 depend on the API host and needs no change.
 
-**3. Tikur Pay webhook.** In the Tikur merchant dashboard set the callback to
-`https://syncourse-api-wqif.onrender.com/api/payments/tikur/webhook`. Without
-it, a manual transfer is only confirmed when the reader returns to the app
-(the signature-verified POST never arrives).
+**3. Tikur Pay.** In the Tikur merchant dashboard set the callback to
+`https://syncourse-api-wqif.onrender.com/api/payments/tikur/webhook`, and paste
+the gateway's `TIKURPAY_API_KEY` into the Render environment. Without the key,
+`/api/payments/tikur/config` stays `enabled: false` and online checkout cannot
+start; without the callback, a manual transfer is only confirmed when the
+reader returns to the app. Confirm `TIKURPAY_WEBHOOK_SECRET` matches the
+dashboard before enabling the webhook.
 
-**4. Rotate the Render API key** pasted in chat: Render → Account Settings →
-API Keys → revoke, create a new one. It was never committed.
+**4. Rotate both API keys pasted in chat.** Render → Account Settings → API
+Keys → revoke, create a new one. cron-job.org → Settings → API key → rotate;
+rotating it does **not** stop job 9032837, only API access. Neither key was
+committed (both live under `/tmp/opencode`, mode 600).
 
 **5. Watch the free-tier meters** at dashboard.render.com/billing#included-usage
 for the first week: 750 instance hours, 5 GB outbound, 500 build minutes.
@@ -1582,6 +1596,14 @@ service wakes. No messages are lost. If the owner later dislikes it, setting
 - GitHub `keep-warm.yml` now runs `*/5 2-23 * * *` (UTC) = 05:00–02:59 EAT;
   a manual dispatch after the edit passed. cron-job.org job 9032837 excludes
   hours 3 and 4.
+- **The other five API crons would have defeated the window.** `telegram-scan`
+  calls the API every 10 min and the hourly/half-hourly guards run straight
+  through 03:00–05:00 EAT, so Render would never have idled the 15 minutes it
+  needs. Each scheduled run now exits before its first API call inside the
+  window (manual dispatches still run), and `content-guard-large`'s chain step
+  is held too, because a chained run is a `workflow_dispatch` and would slip
+  past a schedule-only guard. All six workflow files parse; dispatches of
+  `telegram-scan` and `channel-sync` passed on `f61d32a`.
 - Cost is bounded and reversible: an empty `KEEP_WARM_QUIET_HOURS` on Render
   restores 24/7 without a code change.
 
@@ -1598,4 +1620,50 @@ dashboard.render.com/billing#included-usage and confirm one service and the
 month's instance hours are tracking. This is the only acceptance criterion of
 T-040 that a calendar, not a command, can prove.
 
-**Status:** todo (2026-12-09).
+**Status:** todo (2026-12-09). Also confirm the first scheduled
+`telegram-scan`/`channel-sync` runs after 05:00 are green (the scan secret was
+rotated on 2026-12-08, see T-042), and that no chained `content-guard-large`
+run appears between 03:00 and 05:00.
+
+---
+
+## T-042 — Sensitive env vars lost in the Vercel → Render move (found 2026-12-08)
+
+**How it was found.** The first verification dispatch of `telegram-scan` and
+`channel-sync` returned `403 invalid scan secret`. The cause was not the
+quiet-window change: `vercel env pull` writes Vercel **Sensitive** variables as
+empty strings, and Render's env had been seeded from that file. 21 keys were
+empty. The crons had worked against Vercel until the cutover (last scheduled
+success: 2026-12-08T01:52Z), which confirms the values existed but were
+unreadable.
+
+**Fixed.**
+- `TELEGRAM_SCAN_SECRET` was unrecoverable, so it was rotated: a new 64-char
+  value is on Render *and* in the GitHub repo secret. Direct
+  `POST /api/telegram/scan/cron` → `{"ok":true,...}` (HTTP 200), and fresh
+  dispatches of `telegram-scan` and `channel-sync` both succeeded on `f61d32a`.
+- Restored from the owner's own `apps/api/.env`: `GEMINI_API_KEY`,
+  `TELEBIRR_ACCOUNT_NAME`, `TELEBIRR_ACCOUNT_NUMBER`, `TIKURPAY_BASE_URL`,
+  `TIKURPAY_BUSINESS_NAME`, `TIKURPAY_CBE_ACCOUNT`, `TIKURPAY_CBE_NAME`,
+  `TIKURPAY_CHECKOUT_TIMEOUT_MINUTES`, `TIKURPAY_MPESA_NAME`,
+  `TIKURPAY_MPESA_PHONE`, `TIKURPAY_TELEBIRR_NAME`,
+  `TIKURPAY_TELEBIRR_PHONE`, `TIKURPAY_WEBHOOK_SECRET`.
+  `GET /api/payments/tikur/config` now answers with the real rails:
+  CBE `1000849201938`, telebirr `0940522137`, M-Pesa `0777522137`.
+- Telegram IDs are explicit now: `TELEGRAM_CHANNEL_ID=-1003936811372`,
+  `TELEGRAM_GROUP_ID=-1003949840205`, `TELEGRAM_ADMIN_IDS=2078574296`.
+  The group creator was confirmed with `getChatAdministrators`; the channel ID
+  must be numeric because the duplicate-post guard compares it to
+  `sender_chat.id` (the code's `@syncourse1` fallback can never match).
+
+**Still empty — owner-only; no copy exists on this machine.**
+- `TIKURPAY_API_KEY` → `/api/payments/tikur/config` reports `enabled: false`,
+  so online checkout cannot start. The manual bank rails still display.
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` → GitHub sign-in cannot start.
+- `GITHUB_DISPATCH_TOKEN` → the API cannot dispatch `channel-sync` immediately
+  after a Telegram post; the 10-minute scan still picks new posts up.
+- Confirm `TIKURPAY_WEBHOOK_SECRET` matches the gateway before enabling the
+  Tikur webhook (it was restored from the 2026-11-20 local env).
+
+**Status:** blocked (owner must supply/copy the four values; everything
+recoverable has been restored and the deploy is live at `f61d32a`).
