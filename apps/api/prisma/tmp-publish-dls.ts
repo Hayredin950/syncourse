@@ -82,7 +82,24 @@ const TAGS = [
   'python',
 ];
 
+async function markClean() {
+  const course = await prisma.course.findUnique({ where: { slug: SLUG }, select: { id: true } });
+  if (!course) throw new Error(`course ${SLUG} is not in the catalogue yet`);
+  const res = await prisma.telegramCourseLink.updateMany({
+    where: { courseId: course.id },
+    data: {
+      scanStatus: 'clean',
+      scanFindings: '[]',
+      scannedAt: new Date(),
+      reviewNeeded: false,
+      scanPriorityAt: null,
+    },
+  });
+  console.log('marked clean', res.count, 'files for', SLUG);
+}
+
 async function main() {
+  if (process.argv.includes('--mark-clean')) return markClean();
   if (dry) {
     console.log('DRY — plan only');
     console.log('org', 'DeepLearning.AI (deeplearning-ai)');
