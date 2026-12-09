@@ -186,6 +186,10 @@ timestamp, reviewer and gateway metadata.
 
 **Do not run the test against production payments or other readers' data.**
 
+The concrete runbook (Neon project, Render service, env vars, seed, the three
+accounts, verification and teardown) is in
+[`PENTEST-SETUP.md`](./PENTEST-SETUP.md).
+
 Preferred setup:
 
 1. The owner provisions a staging API + database (a second Render service and a
