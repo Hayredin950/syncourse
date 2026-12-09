@@ -2161,8 +2161,15 @@ he could test and find our loop hole and vernerable points."
 - The tester works against a staging deployment or with explicit permission and
   a scope, never unrestricted production payment/data testing.
 
-**Status:** in-progress (hardening implemented 2026-12-08 19:59 UTC; staging
-target and test accounts still to be provisioned before the tester starts).
+**Status:** blocked (hardening shipped 2026-12-08; the remaining step is the
+owner provisioning the staging environment and three test accounts, or giving
+written production scope). Runbook: `docs/PENTEST-SETUP.md`.
+
+**Next command / owner action.** Create a separate Neon project, a second
+Render service with the env vars in `docs/PENTEST-SETUP.md`, run
+`npx prisma db push` + `npx tsx prisma/seed.ts` against it, register
+`pentest-reader` / `pentest-premium` / `pentest-staff`, then share only those
+three passwords through a password manager.
 
 **Hardening implemented (2026-12-08 19:59 UTC).**
 - Added `trust proxy` = 1 hop and `AppThrottlerGuard`: signed-in requests are
@@ -2182,7 +2189,12 @@ target and test accounts still to be provisioned before the tester starts).
   the assistant quota; both use `req.ip` after the trusted hop.
 - Wrote `docs/SECURITY-AUDIT.md`: scope, fixes, accepted risks, auth
   boundaries, test-account plan, rules of engagement and a generated 264-route
-  inventory, with no secrets.
+  inventory, with no secrets. The inventory was later regenerated with the
+  TypeScript AST (the first regex draft mislabelled 34 routes, e.g.
+  `PATCH /users/me` as Public); live 401/200 spot checks are recorded in §7.
+- Wrote `docs/PENTEST-SETUP.md`: the staging runbook (Neon project, Render
+  service env vars, seed, three accounts, verification, teardown). Committed in
+  `96fd23f`.
 - `npm audit`: 10 advisories (0 critical, 3 high, 7 moderate). High items are in
   Expo/`expo-router` build tooling, not the API runtime; the Nest `file-type`
   advisory is unreachable because the API has no multipart upload route. Fixing
@@ -2215,7 +2227,7 @@ target and test accounts still to be provisioned before the tester starts).
 **Still open for T-053.**
 - Owner to provision a staging API/database and the three test accounts, or give
   written production scope. Passwords go through a password manager, never the
-  repo.
+  repo. The concrete steps are in `docs/PENTEST-SETUP.md`.
 - Rotate secrets pasted during setup (Cloudflare token, GitHub dispatch token,
   any gateway key); prefer a fine-grained GitHub PAT for
   `GITHUB_DISPATCH_TOKEN`.
@@ -2291,7 +2303,26 @@ the pipeline is incomplete. Finish it before advertising it as clean.
   the intended representation) and its claims match the DB.
 - Evidence: SQL counts before/after and a live page check.
 
-**Status:** in-progress (owner approved the run on 2026-12-08).
+**Status:** done (verified 2026-12-09 04:13 UTC). Evidence below.
+
+**Completion (2026-12-09 04:13 UTC).**
+- Guard run `48150149118` returned `success`; all **65/65** parts are
+  `cleaned`, each with `vaultedAt` set and a non-empty `manifestJson`.
+  0 parts are `processing` or failed.
+- Indexing: **65/65** parts are `indexed` (0 pending, 0 failed). Course-scoped
+  run `48220619068` returned `success` (42m25s) after the earlier run hit the
+  350-minute timeout. The global backlog drain continues in the background.
+- Search proof: `GET /api/search?q=visualizing%20CNN%20filters` returns the
+  course (`total: 1`), and the course has **2,433 `ContentChunk` rows across
+  65 links**.
+- Locked-viewer proof: `GET /api/courses/<slug>` returns 65 parts, 65
+  manifests, **0 file ids and 0 file names**. `GET
+  /api/payments/course/<slug>/access` returns `priceEtb: 189`, member prices
+  170/161/151 ETB, `access.reason: "locked"`.
+- Channel representation: the `letter:M` digest at
+  `https://t.me/syncourse1/158` is the intended post; no dedicated per-course
+  post was created, and the digest's claims match the DB (Premium, 57 modules,
+  65 ZIP parts, 189 ETB).
 
 **Work started (2026-12-08 19:29 UTC).**
 - Dispatched `content-guard-large.yml` for
@@ -2318,6 +2349,25 @@ the pipeline is incomplete. Finish it before advertising it as clean.
   production build pass.
 - Next: set `GITHUB_DISPATCH_TOKEN` on Render so the watchdog can dispatch,
   then verify the run settles all 65 parts.
+
+**Progress (2026-12-09 03:25 UTC).**
+- Course-scoped run `48154853596` was **cancelled at the 350-minute job
+  timeout** after 6h10m. It indexed 63 of the 64 remaining parts. The course is
+  now **64/65 `indexed`, 1 `pending`** (`16. Visualizing What CNN's Learn`,
+  462.8 MB, `cleaned`, vaulted, manifest present).
+- The generic run that followed (`48216211083`) failed on an unrelated file
+  after 29m50s; `48220081879` is in progress. Because the indexer sorts
+  smallest-first, the one remaining 462 MB course part is far back in the
+  global queue.
+- Queued course-scoped run `48220619068` with `limit=1`; it is pending behind
+  the active generic run and will index that last part when the MTProto slot
+  frees. No cancellation of the running job (avoids leaving a half-closed
+  MTProto session).
+- Committed and pushed the hardening changes in `5f01ae4` (indexer scan
+  filter, corrected 264-route inventory, live 401/200 evidence) and removed
+  the one-off DLS workflow/scripts in `533304c`. Deleted the three `DLS_*`
+  GitHub secrets; `gh secret list` confirms none remain.
+- `GET /api/health` → 200, `database: ok` after both pushes.
 
 **Progress (2026-12-08 20:57 UTC).**
 - Indexing started. Generic run `48150164025` finished `failure` after
