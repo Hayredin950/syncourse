@@ -2896,5 +2896,17 @@ shows the eight files indexed.
   workspace is clean, the email most likely belongs to another Render
   workspace/service with the same name, outside this API key's view.
 
-**Next.** Owner taps the service name in the email or opens Render's workspace
-switcher; then inspect that service's build command.
+**Update (18:28 UTC email, commit `6c414ed`).**
+- Both services in this workspace were checked again: `syncourse-api` has no
+  build after 17:46, `syncourse-api-staging` none after 06:29. `6c414ed`
+  changed only `TASKS.md`, and `a303262` (same tree otherwise) built and
+  deployed successfully from this repo's Dockerfile at 17:44.
+- So the failing build is **not** this workspace. `Exited with status 127` is
+  typical of a native-runtime build whose `npm run build` cannot find `nest` —
+  i.e. an older duplicate `syncourse-api` service in another Render
+  workspace/account connected to the same repo, auto-deploying on every push.
+
+**Next.** Owner opens Render → workspace switcher (top-left) and checks the
+other workspace for `syncourse-api`; either delete/suspend that duplicate or
+give it the Docker build (`rootDir: apps/api`, `dockerfilePath: ./Dockerfile`).
+The email's purple `syncourse-api` link opens that exact service.
