@@ -2161,15 +2161,35 @@ he could test and find our loop hole and vernerable points."
 - The tester works against a staging deployment or with explicit permission and
   a scope, never unrestricted production payment/data testing.
 
-**Status:** blocked (hardening shipped 2026-12-08; the remaining step is the
-owner provisioning the staging environment and three test accounts, or giving
-written production scope). Runbook: `docs/PENTEST-SETUP.md`.
+**Status:** in-progress (staging provisioned and verified 2026-12-10; waiting
+for the tester to run and for findings to be triaged). Runbook:
+`docs/PENTEST-SETUP.md`, now a numbered guide with direct links and a
+"what to send back" form (T-056).
 
-**Next command / owner action.** Create a separate Neon project, a second
-Render service with the env vars in `docs/PENTEST-SETUP.md`, run
-`npx prisma db push` + `npx tsx prisma/seed.ts` against it, register
-`pentest-reader` / `pentest-premium` / `pentest-staff`, then share only those
-three passwords through a password manager.
+**Staging ready (2026-12-10 04:23 UTC).**
+- API: <https://syncourse-api-staging.onrender.com>; Render service
+  `syncourse-api-staging` (`srv-dcd2fsc9v7es738o6b90`), Frankfurt, Free,
+  auto-deploy off, no keep-warm, no `GITHUB_DISPATCH_TOKEN`.
+- Database: separate Neon project, seeded with 8 demo courses. The public
+  `demo1234` credential was disabled (`passwordHash = NULL` for the two seeded
+  users). The Neon password was rotated after it was shared in chat; the
+  Render `DATABASE_URL` was updated and the API re-verified.
+- Accounts: `pentest_reader@example.com`, `pentest_premium@example.com`,
+  `pentest_staff@example.com` — all verified; premium has `planType=premium`
+  until 2027-01-09; staff has `isStaff=true`.
+- Logins: all three returned 200 on `/auth/login` and the expected
+  `isStaff`/`planType` on `/auth/me`.
+- Lockout: five wrong passwords for the reader returned 401×4 then 429 with
+  “Try again in 15 minutes”; the row showed `lockedUntil`; clearing it restored
+  a 200 login.
+- Passwords are not in the repo. They are in an owner-only `0600` file at
+  `/tmp/opencode/pentest-accounts.env`; move them to a password manager and
+  delete the file.
+
+**Next action.** Owner sends the three passwords to the tester through a
+password manager, plus the staging URL and `docs/SECURITY-AUDIT.md`. The tester
+runs; findings are fixed or recorded here. Delete the staging service and Neon
+project after the test (Render free hours are shared with production).
 
 **Hardening implemented (2026-12-08 19:59 UTC).**
 - Added `trust proxy` = 1 hop and `AppThrottlerGuard`: signed-in requests are
@@ -2446,3 +2466,117 @@ the pipeline is incomplete. Finish it before advertising it as clean.
   slot and will run when the guard chain stops chaining.
 - Still to verify: all 65 parts `cleaned`/`clean`, `indexStatus` advanced,
   `vaultedAt` set, and a live page check of "What's inside".
+
+---
+
+## T-056 — Step-by-step staging guide with links (owner request, 2026-12-09)
+
+**Request (quoted).** "give me step by step guide with links so that i can
+provide you what you wanted What still needs you (T-053 is blocked, not done)
+You chose staging + three accounts. The runbook is in docs/PENTEST-SETUP.md;
+the short version: 1. Create a separate Neon project … 2. Create a second
+Render service … 3. Register pentest-reader, pentest-premium, pentest-staff …
+4. Share only those three passwords via a password manager. Also rotate
+anything pasted during setup. In particular, GITHUB_DISPATCH_TOKEN currently
+holds a gho_… OAuth token; a fine-grained PAT limited to this repo with
+Actions: write is the safer value. The 59 untracked apps/api/tmp-*.ts debug
+scripts are still untouched."
+
+**Acceptance.**
+- A numbered guide in `docs/PENTEST-SETUP.md` with direct links for Neon,
+  Render, the Blueprint, the SQL editor, the password manager and the GitHub
+  PAT screen.
+- Exact copy-paste commands for the schema push, seed, three registrations,
+  verification SQL and login checks.
+- A "what to send back" form that asks for the staging URL and login
+  confirmation but never passwords or secrets.
+- Correct account identifiers for this codebase: usernames allow only
+  `[a-zA-Z0-9_]`, so `pentest_reader`, not `pentest-reader`.
+- The seed's public `demo1234` staff credential is closed on staging.
+- No secrets, real reader data, production payment keys or
+  `GITHUB_DISPATCH_TOKEN` in the staging service.
+
+**Status:** done (shipped 2026-12-10, after the owner asked for commit/push in
+T-057). The guide, the Blueprint and the updated task list are in the same
+commit.
+
+**Evidence.**
+- `docs/PENTEST-SETUP.md` §1–§9 and the troubleshooting table.
+- `render-staging.yaml` parses as YAML (`python3 -c 'import yaml; …'` →
+  `yaml ok`); it has no payment/OAuth/Telegram/Cloudinary keys and sets
+  `PIPELINE_WATCHDOG=off`, `ASSISTANT_ENABLED=false`,
+  `TELEGRAM_WATCHER_ENABLED=false`.
+- All 10 unique external links in the guide returned HTTP 200 during the check
+  (Neon console/docs, Render dashboard/docs, Bitwarden Send, GitHub PAT). The
+  relative `./SECURITY-AUDIT.md` link resolves.
+- Code check that the switches work: `pipeline-watchdog.service.ts:44` returns
+  on `PIPELINE_WATCHDOG=off`; `draft.service.ts:238` disables the watcher on
+  `TELEGRAM_WATCHER_ENABLED=false`; `assistant.service.ts:257` treats
+  `ASSISTANT_ENABLED=false` as off.
+- Code check that the registration identifiers are valid:
+  `src/auth/dto.ts:12` allows only `^[a-zA-Z0-9_]+$`; the guide uses
+  underscores and notes why.
+- Default credential closure: `prisma/seed.ts:362` hashes `demo1234` for the
+  staff demo user; the guide sets `passwordHash = NULL` for the two seeded
+  users after seeding.
+
+**Still open.** Owner runs §1–§7 and sends the form; then T-053 verification
+and handover continue.
+
+---
+
+## T-057 — Provision staging from the owner's Neon project, answer the Render-hours question, commit and push (owner request, 2026-12-10)
+
+**Request (quoted, connection string deliberately omitted).** The owner supplied
+a PostgreSQL connection string and said: "here is what you needed and i think
+you can do the rest by your self and my ask is the render-staging does it eat
+our hours from 750 monthly or it is just one time for test only , commit and
+push the changes you made".
+
+The connection string is not reproduced here and was not committed. It was
+rotated immediately after being shared in chat.
+
+**Acceptance.**
+- Apply the Prisma schema and seed the supplied Neon database.
+- Create the staging Render service with no production payment, OAuth,
+  Telegram, Cloudinary or workflow-dispatch credentials.
+- Register and verify the three test accounts, grant the premium/staff roles,
+  and prove all three logins plus the lockout.
+- Explain whether staging consumes the 750 monthly free hours, in the guide.
+- Commit and push the guide, the staging Blueprint and `TASKS.md`.
+- No secrets in git, TASKS, docs or the final reply.
+
+**Status:** done (2026-12-10).
+
+**Evidence.**
+- `prisma generate` + `prisma db push` + `npx tsx prisma/seed.ts` ran against
+  the separate Neon database; seed output: 8 courses, 8 categories, 5
+  lecturers.
+- Seed's public `demo1234` login disabled with
+  `UPDATE "User" SET "passwordHash" = NULL` for `demo@syncourse.app` and
+  `selam@syncourse.app`; `SELECT` showed 2 users, both without a password.
+- Render service created in the owner's existing workspace:
+  `syncourse-api-staging` (`srv-dcd2fsc9v7es738o6b90`), Frankfurt, Free,
+  Docker, root `apps/api`, health `/api/health`, `autoDeployTrigger: off`.
+  Deploy `dep-dcd2i12vcj2c73ba3t9g` reached `live`; health returned 200 with
+  `"database":"ok"`.
+- Three registrations returned 201 with `requiresVerification: true`; SQL
+  marked all three verified and set premium/staff. `/auth/login` and
+  `/auth/me` returned 200 with reader `free`, premium `premium` (expires
+  2027-01-09), staff `isStaff=true`.
+- Lockout proof: five wrong passwords returned 401, 401, 401, 401, 429;
+  `lockedUntil` was 15 minutes ahead; clearing it restored a 200 login.
+- The Neon password was rotated with `ALTER ROLE neondb_owner`, the Render
+  `DATABASE_URL` was updated, the service redeployed and premium login
+  re-verified.
+- Render free-hours answer is in `docs/PENTEST-SETUP.md` §3: 750 hours per
+  workspace per month, shared with production, consumed only while awake;
+  delete the staging service after the test.
+- Committed and pushed as
+  `chore(staging): add the pentest Blueprint and record the live staging setup`
+  (see `git log -1 --stat`). CI and production health checked after the push.
+
+**Still open.** Owner moves the three passwords from
+`/tmp/opencode/pentest-accounts.env` into a password manager, gives them to the
+tester, and deletes the file. Rotate `GITHUB_DISPATCH_TOKEN` to a fine-grained
+PAT (T-053). Delete staging + Neon after the test.

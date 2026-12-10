@@ -1,0 +1,52 @@
+# Syncourse — staging Blueprint for the penetration test.
+#
+# This is deliberately separate from `render.yaml` (production). Create it as a
+# second Blueprint and point Render at this file as the Blueprint Path.
+#
+# It has no payment keys, no OAuth keys, no Telegram bot token, no Cloudinary
+# and no GITHUB_DISPATCH_TOKEN. The staging API must not be able to touch
+# production money, mail, Telegram or workflows.
+#
+# Values marked `sync: false` are typed into the Render dashboard at creation
+# time. `generateValue: true` lets Render create a random secret.
+
+services:
+  - type: web
+    name: syncourse-api-staging
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: apps/api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    # Keep the test target stable: deploy manually if you need to.
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_PORT
+        value: "10000"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      # Set this to the staging service URL after the first deploy, e.g.
+      # https://syncourse-api-staging.onrender.com
+      - key: PUBLIC_APP_URL
+        sync: false
+      # Random, so the generic payment webhook stays closed on staging.
+      - key: PAYMENTS_WEBHOOK_SECRET
+        generateValue: true
+      # Random, so the Telegram webhook is not open on staging.
+      - key: TELEGRAM_WEBHOOK_SECRET
+        generateValue: true
+      # Keep the staging API out of every background job and LLM budget.
+      - key: ASSISTANT_ENABLED
+        value: "false"
+      - key: TELEGRAM_WATCHER_ENABLED
+        value: "false"
+      - key: PIPELINE_WATCHDOG
+        value: "off"
