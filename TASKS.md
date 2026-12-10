@@ -2833,8 +2833,8 @@ plan, not a running capability.
 **Request (quoted).** "work flow is failing an i get a lot of message see the
 images" / "just fix the current failing problem".
 
-**Status:** in-progress — code fixed and verified against staging; waiting for
-one green run on `main`.
+**Status:** done (2026-12-10) — live run on `main` is green and the database
+shows the eight files indexed.
 
 **Root cause (verified, not guessed).**
 - Every failing job ends in `prisma.contentChunk.createMany()` with
@@ -2866,5 +2866,35 @@ one green run on `main`.
   in 27.4 s, stored text had no NUL, probe rows deleted (`cleaned: true`).
 - Same 2,000 rows with the NUL left in place failed with 22021, which matches
   the production job logs.
+- Live run `48607970669` on `a303262` finished **success** in 41 min:
+  `done: 8 indexed, 12 skipped, 0 failed`. The eight files that used to fail
+  all indexed (9–47 rows each).
+- Database after the run: `indexed 276`, `pending 1376`, `skipped 302`,
+  **`failed 0`**; `ContentChunk` 12,985 → **13,229** (+244, matching the run).
+- Production Render deploy `dep-dcdea37lk1…` is **live** on `a303262`;
+  `/api/health` 200. One green run is all that was pending.
 
 **Not done.** Repo visibility, runners and other workflows untouched.
+
+## T-066 — "build failed for syncourse-api" email does not match the service (owner report, 2026-12-10)
+
+**Request.** Owner forwarded Render emails "build failed for syncourse-api"
+(9:27 am, 9:41 am, 8:45 pm; the last names commit `fix(indexer)…` and
+"Exited with status 127") plus a GitHub "No jobs were run" email.
+
+**Status:** todo — needs the service link/workspace from the email.
+
+**Findings.**
+- Render workspace `tea-dcbo4rgm7kps73ct1jp0` ("Hayredin's workspace") holds
+  exactly two services: `syncourse-api` and `syncourse-api-staging`.
+- `syncourse-api` has **no `build_failed`** in its last 20 deploys. `a303262`
+  is `live` (build 17:44:45–17:45:56, deploy live 17:46:25); `/api/health` 200.
+- Staging shows no build after 06:29, so it is not that service either.
+- The GitHub "No jobs were run" email is run `48604627296` on `6d456a3`,
+  cancelled before its job started; not a new failure.
+- `Exited with status 127` means a build command was not found. Since this
+  workspace is clean, the email most likely belongs to another Render
+  workspace/service with the same name, outside this API key's view.
+
+**Next.** Owner taps the service name in the email or opens Render's workspace
+switcher; then inspect that service's build command.
