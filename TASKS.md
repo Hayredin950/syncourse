@@ -2753,29 +2753,34 @@ the reasons.
 
 ## T-063 — API documentation / Swagger question from the tester (owner request, 2026-12-10)
 
-**Request (quoted).** "api documentation aleh ende like swagger" (forwarded
+**Request (quoted).** "api documentation aleh ende like swagger" and "not only
+the routes he was need full documentation like input(parametrs) esu binor tolo
+test mareg yichalel kalhone gize yiwesdbgnal ena kechal bitazegajew" (forwarded
 from the tester).
 
-**Acceptance.** State whether Swagger/OpenAPI exists, where the tester can see
-the API surface, and what it would take to add interactive docs without
-exposing production.
+**Acceptance.** Full interactive documentation with request bodies and
+parameters, available to the tester on staging, with production unchanged.
 
-**Status:** in-progress — owner approved “add Swagger to staging” on 2026-12-10.
-Implementation is gated by `SWAGGER_ENABLED`; production stays off.
+**Status:** done (2026-12-10). Deployed to staging only; production serves no
+docs.
 
 **Evidence.**
-- There is **no Swagger/OpenAPI module**: no `@nestjs/swagger` in
-  `apps/api/package.json`, and live probes return `404` for both
-  `https://syncourse-api-staging.onrender.com/api/docs` and `/api/docs-json`
-  (checked 2026-12-10); `/api` itself returns `200`.
-- The tester already has the full surface: **Appendix A** of
-  `docs/PENTEST-TESTER-BRIEF.md` lists all **264** routes with
-  `Public`/`Bearer` and source file, generated from the controller decorators.
-- Recommended if he wants Swagger: add `@nestjs/swagger` gated by
-  `SWAGGER_ENABLED`, mount `/api/docs` and `/api/docs-json` only when the flag
-  is true, enable it on **staging only**, keep it off in production, then add
-  the URL to the brief. That needs a dependency install, a small `main.ts`
-  change, a build, and a staging deploy.
-- Alternative with no deploy: generate a static `openapi.json` from the route
-  inventory and send it with the brief; it would carry paths and auth but no
-  request/response schemas unless DTO annotations are added.
+- `@nestjs/swagger@7.4.2` added; `SWAGGER_ENABLED` gate in `main.ts` mounts
+  `/api/docs` and `/api/docs-json` only when the flag is `"true"`.
+- The Swagger CLI plugin is widened to `dto.ts`, `.entity.ts` and
+  `.controller.ts`, so inline DTOs are scanned too; the build now uses
+  `nest build` so the plugin runs.
+- Local checks: flag on → docs, JSON and bundled assets `200`; spec has **226
+  paths / 78 schemas**; `/api/auth/login` body refs `LoginDto`
+  (`email`, `password`); `/api/search` shows `q,limit,offset,type`. Flag off →
+  both docs URLs `404`, health `200`.
+- Live staging (`https://syncourse-api-staging.onrender.com`): `/api/docs`
+  `200`, `/api/docs-json` `200`, `/api/health` `200`; docs CSP is the narrow
+  self-only policy, every other response keeps `default-src 'none'`.
+- Live production (`https://syncourse-api-wqif.onrender.com`): `/api/docs`
+  `404`, `/api/docs-json` `404`, `/api/health` `200`.
+- Deployed commit `06472ca`; staging deploy `dep-dcd4cj142hec73939j6g` is
+  `live`; production auto-deploy is also live at the same commit with docs
+  disabled.
+- `render-staging.yaml` and `.env.example` document `SWAGGER_ENABLED`; the
+  tester brief now links the live docs and says production does not serve them.
