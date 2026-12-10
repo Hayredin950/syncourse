@@ -2555,11 +2555,12 @@ rotated immediately after being shared in chat.
 - Seed's public `demo1234` login disabled with
   `UPDATE "User" SET "passwordHash" = NULL` for `demo@syncourse.app` and
   `selam@syncourse.app`; `SELECT` showed 2 users, both without a password.
-- Render service created in the owner's existing workspace:
+- Render service created in the owner's existing workspace via the Render API:
   `syncourse-api-staging` (`srv-dcd2fsc9v7es738o6b90`), Frankfurt, Free,
   Docker, root `apps/api`, health `/api/health`, `autoDeployTrigger: off`.
   Deploy `dep-dcd2i12vcj2c73ba3t9g` reached `live`; health returned 200 with
-  `"database":"ok"`.
+  `"database":"ok"`. `render-staging.yaml` is the rebuild template; do not
+  create a duplicate Blueprint while the service exists.
 - Three registrations returned 201 with `requiresVerification: true`; SQL
   marked all three verified and set premium/staff. `/auth/login` and
   `/auth/me` returned 200 with reader `free`, premium `premium` (expires
