@@ -57,3 +57,9 @@ apps/web/AGENTS.md
 .env
 .env.local
 .env.*.local
+
+# One-off API scratch scripts (OCR/QR/image/Telegram cleanup); never commit
+apps/api/tmp-*.ts
+
+# Tester handover pack contains staging account passwords; never commit
+docs/PENTEST-TESTER-BRIEF.md
