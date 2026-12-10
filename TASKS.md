@@ -2581,3 +2581,27 @@ rotated immediately after being shared in chat.
 `/tmp/opencode/pentest-accounts.env` into a password manager, gives them to the
 tester, and deletes the file. Rotate `GITHUB_DISPATCH_TOKEN` to a fine-grained
 PAT (T-053). Delete staging + Neon after the test.
+
+---
+
+## T-058 — Rotate the production database credential exposed in the session (security follow-up, 2026-12-10)
+
+**Incident.** While checking that no staging secret had been committed, a
+`grep` also matched the ignored local `apps/api/.env` and `.vercel` files and
+printed the **production** `DATABASE_URL` into this session's tool output. It
+was never tracked by git and was not committed, but it should be treated as
+exposed to the session log.
+
+**Acceptance.**
+- Rotate the production Neon role password.
+- Update the Render production `DATABASE_URL` and the GitHub Actions
+  `DATABASE_URL` secret, plus the ignored local env files.
+- Redeploy production, verify `GET /api/health` and a read-only DB endpoint.
+- Record no secret value in this file.
+
+**Status:** blocked — needs explicit owner approval because it changes a live
+production service.
+
+**Next command / owner action.** Say “rotate production DB”; then the password
+is changed with `ALTER ROLE`, Render and the GitHub secret are updated, the
+service is redeployed, and health plus a read-only query are checked.
