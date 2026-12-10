@@ -2784,3 +2784,87 @@ docs.
   disabled.
 - `render-staging.yaml` and `.env.example` document `SWAGGER_ENABLED`; the
   tester brief now links the live docs and says production does not serve them.
+
+## T-064 — Cost/limit audit of making the GitHub repo private (owner question, 2026-12-10)
+
+**Request (quoted).** "is our repo is public and in which way it may hurt us if
+we make it private just tell me" / "does it affect our liveness/cold start, or
+eat hours, or face a limit for use, what we lose by making it private compared
+to public one".
+
+**Status:** done — analysis only; no visibility change, no code change.
+
+**Evidence (checked 2026-12-10).**
+- `gh repo view`: `Hayredin950/syncourse` is `PUBLIC`, 0 forks, 0 stars.
+- Actions load: 847 runs between 2026-11-18 and 2026-12-10, **7,302
+  run-wall-clock minutes** (≈10,000 min/month). Top consumers: `index-large-files`
+  51 runs/2,066 min, `content-guard-bulk` 41/1,452, `CI` 313/1,437,
+  `content-guard-large` 74/1,020. `keep-warm` alone projects to ~1,066 min/month.
+- GitHub Free private allowance: **$12 included compute** (≈2,000 Linux
+  minutes) + **500 MB** artifact storage. Public-repo runners are free.
+- Artifacts now: 113 artifacts / **1.84 GB** (Android 672 MB, macOS 572 MB,
+  Windows 313 MB, Linux 281 MB). Over the 500 MB private cap.
+- Releases: main repo hosts `v0.5.6`, `v0.5.3`, `app-latest` with all five
+  assets; `apps/mobile-expo/app/download.tsx:8` hardcodes
+  `github.com/Hayredin950/syncourse/releases`. `syncourse-downloads` is public
+  with identical assets and is what `apps/web` and `apps/mobile` already use.
+- Integrations: Render prod + staging both record
+  `repo=https://github.com/Hayredin950/syncourse`; Vercel projects
+  `syncourse-web` and `syncourse-api` are linked to this repo.
+- Features currently **off/unused**, so no immediate loss: secret scanning,
+  push protection, Dependabot security updates, Pages (404), branch protection.
+- Liveness: keep-warm has three layers (API self-ping every 4 min, Actions
+  every 5 min, cron-job.org job 9032837 every 5 min). Repo visibility does not
+  change Render's 15-minute sleep or the 750-hour free quota.
+
+**Not done.** Repo was not changed to private; no workflow, dependency,
+release or integration was modified.
+
+**Correction (2026-12-10).** A self-hosted runner was described in chat as
+already present; that was wrong. `~/actions-runner/` holds only a truncated
+`runner.tar.gz` (gzip EOF, never extracted), there is no `.runner`, no systemd
+unit and no `Runner.Listener` process, the GitHub API reports
+`total_count: 0`, and `.github/workflows/build-android-selfhosted.yml` is
+untracked (`??`), so GitHub has never seen that workflow. Self-hosted is a
+plan, not a running capability.
+
+## T-065 — index-large-files workflow failing 57 of 60 runs (owner report, 2026-12-10)
+
+**Request (quoted).** "work flow is failing an i get a lot of message see the
+images" / "just fix the current failing problem".
+
+**Status:** in-progress — code fixed and verified against staging; waiting for
+one green run on `main`.
+
+**Root cause (verified, not guessed).**
+- Every failing job ends in `prisma.contentChunk.createMany()` with
+  `Error in batch request 1: Error occurred during query execution`. The
+  worker sliced the message to 400 chars from the front, which cut it at
+  `...query exe` and hid the cause.
+- Reproduced against the staging Neon DB: 2,000 rows with one `\u0000` byte
+  fail with Postgres `22021 invalid byte sequence for encoding "UTF8": 0x00`;
+  the same rows without NUL insert normally.
+- Source: `buf.toString('utf8')` on UTF-16/binary entries in the 8 large ZIPs,
+  and no NUL sanitisation before insert.
+
+**Fix.**
+- `stripNul()` and BOM-aware `decodeText()` (UTF-16LE/BE) in
+  `apps/api/prisma/lib/text-extract.ts`, applied in `chunkText`, `nameChunk`
+  and every text reader.
+- `apps/api/prisma/lib/chunk-store.ts` strips NUL from `text`, `sourceName`,
+  `moduleTitle` and `sourceKind` — the one choke point both indexing waves use.
+- `apps/api/prisma/large-file-worker.ts` now stores/logs the Prisma *cause*
+  (`describeError`) instead of the boilerplate preamble.
+- New `apps/api/prisma/lib/text-extract.test.ts` (5 tests) plus
+  `test:text-extract` script.
+
+**Evidence.**
+- `npm run test:text-extract -w apps/api` → 5 pass, 0 fail.
+- `npm run typecheck -w apps/api` → exit 0.
+- `npm run build -w apps/api` → exit 0.
+- Staging probe: 2,000 rows containing `\u0000` through `stripNul()` inserted
+  in 27.4 s, stored text had no NUL, probe rows deleted (`cleaned: true`).
+- Same 2,000 rows with the NUL left in place failed with 22021, which matches
+  the production job logs.
+
+**Not done.** Repo visibility, runners and other workflows untouched.

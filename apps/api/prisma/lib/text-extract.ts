@@ -13,6 +13,34 @@ import { PDFParse } from 'pdf-parse';
 import yauzl from 'yauzl';
 import { createHash } from 'node:crypto';
 
+/**
+ * Postgres rejects NUL (0x00) in a text column with SQLSTATE 22021
+ * (`invalid byte sequence for encoding "UTF8": 0x00`). A single bad byte in
+ * one archive entry used to fail the whole batch insert, which marked the file
+ * `failed` and made every later run download the same tens of megabytes again.
+ * Stripping it at the boundary turns that into a normal, indexable file.
+ */
+export function stripNul(value: string): string {
+  return value.includes('\u0000') ? value.replace(/\u0000/g, '') : value;
+}
+
+/**
+ * Decode an entry that may be UTF-16 (common in Windows-made course zips).
+ * Without this every ASCII character arrives separated by NUL and `stripNul`
+ * would remove the separators, leaving unreadable text.
+ */
+export function decodeText(buf: Buffer): string {
+  if (buf.length >= 2) {
+    if (buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString('utf16le');
+    if (buf[0] === 0xfe && buf[1] === 0xff) {
+      const body = Buffer.from(buf.subarray(2, 2 + ((buf.length - 2) & ~1)));
+      body.swap16();
+      return body.toString('utf16le');
+    }
+  }
+  return buf.toString('utf8');
+}
+
 export interface ChunkRow {
   sourceKind: string;
   sourceName: string;
@@ -155,15 +183,15 @@ export async function extractFile(
       return { kind: 'text', text: extractDocx(buf) };
     }
     if (ext === 'srt' || ext === 'vtt') {
-      return { kind: 'subtitle', text: cleanSubtitle(buf.toString('utf8')) };
+      return { kind: 'subtitle', text: cleanSubtitle(decodeText(buf)) };
     }
     if (ext === 'html' || ext === 'htm') {
-      return { kind: 'html', text: stripHtml(buf.toString('utf8')) };
+      return { kind: 'html', text: stripHtml(decodeText(buf)) };
     }
     if (ext === 'json') {
       // n8n workflow exports are JSON; keep them readable for search and for
       // the assistant, but do not store megabytes of minified noise.
-      const raw = buf.toString('utf8');
+      const raw = decodeText(buf);
       let pretty = raw;
       try {
         pretty = JSON.stringify(JSON.parse(raw), null, 2);
@@ -173,7 +201,7 @@ export async function extractFile(
       return { kind: 'json', text: pretty.slice(0, 200_000) };
     }
     if (TEXT_EXTS.has(ext)) {
-      return { kind: 'text', text: buf.toString('utf8') };
+      return { kind: 'text', text: decodeText(buf) };
     }
   } catch (err) {
     throw new Error(`extract ${name}: ${(err as Error).message}`);
@@ -182,7 +210,7 @@ export async function extractFile(
 }
 
 export function chunkText(text: string): string[] {
-  const clean = text.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  const clean = stripNul(text.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n')).trim();
   if (!clean) return [];
   if (clean.length <= CHUNK_SIZE) return [clean];
 
@@ -210,7 +238,7 @@ export function nameChunk(entryName: string): ChunkRow {
     moduleTitle: null,
     partIndex: null,
     ordinal: 0,
-    text: humanize(entryName),
+    text: stripNul(humanize(entryName)),
   };
 }
 

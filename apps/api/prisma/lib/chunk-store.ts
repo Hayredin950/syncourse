@@ -5,7 +5,7 @@
  * cannot drift between the Bot API job and the large-file worker.
  */
 import type { PrismaClient } from '@prisma/client';
-import { ChunkRow, hash } from './text-extract';
+import { ChunkRow, hash, stripNul } from './text-extract';
 
 export async function writeLinkChunks(
   prisma: PrismaClient,
@@ -16,18 +16,21 @@ export async function writeLinkChunks(
 ): Promise<number> {
   const data = rows
     .filter((r) => r.text.trim())
-    .map((r) => ({
-      courseId,
-      linkId,
-      sourceKind: r.sourceKind,
-      sourceName: r.sourceName,
-      moduleTitle: r.moduleTitle,
-      partIndex: r.partIndex,
-      ordinal: r.ordinal,
-      text: r.text,
-      charCount: r.text.length,
-      contentHash: hash(`${r.sourceName}\u0000${r.ordinal}\u0000${r.text}`),
-    }));
+    .map((r) => {
+      const text = stripNul(r.text);
+      return {
+        courseId,
+        linkId,
+        sourceKind: stripNul(r.sourceKind),
+        sourceName: stripNul(r.sourceName),
+        moduleTitle: r.moduleTitle === null ? null : stripNul(r.moduleTitle),
+        partIndex: r.partIndex,
+        ordinal: r.ordinal,
+        text,
+        charCount: text.length,
+        contentHash: hash(`${r.sourceName}\u0000${r.ordinal}\u0000${text}`),
+      };
+    });
 
   // A long backfill runs for an hour over a serverless database; a dropped
   // connection in the middle of one file is transient, not a bad archive.

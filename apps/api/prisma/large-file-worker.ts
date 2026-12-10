@@ -288,6 +288,19 @@ function isPermanentArchiveError(message: string): boolean {
   );
 }
 
+/**
+ * Prisma puts the generated call first and the real cause last. Slicing the
+ * message from the front hid `invalid byte sequence ... 0x00` behind 400
+ * characters of boilerplate, so the logs showed only "Error occurred during
+ * query exe". Keep the batch cause instead.
+ */
+function describeError(err: unknown): string {
+  const full = err instanceof Error ? err.message : String(err);
+  const compact = full.replace(/\s+/g, ' ').trim();
+  const cause = compact.replace(/^.*?Error in batch request \d+:\s*/, '');
+  return cause.slice(0, 400);
+}
+
 type LinkRow = Prisma.TelegramCourseLinkGetPayload<{
   include: { course: { select: { id: true; slug: true } } };
 }>;
@@ -364,7 +377,7 @@ async function processLink(client: TelegramClient, link: LinkRow): Promise<'inde
     console.log(`✓ ${label}: ${textRows.length} text chunks, ${written} rows`);
     return 'indexed';
   } catch (err) {
-    const message = (err as Error).message.slice(0, 400);
+    const message = describeError(err);
     // A split archive (`name.z01`, or a ZIP whose central directory points at
     // another disk) and a genuinely corrupt file can never be indexed. Marking
     // them `failed` made every later batch download the same bytes again.

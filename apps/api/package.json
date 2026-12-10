@@ -57,7 +57,8 @@
     "test:errors": "tsx --test src/common/all-exceptions.filter.test.ts",
     "test:bot-links": "tsx --test src/common/bot-links.test.ts",
     "test:google-id": "tsx --test src/auth/google-id-token.test.ts",
-    "test:text-clean": "tsx --test src/cloudinary/telegram-text-clean.test.ts"
+    "test:text-clean": "tsx --test src/cloudinary/telegram-text-clean.test.ts",
+    "test:text-extract": "tsx --test prisma/lib/text-extract.test.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
