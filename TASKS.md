@@ -2706,5 +2706,8 @@ it".
 - `git status --short apps/api/tmp-*.ts | wc -l` → `0`.
 - `docs/SECURITY-AUDIT.md` was left unchanged so the pushed docs do not link to
   the local-only brief.
-- Brief relative to the pushed commit: `git ls-tree` shows it is absent, and
-  `git status --ignored` lists it as ignored.
+- Pushed as commit `32fdf04` (`.gitignore` + `TASKS.md` only);
+  `git ls-tree -r 32fdf04 --name-only` contains no
+  `PENTEST-TESTER-BRIEF` entry.
+- `git status --ignored` lists the brief as ignored, and it remains on disk at
+  `docs/PENTEST-TESTER-BRIEF.md` for the owner to send.
