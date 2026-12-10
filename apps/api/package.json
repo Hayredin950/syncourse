@@ -4,7 +4,7 @@
   "private": true,
   "description": "Syncourse backend API (NestJS + Prisma)",
   "scripts": {
-    "build": "prisma generate && tsc -p tsconfig.build.json",
+    "build": "prisma generate && nest build",
     "postinstall": "prisma generate",
     "start": "node dist/main.js",
     "start:dev": "nest start --watch",
@@ -69,6 +69,7 @@
     "@nestjs/jwt": "^10.2.0",
     "@nestjs/passport": "^10.0.3",
     "@nestjs/platform-express": "^10.4.15",
+    "@nestjs/swagger": "^7.4.2",
     "@nestjs/throttler": "^6.2.1",
     "@prisma/client": "^5.22.0",
     "adm-zip": "^0.6.1",

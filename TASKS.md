@@ -2711,3 +2711,71 @@ it".
   `PENTEST-TESTER-BRIEF` entry.
 - `git status --ignored` lists the brief as ignored, and it remains on disk at
   `docs/PENTEST-TESTER-BRIEF.md` for the owner to send.
+
+---
+
+## T-062 — Audit the Heroku / GitHub Student Pack suggestion (owner request, 2026-12-10)
+
+**Request (quoted).** "do you now about heroku? … check it ,i think it is an
+alternative to deploy syncourse ,it includes on github student pack".
+
+**Acceptance.** Say whether Heroku is a real option, what it costs, what the
+Student Pack covers, and whether Syncourse should move. Record the decision and
+the reasons.
+
+**Status:** done (research). Decision: do **not** migrate now.
+
+**Evidence.**
+- Heroku has had **no free plan** since November 2022. Current list prices:
+  **Eco $5/mo** (512 MB, sleeps after 30 minutes idle), **Basic $7/mo**
+  (512 MB, always on), **Heroku Postgres Essential-0 $5/mo** (1 GB, 20
+  connections). Source: `heroku.com/pricing`, read 2026-12-10.
+- The **GitHub Student Developer Pack** gives Heroku platform credits of
+  **$13/month for 24 months ($312 total)**, but it needs a card on file and
+  student verification, and the credit **expires after 24 months**. It covers
+  Basic + Essential-0 ($12/mo).
+- Syncourse already runs on **Render free** (Docker, Frankfurt, 512 MB) plus
+  **Neon free**. Production keep-warm consumes most of the 750 Render hours;
+  the only reason to move would be cold starts or quota, not missing features.
+- Migration is **not a drop-in**: the API host is wired into
+  `apps/web/src/app/layout.tsx` (preconnect) and the web/mobile API base, and
+  the API is Docker-based on Render while Heroku would need a buildpack or
+  container config for the npm-workspaces monorepo.
+- 512 MB is the **same** as Render free; the API's sharp/tesseract/pdf
+  dependencies make a smaller dyno risky.
+- **Decision:** keep Render + Neon. Revisit only if Render cold starts or the
+  750-hour quota become a real blocker; then trial Heroku Basic + Neon on
+  **staging first**, behind a stable API domain, before touching production.
+  Render Starter ($7) is the lower-risk equivalent if the only goal is
+  always-on.
+
+---
+
+## T-063 — API documentation / Swagger question from the tester (owner request, 2026-12-10)
+
+**Request (quoted).** "api documentation aleh ende like swagger" (forwarded
+from the tester).
+
+**Acceptance.** State whether Swagger/OpenAPI exists, where the tester can see
+the API surface, and what it would take to add interactive docs without
+exposing production.
+
+**Status:** in-progress — owner approved “add Swagger to staging” on 2026-12-10.
+Implementation is gated by `SWAGGER_ENABLED`; production stays off.
+
+**Evidence.**
+- There is **no Swagger/OpenAPI module**: no `@nestjs/swagger` in
+  `apps/api/package.json`, and live probes return `404` for both
+  `https://syncourse-api-staging.onrender.com/api/docs` and `/api/docs-json`
+  (checked 2026-12-10); `/api` itself returns `200`.
+- The tester already has the full surface: **Appendix A** of
+  `docs/PENTEST-TESTER-BRIEF.md` lists all **264** routes with
+  `Public`/`Bearer` and source file, generated from the controller decorators.
+- Recommended if he wants Swagger: add `@nestjs/swagger` gated by
+  `SWAGGER_ENABLED`, mount `/api/docs` and `/api/docs-json` only when the flag
+  is true, enable it on **staging only**, keep it off in production, then add
+  the URL to the brief. That needs a dependency install, a small `main.ts`
+  change, a build, and a staging deploy.
+- Alternative with no deploy: generate a static `openapi.json` from the route
+  inventory and send it with the brief; it would carry paths and auth but no
+  request/response schemas unless DTO annotations are added.

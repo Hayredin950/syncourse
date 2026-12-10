@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { json, urlencoded, type NextFunction, type Request, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { AppModule } from './app.module';
@@ -126,15 +127,24 @@ async function bootstrap() {
     next();
   });
   // Baseline headers for a JSON API. TLS is terminated at Vercel's edge, so
-  // HSTS is safe to send from here. The CSP is deliberately directive-only
-  // (`frame-ancestors`/`default-src`) because this app never returns HTML —
-  // there is no inline script to allow.
-  app.use((_req, res, next) => {
+  // HSTS is safe to send from here. Apart from the opt-in Swagger page this
+  // app never returns HTML, so the default CSP allows nothing.
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    // Swagger UI is the one HTML page this service serves, and it is only
+    // mounted when SWAGGER_ENABLED is "true". Its bundled JS injects styles
+    // and reads /api/docs-json, so the docs path gets a narrow self-only
+    // policy; every other response keeps the no-HTML default.
+    const isDocs = req.path === '/api/docs' || req.path.startsWith('/api/docs/');
+    res.setHeader(
+      'Content-Security-Policy',
+      isDocs
+        ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+        : "default-src 'none'; frame-ancestors 'none'",
+    );
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     next();
   });
@@ -146,6 +156,36 @@ async function bootstrap() {
     }),
   );
   app.useGlobalFilters(new AllExceptionsFilter());
+  // Interactive docs are opt-in per environment. Production leaves
+  // SWAGGER_ENABLED unset, so /api/docs does not exist there; staging sets it
+  // to "true" so the penetration tester gets a browsable route list with
+  // request bodies and parameters. Registered last so the security headers
+  // above (including the docs-specific CSP) wrap the HTML page too.
+  if (process.env.SWAGGER_ENABLED === 'true') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Syncourse API — staging')
+      .setDescription(
+        'Authorized staging penetration-test target. Demo data only. ' +
+          'Production does not serve this page. Some operations are public; ' +
+          'the lock icon is applied globally so you can attach a Bearer token ' +
+          'with the Authorize button and try authenticated routes too. ' +
+          'Do not execute destructive admin writes (deletes, bans, broadcasts, ' +
+          'pipeline jobs) — test the authorization boundary only.',
+      )
+      .setVersion('0.1.0')
+      .addBearerAuth()
+      .addSecurityRequirements('bearer')
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document, {
+      swaggerOptions: {
+        persistAuthorization: true,
+        displayRequestDuration: true,
+      },
+    });
+    // eslint-disable-next-line no-console
+    console.log('Swagger UI enabled at /api/docs');
+  }
   // Vercel injects PORT and supervises the listener; API_PORT stays the local
   // default so `npm run start:dev` keeps working unchanged.
   const port = Number(process.env.PORT || process.env.API_PORT || 4000);

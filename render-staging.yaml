@@ -43,6 +43,10 @@ services:
       # Random, so the Telegram webhook is not open on staging.
       - key: TELEGRAM_WEBHOOK_SECRET
         generateValue: true
+      # Interactive API docs for the tester. Staging only; production leaves
+      # SWAGGER_ENABLED unset so /api/docs does not exist there.
+      - key: SWAGGER_ENABLED
+        value: "true"
       # Keep the staging API out of every background job and LLM budget.
       - key: ASSISTANT_ENABLED
         value: "false"
